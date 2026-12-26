@@ -155,7 +155,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 card.Power = new Power
                 {
                     PowerTask = new AddEnchantmentTask("BAR_308e", EntityType.TARGET),
-                    Aura = new AdaptiveCostEffect(p => p.Controller.HandZone.Count(x => x is Spell && x.Id != p.Id))
+                    Aura = new AdaptiveCostEffect(p => p.Controller.HandZone.Count(x => x is Spell))
                 };
             });
             Reg(62880, "BAR_308e", card => BarrensShared.ConfigureEnchant(card, Effects.Attack_N(3), Effects.Health_N(5)));
@@ -267,9 +267,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_WEAPON_EQUIPPED, 0 } });
                 card.Power = new Power { PowerTask = new AddEnchantmentTask("BAR_321e", EntityType.WEAPON) };
             });
-            Reg(62900, "BAR_321e", card => BarrensShared.ConfigureEnchant(card,
-                new Effect(GameTag.ATK, EffectOperator.ADD, 1),
-                new Effect(GameTag.IMMUNE_WHILE_ATTACKING, EffectOperator.SET, 1)));
+            Reg(62900, "BAR_321e", card => card.Power = new Power
+            {
+                Enchant = new Enchant(new Effect(GameTag.ATK, EffectOperator.ADD, 1)),
+                Aura = new Aura(AuraType.HERO, new Effect(GameTag.IMMUNE_WHILE_ATTACKING, EffectOperator.ADD, 1))
+            });
 
             // [BAR_322] Swinetusk Shank (2/2) — After you play a Poison, gain +1 Durability.
             Reg(62893, "BAR_322", card => card.Power = new Power
@@ -326,9 +328,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             // [WC_015] Water Moccasin (2/5) — Stealth. Has Poisonous while you have no other minions.
             Reg(63357, "WC_015", card => card.Power = new Power
             {
-                Aura = new Aura(AuraType.SELF, new Effect(GameTag.POISONOUS, EffectOperator.SET, 1))
+                Aura = new Aura(AuraType.SELF, new Effect(GameTag.POISONOUS, EffectOperator.ADD, 1))
                 {
-                    Condition = new SelfCondition(p => p.Controller.BoardZone.Count == 1),
+                    Condition = new SelfCondition(p => p.Controller.BoardZone.CountInteractable() == 1),
                     Restless = true
                 }
             });
@@ -903,8 +905,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 if (minions.Length == 0) continue;
                 var picked = minions.Length == 1 ? minions[0] : minions[g.Random.Next(minions.Length)];
                 if (minions.Length > 1) g.OnRandomHappened(true);
-                var into = BarrensShared.RandomCollectibleCard(g, card =>
-                    card.Type == CardType.MINION && (card.IsRace(Race.PIRATE) || card[GameTag.STEALTH] > 0));
+                var filter = OfflinePoolFilter.Union(
+                    OfflinePoolFilter.Random(type: CardType.MINION, race: Race.PIRATE, scope: PoolScope.Wild),
+                    OfflinePoolFilter.Random(type: CardType.MINION, keyword: GameTag.STEALTH, scope: PoolScope.Wild));
+                var into = BarrensShared.RandomPoolCard(g, p, s, filter, PoolDestination.Hand);
                 if (into != null)
                     Generic.ChangeEntityBlock(p, picked, into, true);
             }
@@ -925,15 +929,22 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
 
         private static void PerpetualFlame(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
-            for (int guard = 0; guard < 30; guard++)
+            if (s[GameTag.TAG_SCRIPT_DATA_NUM_1] >= 30) return;
+            var picked = BarrensShared.PickRandomInteractable(g,
+                c.Opponent.BoardZone.Interactable.Where(m => m.Health > 0 && !m.ToBeDestroyed), 1);
+            if (picked.Count == 0) return;
+            var m = picked[0];
+            Generic.DamageCharFunc((IPlayable)s, m, 3, true);
+            if (m.Health > 0 && !m.ToBeDestroyed) return;
+            g.DeathProcessingAndAuraUpdate();
+            if (!c.Opponent.BoardZone.AnyInteractable(x => x.Health > 0 && !x.ToBeDestroyed)) return;
+            var recast = (Spell)Entity.FromCard(c, Cards.FromId("WC_020"), new EntityData
             {
-                var picked = BarrensShared.PickRandomInteractable(g, c.Opponent.BoardZone.Interactable.Where(m => m.Health > 0 && !m.ToBeDestroyed), 1);
-                if (picked.Count == 0) return;
-                var m = picked[0];
-                Generic.DamageCharFunc((IPlayable)s, m, 3, true);
-                if (m.Health > 0 && !m.ToBeDestroyed) return;
-                g.DeathProcessingAndAuraUpdate();
-            }
+                [GameTag.CREATOR] = s.Id,
+                [GameTag.DISPLAYED_CREATOR] = s.Id
+            });
+            recast[GameTag.TAG_SCRIPT_DATA_NUM_1] = s[GameTag.TAG_SCRIPT_DATA_NUM_1] + 1;
+            Generic.CastAutomaticSpell(c, g, recast, null, 0);
         }
 
         private static void SoulRend(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)

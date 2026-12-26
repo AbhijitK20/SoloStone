@@ -365,6 +365,7 @@ namespace SabberStoneCore.Actions
 
                 // hslog-tests/139963_battlegrounds_perfect_game.power.log:99182-99240: both hits precede poison.
                 using (game.History ? game.PowerHistory.DamageWave(2 + cleaveTargets.Length) : null)
+                using (FrenzyRules.EnterWave())
                 {
 				int targetRealDamage = target.TakeDamage(source, sourceAttack, combat: true);
                 if (excess > 0 && !targetHadDivineShield) excess = Math.Min(excess, Math.Max(0, targetRealDamage - previousTargetHealth));

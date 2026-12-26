@@ -292,8 +292,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
 
         private static void PeonFrenzy(Game g, Controller c, Minion me, int dealt)
         {
-            var spell = BarrensShared.RandomCollectibleCard(g, card =>
-                card.Type == CardType.SPELL && BarrensShared.MatchesClass(card, c.HeroClass));
+            var filter = new OfflinePoolFilter(PoolScope.Wild, PoolClassMode.Exact, c.HeroClass, type: CardType.SPELL);
+            var spell = BarrensShared.RandomPoolCard(g, c, me, filter, PoolDestination.Hand);
             BarrensShared.AddCardToHand(c, me, spell);
         }
 
@@ -333,19 +333,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             if (highest.Length > 1) g.OnRandomHappened(true);
             var drawn = Generic.Draw(c, pick);
             int summonCost = drawn?.Cost ?? topCost;
-            var minion = BarrensShared.RandomCollectibleCard(g, card =>
-                card.Type == CardType.MINION && card.Cost == summonCost);
+            var minionFilter = OfflinePoolFilter.Random(type: CardType.MINION, minCost: summonCost, maxCost: summonCost, scope: PoolScope.Wild);
+            var minion = BarrensShared.RandomPoolCard(g, c, s, minionFilter, PoolDestination.Summon);
             BarrensShared.SummonCard(g, c, s, minion);
         }
 
         private static Card[] DiscoverScorpidSpells(Game g, Controller c, IEntity s, TaskStack stack)
         {
-            var pool = Cards.AllWild.Where(card => card.Implemented && card.Type == CardType.SPELL &&
-                (BarrensShared.MatchesClass(card, c.HeroClass) || card.Class == CardClass.NEUTRAL)).ToList();
-            if (pool.Count == 0)
-                pool = Cards.All.Where(card => card.Implemented && card.Type == CardType.SPELL &&
-                    (BarrensShared.MatchesClass(card, c.HeroClass) || card.Class == CardClass.NEUTRAL)).ToList();
-            return BarrensShared.PickDistinct(g, pool, 3);
+            var filter = OfflinePoolFilter.Discover(type: CardType.SPELL, scope: PoolScope.Wild);
+            return BarrensShared.DiscoverPoolOffers(g, c, s, filter, 3, PoolDestination.Hand);
         }
 
         private static void AddDiscoveredToHand(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)

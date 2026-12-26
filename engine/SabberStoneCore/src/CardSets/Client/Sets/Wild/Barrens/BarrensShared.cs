@@ -119,15 +119,26 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             return Cards.FromId(pool[idx]);
         }
 
-        internal static Card RandomCollectibleCard(Game game, Func<Card, bool> predicate)
+        internal static Card RandomPoolCard(Game game, Controller controller, IEntity source, OfflinePoolFilter filter,
+            PoolDestination destination = PoolDestination.Hand)
         {
-            var pool = Cards.AllWild.Where(c => c.Implemented && predicate(c)).ToArray();
-            if (pool.Length == 0)
-                pool = Cards.All.Where(c => c.Implemented && predicate(c)).ToArray();
-            if (pool.Length == 0) return null;
-            int idx = pool.Length == 1 ? 0 : game.Random.Next(pool.Length);
-            if (pool.Length > 1) game.OnRandomHappened(true);
-            return pool[idx];
+            var picked = OfflineCardPools.Pick(game, filter, controller.HeroClass,
+                source?.Card?.AssetId ?? 0, destination, controller);
+            if (picked != null)
+            {
+                game.OnRandomHappened(true);
+                return picked;
+            }
+            return null;
+        }
+
+        internal static Card[] DiscoverPoolOffers(Game game, Controller controller, IEntity source, OfflinePoolFilter filter,
+            int count = 3, PoolDestination destination = PoolDestination.Hand)
+        {
+            var candidates = OfflineCardPools.Candidates(game, controller.HeroClass, filter,
+                source?.Card?.AssetId ?? 0, destination, controller: controller);
+            if (candidates.Count == 0) return Array.Empty<Card>();
+            return PickDistinct(game, candidates, count);
         }
 
         internal static IPlayable DrawMatching(Game game, Controller controller, Func<IPlayable, bool> predicate)
@@ -194,9 +205,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         internal static void DamageWithExcess(IPlayable source, Minion target, int baseAmount, ICharacter excessRecipient, bool spellDmg = true)
         {
             if (source == null || target == null) return;
+            bool immune = target.IsImmune;
+            int healthBefore = target.Health;
             int effective = spellDmg ? SpellDamageRules.Amount(source, baseAmount) : baseAmount;
-            int excess = Math.Max(0, effective - target.Health);
             Generic.DamageCharFunc(source, target, baseAmount, spellDmg);
+            int excess = immune ? 0 : Math.Max(0, effective - healthBefore);
             if (excess > 0 && excessRecipient != null && !excessRecipient.IsDead)
                 Generic.DamageCharFunc(source, excessRecipient, excess, false);
         }

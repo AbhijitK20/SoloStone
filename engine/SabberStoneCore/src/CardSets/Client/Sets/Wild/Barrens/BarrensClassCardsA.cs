@@ -269,7 +269,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             Reg(63632, "WC_037");
 
             // ================================================================ Mage
-            // [BAR_541] Runed Orb (2) — Deal $2 damage. Discover a spell. (Own decision key!)
+            // [BAR_541] Runed Orb (2) — Deal $2 damage. Discover a spell. (Matches CORE_BAR_541 pool & filter!)
             Reg(63056, "BAR_541", card =>
             {
                 card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_TARGET_TO_PLAY, 0 } });
@@ -277,7 +277,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 {
                     PowerTask = new DecisionSpellTask("client/BAR_541/v1",
                         new DamageTask(2, EntityType.TARGET, spellDmg: true),
-                        new DiscoverThenContinueTask(DiscoverScorpidSpellsMage),
+                        new DiscoverThenContinueTask(CoreCostPools.Spell(), recipeDbfId: RunedOrb.DbfId),
                         new CustomTask(AddDiscoveredToHand))
                 };
             });
@@ -291,10 +291,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             // [BAR_545] Arcane Luminary (4/3) — Cards that didn't start in your deck cost (2) less (but not less than 1).
             Reg(63060, "BAR_545", card => card.Power = new Power
             {
-                Aura = new AdaptiveCostEffect(p =>
-                    p.Zone == p.Controller.HandZone && p.Game.HistoryFacts.Query.KnownOrigin(p.Id, p.Controller.Id) == false
-                        ? Math.Min(2, Math.Max(0, p.Card.Cost - 1))
-                        : 0)
+                Aura = new GeneratedCostFloorAura()
             });
             Reg(63061, "BAR_545e", card => BarrensShared.ConfigureEnchant(card, Effects.ReduceCost(2)));
 
@@ -409,17 +406,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
 
         private static Card[] DiscoverPackKodo(Game g, Controller c, IEntity s, TaskStack stack)
         {
-            var pool = Cards.AllWild.Where(card => card.Implemented &&
-                (BarrensShared.MatchesClass(card, c.HeroClass) || card.Class == CardClass.NEUTRAL) &&
-                (card.Type == CardType.WEAPON || card.IsSecret || (card.Type == CardType.MINION && card.IsRace(Race.BEAST)))).ToList();
-            return BarrensShared.PickDistinct(g, pool, 3);
-        }
-
-        private static Card[] DiscoverScorpidSpellsMage(Game g, Controller c, IEntity s, TaskStack stack)
-        {
-            var pool = Cards.AllWild.Where(card => card.Implemented && card.Type == CardType.SPELL &&
-                (BarrensShared.MatchesClass(card, c.HeroClass) || card.Class == CardClass.NEUTRAL)).ToList();
-            return BarrensShared.PickDistinct(g, pool, 3);
+            var filter = OfflinePoolFilter.Union(
+                OfflinePoolFilter.Discover(type: CardType.MINION, race: Race.BEAST, scope: PoolScope.Wild),
+                OfflinePoolFilter.Discover(type: CardType.SPELL, keyword: GameTag.SECRET, scope: PoolScope.Wild),
+                OfflinePoolFilter.Discover(type: CardType.WEAPON, scope: PoolScope.Wild));
+            return BarrensShared.DiscoverPoolOffers(g, c, s, filter, 3, PoolDestination.Hand);
         }
 
         private static Card[] DiscoverBeastFromDeck(Game g, Controller c, IEntity s, TaskStack stack)
@@ -530,6 +521,124 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 BarrensShared.SummonId(g, c, s, "BAR_888t");
                 BarrensShared.SummonId(g, c, s, "BAR_888t");
             }
+        }
+    }
+
+    /// <summary>
+    /// Arcane Luminary (BAR_545): hand aura reducing cards that did not start in the owner's deck
+    /// by (2), floored at (1) (printed 0 stays 0). Appended to SnapshotSchema.Extensions.
+    /// </summary>
+    internal sealed class GeneratedCostFloorAura : Aura
+    {
+        public GeneratedCostFloorAura() : base(AuraType.HAND) { }
+
+        private GeneratedCostFloorAura(GeneratedCostFloorAura prototype, IPlayable owner) : base(prototype, owner) { }
+
+        public override void Activate(IPlayable owner, bool cloning = false)
+        {
+            var instance = new GeneratedCostFloorAura(this, owner);
+            owner.OngoingEffect = instance;
+            owner.Controller.HandZone.Auras.Add(instance);
+            owner.Game.Auras.Add(instance);
+            if (!cloning)
+                instance.AuraUpdateInstructionsQueue.Enqueue(new AuraUpdateInstruction(Instruction.AddAll), 1);
+        }
+
+        public override void Update()
+        {
+            bool addAllProcessed = false;
+            while (AuraUpdateInstructionsQueue.Count > 0)
+            {
+                var inst = AuraUpdateInstructionsQueue.Dequeue();
+                switch (inst.Instruction)
+                {
+                    case Instruction.RemoveAll:
+                        RemoveAll();
+                        return;
+                    case Instruction.AddAll:
+                        addAllProcessed = true;
+                        AddAll();
+                        break;
+                    case Instruction.Add:
+                        if (addAllProcessed) break;
+                        ApplyCard(inst.Src);
+                        break;
+                    case Instruction.Remove:
+                        if (AppliedEntityIdCollection.Remove(inst.Src.Id))
+                            RefreshCard(inst.Src, Game);
+                        break;
+                }
+            }
+        }
+
+        private void AddAll()
+        {
+            Owner.Controller.HandZone.ForEach(ApplyCard);
+        }
+
+        private void RemoveAll()
+        {
+            Game.Auras.Remove(this);
+            AppliedEntityIdCollection.ForEach(Game, (id, game) =>
+            {
+                if (game.IdEntityDic.TryGetValue(id, out IPlayable entity))
+                    RefreshCard(entity, game, Owner.Id);
+            });
+            AppliedEntityIdCollection.Clear();
+        }
+
+        private void ApplyCard(IPlayable entity)
+        {
+            if (!(entity is Playable playable)) return;
+            if (Game.HistoryFacts.Query.KnownOrigin(playable.Id, playable.Controller.Id) != false) return;
+            if (!AppliedEntityIdCollection.Contains(playable.Id))
+                AppliedEntityIdCollection.Add(playable.Id);
+            RefreshCard(playable, Game);
+        }
+
+        private static void RefreshCard(IPlayable entity, Game game, int removedProvider = 0)
+        {
+            if (!(entity is Playable playable)) return;
+            if (playable._costOverlay != null)
+            {
+                var toRemove = playable._costOverlay.Modifiers
+                    .Where(mod => (removedProvider != 0 && mod.EnchantmentId == removedProvider) ||
+                        game.IdEntityDic.TryGetValue(mod.EnchantmentId, out IPlayable e) &&
+                        e.Card.Power?.Aura is GeneratedCostFloorAura)
+                    .Select(mod => mod.Handle)
+                    .ToArray();
+                foreach (long handle in toRemove)
+                    CostRules.RemoveApplication(playable, handle);
+            }
+
+            if (playable.Zone != playable.Controller.HandZone) return;
+            if (game.HistoryFacts.Query.KnownOrigin(playable.Id, playable.Controller.Id) != false) return;
+
+            int count = 0;
+            int ownerId = 0;
+            for (int i = 0; i < game.Auras.Count; i++)
+            {
+                if (game.Auras[i] is GeneratedCostFloorAura aura && aura.On
+                    && aura.Owner.Controller == playable.Controller
+                    && aura.AppliedEntityIdCollection.Contains(playable.Id))
+                {
+                    count++;
+                    if (ownerId == 0) ownerId = aura.Owner.Id;
+                }
+            }
+
+            if (count > 0)
+            {
+                int printed = playable.Card.Cost;
+                int reduction = Math.Min(2 * count, Math.Max(0, printed - 1));
+                if (reduction > 0)
+                    CostRules.AddModifier(playable, EffectOperator.SUB, reduction, int.MaxValue, ownerId);
+            }
+        }
+
+        public override void Clone(IPlayable clone)
+        {
+            Activate(clone, true);
         }
     }
 }

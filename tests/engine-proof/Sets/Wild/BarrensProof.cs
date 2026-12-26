@@ -59,6 +59,7 @@ internal static class BarrensProof
             ("Warrior", TestWarriorCards),
             ("Naralex", TestArchdruidNaralex),
             ("CloneSnapshot", TestCloneAndSnapshotRoundTrip),
+            ("AstraReviewFixes", TestAstraReviewFixes),
         };
         var failures = new List<string>();
         foreach (var (name, test) in tests)
@@ -378,13 +379,41 @@ internal static class BarrensProof
         // Step 1: pick golem size
         Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count == 3, "BAR_079 offers 3 Golem sizes");
         PickFirstChoice(g, g.Player1);
-        // Step 2: pick keyword herb (test clone mid-choice!)
+        // Step 2: pick keyword herb (test clone mid-choice and resume to completion!)
         var clonedMid = g.CloneExact();
         Check(clonedMid.Player1.Choice != null && clonedMid.Player1.Choice.Choices.Count == 3, "BAR_079 mid-choice survives CloneExact");
+        PickFirstChoice(clonedMid, clonedMid.Player1);
+        PickFirstChoice(clonedMid, clonedMid.Player1);
+        var clonedGolem = clonedMid.Player1.HandZone.LastOrDefault(p => p.Card.Id == "BAR_079_m1");
+        Check(clonedGolem != null && clonedGolem.Card[GameTag.MODULAR_ENTITY_PART_1] != 0 && clonedGolem.Card[GameTag.MODULAR_ENTITY_PART_2] != 0,
+            "BAR_079 cloned mid-choice finishes crafting Golem");
+        int clonedKw = clonedGolem.Card[GameTag.RUSH] | clonedGolem.Card[GameTag.TAUNT] | clonedGolem.Card[GameTag.DIVINE_SHIELD]
+            | clonedGolem.Card[GameTag.LIFESTEAL] | clonedGolem.Card[GameTag.STEALTH] | clonedGolem.Card[GameTag.POISONOUS];
+        Check(clonedKw != 0, "BAR_079 cloned crafted Golem has keyword");
+        clonedMid.Player1.BaseMana = 10;
+        clonedMid.Player1.UsedMana = 0;
+        Play(clonedMid, clonedGolem);
+        Check(clonedMid.Player1.BoardZone.Any(m => m.Card.Id == "BAR_079_m1"),
+            "BAR_079 cloned crafted Golem can be played onto board");
+
         PickFirstChoice(g, g.Player1);
-        // Step 3: pick battlecry herb (test snapshot mid-choice!)
+        // Step 3: pick battlecry herb (test snapshot mid-choice and resume to completion!)
         var loadedMid = Game.LoadSnapshot(g.SaveSnapshot());
         Check(loadedMid.Player1.Choice != null && loadedMid.Player1.Choice.Choices.Count == 3, "BAR_079 mid-choice survives snapshot");
+        PickFirstChoice(loadedMid, loadedMid.Player1);
+        var loadedGolem = loadedMid.Player1.HandZone.LastOrDefault(p => p.Card.Id == "BAR_079_m1");
+        Check(loadedGolem != null && loadedGolem.Card[GameTag.MODULAR_ENTITY_PART_1] != 0 && loadedGolem.Card[GameTag.MODULAR_ENTITY_PART_2] != 0,
+            "BAR_079 snapshot-loaded mid-choice finishes crafting Golem");
+        loadedMid.Player1.BaseMana = 10;
+        loadedMid.Player1.UsedMana = 0;
+        int loadedBoardBefore = loadedMid.Player1.BoardZone.Count;
+        bool loadedHasBc = loadedGolem.Card[GameTag.BATTLECRY] == 1;
+        bool loadedHasSp = loadedGolem.Card[GameTag.SPELLPOWER] > 0;
+        Check(loadedHasBc || loadedHasSp, "BAR_079 snapshot crafted Golem retains battlecry or spell damage");
+        Play(loadedMid, loadedGolem);
+        Check(loadedMid.Player1.BoardZone.Count > loadedBoardBefore,
+            "BAR_079 snapshot crafted Golem can be played onto board");
+
         PickFirstChoice(g, g.Player1);
 
         var golem = g.Player1.HandZone.LastOrDefault(p => p.Card.Id == "BAR_079_m1");
@@ -633,5 +662,122 @@ internal static class BarrensProof
         Check(FrenzyRules.HasUnspent((Minion)clone.IdEntityDic[s.Id]), "Clone preserves BAR_020 Frenzy");
         var loaded = Game.LoadSnapshot(g.SaveSnapshot());
         Check(FrenzyRules.HasUnspent((Minion)loaded.IdEntityDic[s.Id]), "Snapshot preserves BAR_020 Frenzy");
+    }
+
+    private static void TestAstraReviewFixes()
+    {
+        // #1 BAR_545 Arcane Luminary: discounts generated cards in hand floored at 1, ignores deck-origin cards
+        {
+            var g = NewGame(p1: CardClass.MAGE, deckCard: "CS2_182", deckSize: 10);
+            var origDeckCard = g.Player1.HandZone.First(p => p.Card.Id == "CS2_182");
+            int origCost = origDeckCard.Cost;
+            var gen4 = PutInHand(g.Player1, "CS2_182"); // 4-cost generated (not in initial deck)
+            var gen2 = PutInHand(g.Player1, "CS2_120"); // 2-cost generated
+            var gen0 = PutInHand(g.Player1, "GAME_005"); // 0-cost generated
+            Play(g, PutInHand(g.Player1, "BAR_545"));
+            g.AuraUpdate();
+            Check(origDeckCard.Cost == origCost, $"BAR_545 does not discount deck-origin card (got {origDeckCard.Cost}, exp {origCost})");
+            Check(gen4.Cost == 2, $"BAR_545 discounts generated 4-cost to 2 (got {gen4.Cost})");
+            Check(gen2.Cost == 1, $"BAR_545 floors generated 2-cost at 1 (got {gen2.Cost})");
+            Check(gen0.Cost == 0, $"BAR_545 leaves generated 0-cost at 0 (got {gen0.Cost})");
+            var lum = g.Player1.BoardZone.First(m => m.Card.Id == "BAR_545");
+            lum.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            Check(gen4.Cost == 4 && gen2.Cost == 2, $"BAR_545 restores costs when removed (gen4={gen4.Cost}, gen2={gen2.Cost})");
+        }
+
+        // #2 BAR_321e Paralytic Poison: hero is Immune while attacking, clears when weapon leaves play
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            Play(g, PutInHand(g.Player1, "CS2_106")); // 3/2 weapon
+            Play(g, PutInHand(g.Player1, "BAR_321")); // Paralytic Poison
+            var enemy = Summon(g.Player2, "CS2_182"); // 4/5
+            int hpBefore = g.Player1.Hero.Health;
+            g.Process(HeroAttackTask.Any(g.Player1, enemy));
+            g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.Hero.Health == hpBefore, $"BAR_321 protects hero while attacking (before={hpBefore}, after={g.Player1.Hero.Health})");
+            Check(g.Player1.Hero[GameTag.IMMUNE_WHILE_ATTACKING] > 0, "BAR_321 sets hero IMMUNE_WHILE_ATTACKING aura");
+            Play(g, PutInHand(g.Player1, "CS2_106")); // replace weapon
+            g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.Hero[GameTag.IMMUNE_WHILE_ATTACKING] == 0, "BAR_321 clears hero immunity when weapon replaced");
+        }
+
+        // #3 WC_020 Perpetual Flame: native recast triggers Overload(1) per cast
+        {
+            var g = NewGame(p1: CardClass.SHAMAN);
+            Summon(g.Player2, "CS2_189"); // 1/1 (dies to 3)
+            Summon(g.Player2, "CS2_189"); // 1/1 (dies to 3)
+            int castsBefore = g.HistoryFacts.Query.Casts().Count(f => f.ControllerId == g.Player1.Id && f.Outcome == HistoryCastOutcome.Completed);
+            Play(g, PutInHand(g.Player1, "WC_020"));
+            int castsAfter = g.HistoryFacts.Query.Casts().Count(f => f.ControllerId == g.Player1.Id && f.Outcome == HistoryCastOutcome.Completed);
+            int overload = g.Player1.OverloadOwed;
+            Check(g.Player2.BoardZone.Count == 0, $"WC_020 clears both 1/1s via recast (left={g.Player2.BoardZone.Count})");
+            Check(overload == 2, $"WC_020 accumulates Overload(1) per recast (got {overload})");
+            Check(castsAfter - castsBefore == 2, $"WC_020 emits 2 real spell casts (got {castsAfter - castsBefore})");
+        }
+
+        // #4 BAR_843 Warsong Envoy: counts ALL damaged characters in simultaneous AoE wave
+        {
+            var g = NewGame(p1: CardClass.WARRIOR);
+            var envoy = Summon(g.Player1, "BAR_843"); // 1/3
+            var ally = Summon(g.Player1, "CS2_182");  // 4/5
+            var enemy = Summon(g.Player2, "CS2_182"); // 4/5
+            new SabberStoneCore.Tasks.SimpleTasks.DamageTask(1, SabberStoneCore.Tasks.SimpleTasks.EntityType.ALLMINIONS)
+                .Process(g, g.Player2, g.Player2.Hero, null);
+            g.DeathProcessingAndAuraUpdate();
+            Check(envoy.AttackDamage == 4, $"BAR_843 counts all 3 damaged minions in AoE wave (got {envoy.AttackDamage})");
+            Check(ally.Damage == 1 && enemy.Damage == 1, "AoE damaged both other minions");
+        }
+
+        // #5 BAR_541 Runed Orb shares CoreCostPools.Spell() / CORE_BAR_541 pool
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            var e = Summon(g.Player2, "CS2_182");
+            Play(g, PutInHand(g.Player1, "BAR_541"), e);
+            Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count == 3, "BAR_541 offers 3 spells from OfflineCardPools");
+            PickFirstChoice(g, g.Player1);
+            Check(g.Player1.HandZone.Any(p => p.Card.Type == CardType.SPELL), "BAR_541 adds discovered spell to hand");
+        }
+
+        // #6 BAR_308 Power Word: Fortitude counts itself while in hand
+        {
+            var g = NewGame(p1: CardClass.PRIEST, deckCard: "CS2_182", deckSize: 10);
+            foreach (var h in g.Player1.HandZone.ToArray()) Generic.RemoveFromZone(g.Player1, h);
+            var pwf = PutInHand(g.Player1, "BAR_308");
+            g.AuraUpdate();
+            Check(pwf.Cost == 7, $"BAR_308 counts itself (no other spells -> cost 7, got {pwf.Cost})");
+            PutInHand(g.Player1, "BAR_309"); // 1 extra spell
+            g.AuraUpdate();
+            Check(pwf.Cost == 6, $"BAR_308 counts itself + 1 other spell -> cost 6 (got {pwf.Cost})");
+        }
+
+        // #7 WC_015 Water Moccasin ignores Dormant minions via CountInteractable()
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            var moccasin = Summon(g.Player1, "WC_015");
+            Play(g, PutInHand(g.Player1, "WC_035")); // Archdruid Naralex (starts Dormant)
+            g.AuraUpdate();
+            Check(moccasin.Poisonous, "WC_015 keeps Poisonous beside Dormant minion");
+            Summon(g.Player1, "CS2_182"); // awake minion
+            g.AuraUpdate();
+            Check(!moccasin.Poisonous, "WC_015 loses Poisonous beside awake minion");
+        }
+
+        // #8 BAR_032 & WC_021 do not forward excess damage through Immune targets
+        {
+            var g = NewGame(p1: CardClass.HUNTER);
+            var m = Summon(g.Player2, "CS2_189"); // 1/1
+            m[GameTag.IMMUNE] = 1;
+            int oppHp = g.Player2.Hero.Health;
+            Play(g, PutInHand(g.Player1, "BAR_032"), m);
+            Check(g.Player2.Hero.Health == oppHp, "BAR_032 forwards 0 excess through Immune target");
+
+            var g2 = NewGame(p1: CardClass.WARLOCK);
+            var m2 = Summon(g2.Player2, "CS2_189"); // 1/1
+            m2[GameTag.IMMUNE] = 1;
+            int ownHp = g2.Player1.Hero.Health;
+            Play(g2, PutInHand(g2.Player1, "WC_021"), m2);
+            Check(g2.Player1.Hero.Health == ownHp, "WC_021 forwards 0 excess through Immune target");
+        }
     }
 }
