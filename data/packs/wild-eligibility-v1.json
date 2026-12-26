@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 12,
+  "currentPoolVersion": 11,
   "boosterId": 714,
   "expansions": [
     {
@@ -2487,29 +2487,6 @@
         "SCH_617", "SCH_618", "SCH_621", "SCH_622", "SCH_623", "SCH_700", "SCH_701", "SCH_702", "SCH_703", "SCH_704",
         "SCH_705", "SCH_706", "SCH_707", "SCH_708", "SCH_709", "SCH_710", "SCH_711", "SCH_712", "SCH_713", "SCH_714",
         "SCH_717"
-      ]
-    },
-    {
-      "poolVersion": 12,
-      "label": "wave-12-forged-in-the-barrens",
-      "cards": [
-        "BAR_020", "BAR_021", "BAR_022", "BAR_024", "BAR_025", "BAR_026", "BAR_027", "BAR_030", "BAR_031", "BAR_032",
-        "BAR_033", "BAR_034", "BAR_035", "BAR_037", "BAR_038", "BAR_040", "BAR_041", "BAR_042", "BAR_043", "BAR_044",
-        "BAR_045", "BAR_048", "BAR_060", "BAR_061", "BAR_062", "BAR_063", "BAR_064", "BAR_065", "BAR_069", "BAR_070",
-        "BAR_071", "BAR_072", "BAR_073", "BAR_074", "BAR_075", "BAR_076", "BAR_077", "BAR_078", "BAR_079", "BAR_080",
-        "BAR_081", "BAR_082", "BAR_305", "BAR_306", "BAR_307", "BAR_308", "BAR_309", "BAR_310", "BAR_311", "BAR_312",
-        "BAR_313", "BAR_314", "BAR_315", "BAR_316", "BAR_317", "BAR_318", "BAR_319", "BAR_320", "BAR_321", "BAR_322",
-        "BAR_323", "BAR_324", "BAR_334", "BAR_430", "BAR_533", "BAR_534", "BAR_535", "BAR_536", "BAR_537", "BAR_538",
-        "BAR_539", "BAR_540", "BAR_541", "BAR_542", "BAR_544", "BAR_545", "BAR_546", "BAR_547", "BAR_549", "BAR_550",
-        "BAR_551", "BAR_552", "BAR_705", "BAR_720", "BAR_721", "BAR_735", "BAR_743", "BAR_744", "BAR_745", "BAR_748",
-        "BAR_750", "BAR_751", "BAR_801", "BAR_812", "BAR_840", "BAR_841", "BAR_842", "BAR_843", "BAR_844", "BAR_845",
-        "BAR_846", "BAR_847", "BAR_848", "BAR_854", "BAR_860", "BAR_871", "BAR_873", "BAR_875", "BAR_876", "BAR_878",
-        "BAR_879", "BAR_880", "BAR_881", "BAR_888", "BAR_890", "BAR_891", "BAR_896", "BAR_902", "BAR_910", "BAR_911",
-        "BAR_912", "BAR_913", "BAR_914", "BAR_915", "BAR_916", "BAR_917", "BAR_918", "BAR_919", "WC_003", "WC_004",
-        "WC_005", "WC_006", "WC_007", "WC_008", "WC_013", "WC_014", "WC_015", "WC_016", "WC_017", "WC_020",
-        "WC_021", "WC_022", "WC_023", "WC_024", "WC_025", "WC_026", "WC_027", "WC_028", "WC_029", "WC_032",
-        "WC_033", "WC_034", "WC_035", "WC_036", "WC_037", "WC_040", "WC_041", "WC_042", "WC_701", "WC_803",
-        "WC_805", "WC_806"
       ]
     }
   ]
