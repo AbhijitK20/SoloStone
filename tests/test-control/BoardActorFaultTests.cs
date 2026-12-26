@@ -1,4 +1,4 @@
-// Regression tests for the BOARD_ACTOR_INVARIANT tracker (Bug #5): actor absence must end when the actors are seen
+// Regression tests for the BOARD_ACTOR_INVARIANT tracker: actor absence must end when the actors are seen
 // live, even while presentation is busy, stale ':missing' must not be re-emitted once visible, and per-match
 // counters/maxima reset when the matchId changes.
 internal static class BoardActorFaultTests

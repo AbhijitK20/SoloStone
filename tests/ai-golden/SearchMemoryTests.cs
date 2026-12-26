@@ -32,38 +32,6 @@ public static class SearchMemoryTests
     }
     private static NpcProfile Elite(NpcProfile p) => new NpcProfile(p.Id, p.Version, p.DisplayName, p.DeckId, p.HeroSkin, p.CardBack, p.Personality,
         new Budget(280000, 6000, 4000, 4, 3, 160, 25, dedupe: true), p.PlanId, p.HeroSkinPower);
-    internal static void BenchmarkBug4()
-    {
-        void Measure(string name, int count, Action action)
-        {
-            for (int i = 0; i < (count == 1 ? 3 : 200); i++) action();
-            var samples = new List<(double Ms, long Bytes)>();
-            for (int trial = 0; trial < 7; trial++) {
-                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-                long bytes = GC.GetAllocatedBytesForCurrentThread();
-                long start = System.Diagnostics.Stopwatch.GetTimestamp();
-                for (int i = 0; i < count; i++) action();
-                samples.Add((System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, GC.GetAllocatedBytesForCurrentThread() - bytes));
-            }
-            Console.WriteLine($"{name} x{count}: {samples.Select(s => s.Ms).OrderBy(x => x).ElementAt(3):F3} ms; {samples.Select(s => s.Bytes).OrderBy(x => x).ElementAt(3)} bytes");
-        }
-        var game = Wide();
-        for (int i = 0; i < 512; i++) _ = game.NextId;
-        Entity.FromCard(game.Player2, Cards.FromId("CS2_231"), zone: game.Player2.HandZone);
-        Measure("CloneExact sparse", 1000, () => GC.KeepAlive(game.CloneExact()));
-        Measure("Fair projection", 200, () => GC.KeepAlive(View(game)));
-        var root = View(game);
-        var ended = root.ForReplyEndTurn();
-        var sample = new HandSample(Enumerable.Repeat("CS2_182", ended.Facts.Opponent.Hand.Count(c => c.Unknown)), 1);
-        Measure("Reply sample", 200, () => GC.KeepAlive(ReplyModel.SampleRoots(ended, sample, 71, true)));
-        int nodes = 0;
-        Measure("Wide turn search", 1, () => {
-            var job = TurnPlanner.Job(root, Elite(NpcCatalog.All[0]), DeckPlans.DragonWarrior, 71);
-            while (!job.IsDone) job.StepNode();
-            nodes = job.Result.Nodes;
-        });
-        Console.WriteLine($"Search nodes: {nodes}");
-    }
     private static int Held(TurnPlannerJob job)
     {
         var beam = (TurnBeam)typeof(TurnPlannerJob).GetField("beam", Any).GetValue(job);

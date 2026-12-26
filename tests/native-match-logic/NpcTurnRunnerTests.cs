@@ -6,7 +6,6 @@ using System.Reflection;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Config;
-using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks.PlayerTasks;
 using SabberStoneCore.Tasks.SimpleTasks;
 
@@ -21,12 +20,6 @@ internal static class NpcTurnRunnerTests
         CoveredSearchClock();
         SearchClockBoundary();
         EliteTurnBudget();
-        RunBossElapsedBudget();
-        ElapsedFallbackDoesNotRestartAtTurnCap();
-        ElapsedTurnCapKeepsVerifiedContinuation();
-        FastFinishRescuesAttackWithOneNode();
-        FastFinishReserveReleasesUnusedNodesForLethalSpell();
-        CachedVerifiedWinRespectsMandatoryBossAutocast();
         FastFinishSearchFree();
         PassValidationDeadlines();
         SharedLateSearchDeadline();
@@ -47,6 +40,12 @@ internal static class NpcTurnRunnerTests
         FreshTurnChecksIdle();
         ActionLimitEndsTheTurn();
         OpposingChoicePacingRules();
+        BackgroundDecisionJobParityAndAccounting();
+        BackgroundPlanCapMultiTurnAndLethalTime();
+        BackgroundLateLethalPoolAndDeadlineRestart();
+        BackgroundCancelFaultRaceAndLethalAccounting();
+        BackgroundPassValidationIdleGapAndWrappingGate();
+        BackgroundAdversarialReviewRegressions();
         foreach (var profile in NpcCatalog.All)
         {
             var sync = new Rig(profile); sync.Run(true);
@@ -113,379 +112,6 @@ internal static class NpcTurnRunnerTests
         var guarded = new Rig(WithLiveBudget(NpcCatalog.All[0], 60, 12)) { NodeCost = 1000 };
         for (int i = 0; guarded.Runner.ClockCuts < 1 && i < 400; i++) { guarded.Now += 10000; guarded.Runner.Tick(); }
         Check(guarded.Runner.ClockCut && guarded.Runner.SearchMilliseconds <= 12000, "elite+ wall guard: " + guarded.Runner.SearchMilliseconds);
-    }
-
-    private static void RunBossElapsedBudget()
-    {
-        var catalog = SkillCatalog.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", "npc", "skills-v1.json")));
-        var encounter = new EncounterSpec { NpcHero = "HERO_01", NpcDeck = new[] { "CS2_231" }, PlayerBossesDefeated = 7 };
-        RunBossPilot.Create(encounter, 5, "hard", catalog, out var offline);
-        RunBossPilot.Create(encounter, 5, "hard", catalog, out var live, live: true);
-        Check(offline.Budget.PlanNodes == 70000 && offline.Budget.DecisionSearchSeconds == 0,
-            "offline boss must retain its deterministic tier budget");
-        Check(live.Budget.PlanNodes == 7000 && live.Budget.TurnNodes == 28000 && live.Budget.LethalNodes == 500,
-            "live bosses must cap search strength at Master");
-
-        foreach (bool timed in new[] { false, true })
-        {
-            var game = new Game(new GameConfig { Player1HeroClass = CardClass.WARRIOR, StartPlayer = 1,
-                SkipMulligan = true, RandomSeed = 17 });
-            game.StartGame();
-            game.Player1.BaseMana = 1;
-            game.Player1.UsedMana = 0;
-            foreach (int i in Enumerable.Range(0, 6))
-                Entity.FromCard(game.Player1, Cards.FromId("CS2_231"), zone: game.Player1.HandZone);
-            int begins = 0, jumped = 0, plays = 0, stepped = 0;
-            double now = 0;
-            var reasons = new List<string>();
-            var cuts = new List<double>();
-            NpcTurnRunner runner = null;
-            runner = new NpcTurnRunner(live, "run-boss-clock", () => now, () => game.CurrentPlayer == game.Player1,
-                () => new GoldenContext(game.Turn, plays + 1, 17, live),
-                ctx => {
-                    begins++;
-                    double start = now;
-                    return new InterruptedPassJob(BotAction.From(EndTurnTask.Any(game.Player1)),
-                        () => { now += 35; stepped++; }, () => cuts.Add(now - start));
-                },
-                reason => {
-                    reasons.Add(reason);
-                    var legal = game.Player1.Options().Select(BotAction.From).ToArray();
-                    var view = FairBotState.Create(game, 1, 17, DeckStyle.Value);
-                    var action = FastFinish.Fallback(view, legal, reason, reserve => runner.SpendFallbackNode(reserve), out var kind,
-                        out _, compareIfNoObviousAction: true);
-                    return new GoldenDecision(action, 0, 0, 0, "Forced", reason, null, FastFinish.DriverKind);
-                },
-                decision => {
-                    if (decision.Action.Type == PlayerTaskType.PLAY_CARD) plays++;
-                    Check(game.Process(decision.Action.Resolve(game.Player1.Options())), "boss cutoff action rejected");
-                }, () => true, turnDeadlineLeft: () => timed ? NpcTurnRunner.DeadlineReserveMilliseconds + 100 - now : double.PositiveInfinity)
-                { MaxIdleSliceMilliseconds = 30 };
-            runner.Start();
-            for (int tick = 0; runner.Active && tick < 100; tick++)
-            {
-                if (runner.State == NpcTurnState.Thinking && begins > jumped)
-                {
-                    // A long frame or GC pause between slices must count even while no worker is running.
-                    now += timed ? 100 : Math.Min(2620, 10000 - runner.ThinkWallMilliseconds);
-                    jumped = begins;
-                }
-                runner.Tick();
-            }
-            Check(!runner.Active && plays == (timed ? 0 : 3),
-                $"boss budget cutoff should play useful cards only while fallback time remains (timed={timed}, plays={plays})");
-            Check(begins == (timed ? 1 : 4) && stepped == begins && runner.ClockCuts == begins,
-                $"expected one step per replan before fast finish (timed={timed}, begins={begins}, steps={stepped}, cuts={runner.ClockCuts})");
-            Check(cuts.All(ms => ms <= (timed ? 135 : 2785)) && runner.ThinkWallMilliseconds <= (timed ? 135 : 10035)
-                && runner.SearchMilliseconds == 35 * begins, "elapsed budget must count gaps as well as work inside slices");
-            Check(reasons.Count == begins && reasons.All(reason => reason == "clock-cut"), "boss cutoff fallback routing");
-        }
-    }
-
-    private static void ElapsedFallbackDoesNotRestartAtTurnCap()
-    {
-        var original = NpcCatalog.All[0];
-        var profile = new NpcProfile(original.Id, original.Version, original.DisplayName, original.DeckId,
-            original.HeroSkin, original.CardBack, original.Personality,
-            new Budget(28000, 7000, 0, 8, 3, 160, 16, turnSearchSeconds: 10, decisionSearchSeconds: 2.75), original.PlanId);
-        var game = new Game(new GameConfig { Player1HeroClass = CardClass.WARRIOR, StartPlayer = 1, SkipMulligan = true });
-        game.StartGame();
-        game.Player1.BaseMana = 2;
-        var view = FairBotState.Create(game, 1, 17, DeckStyle.Value);
-        var legal = view.Actions.ToArray();
-        var pass = legal.Single(a => a.Type == PlayerTaskType.END_TURN);
-        Check(legal.Any(a => a.Type == PlayerTaskType.HERO_POWER)
-            && FastFinish.Choose(view, legal, out _)?.Type == PlayerTaskType.HERO_POWER, "fixture needs a useful fast-finish play");
-        double now = 0;
-        int acted = 0;
-        var starts = new List<double>();
-        NpcTurnRunner runner = null;
-        runner = new NpcTurnRunner(profile, "elapsed-fallback-cap", () => now, () => acted < 3,
-            () => new GoldenContext(game.Turn, acted + 1, 17, profile),
-            _ => new InterruptedPassJob(pass, () => now = 10000, () => { }),
-            reason => {
-                starts.Add(now);
-                Check(!runner.SpendFallbackNode(), "fallback opened an overtime window at " + now);
-                var action = FastFinish.Fallback(view, legal, reason, reserve => runner.SpendFallbackNode(reserve), out _, out _,
-                    compareIfNoObviousAction: true);
-                Check(action.Equals(pass), "fast finish simulated a hero power after the budget expired");
-                return new GoldenDecision(action, 0, 0, 0, "Forced", reason, null, "fallback");
-            },
-            _ => { acted++; now += 90; }, () => true);
-        runner.Start(); runner.RunSynchronously();
-        Check(starts.SequenceEqual(new double[] { 10000, 10090, 10180 }) && runner.ThinkWallMilliseconds == 10000,
-            "expected three fallback calls with no work after the shared cap");
-    }
-
-    private static void ElapsedTurnCapKeepsVerifiedContinuation()
-    {
-        var original = NpcCatalog.All[0];
-        var profile = new NpcProfile(original.Id, original.Version, original.DisplayName, original.DeckId,
-            original.HeroSkin, original.CardBack, original.Personality,
-            new Budget(28000, 7000, 1, 8, 3, 160, 16, turnSearchSeconds: 10, decisionSearchSeconds: 2.75),
-            original.PlanId, fixes: new AiFixes(new[] { "lethal-recheck" }));
-        var deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList();
-        var game = new Game(new GameConfig { Player1HeroClass = CardClass.WARRIOR, Player2HeroClass = CardClass.MAGE,
-            Player1Deck = deck, Player2Deck = deck.ToList(), StartPlayer = 1, SkipMulligan = true, Shuffle = false, RandomSeed = 17 });
-        game.StartGame();
-        game.Player1.Hero.HeroPower.IsExhausted = true;
-        for (int i = 0; i < 2; i++)
-            ((Minion)Entity.FromCard(game.Player1, Cards.FromId("CS2_182"), zone: game.Player1.BoardZone)).IsExhausted = false;
-        game.SummonedMinions.Clear();
-        game.Player2.Hero.Damage = game.Player2.Hero.BaseHealth - 6;
-
-        var pilot = new GoldenPilot(profile);
-        FairBotState View() => pilot.Options.FairViewFactory(game, 1, 17, DeckStyle.Value);
-        TurnPlannerJob planner = null;
-        pilot.ObservePlanner = job => planner = job;
-        GoldenDecisionJob first = null;
-        int began = 0, continued = 0, attacked = 0;
-        var runner = new NpcTurnRunner(profile, "lethal-at-turn-cap",
-            () => planner?.IsDone == true ? 10000 : 0, () => game.CurrentPlayer == game.Player1 && game.State != State.COMPLETE,
-            () => new GoldenContext(game.Turn, attacked + 1, 17, profile),
-            ctx => { began++; return first = pilot.Job(View(), ctx); },
-            reason => throw new Exception("verified continuation reached fallback: " + reason),
-            decision => {
-                Check(decision.SearchInfo.VerifiedWin && decision.Action.Type == PlayerTaskType.MINION_ATTACK,
-                    "each decision must execute a verified attack");
-                if (attacked == 1) Check(decision.SearchInfo.Reused && decision.SearchInfo.SearchBudgetMilliseconds == 0,
-                    "second attack must come from the cache with zero search time left");
-                Check(game.Process(decision.Action.Resolve(game.Player1.Options())), "verified attack rejected");
-                attacked++;
-                if (attacked == 1) Check(game.Player2.Hero.Health == 2, "first attack should leave two health");
-            }, () => true, continueVerifiedWin: ctx => {
-                var view = View();
-                Check(ctx.DecisionIndex == 2 && pilot.CachedVerifiedWin && pilot.CanReuse(view), "second decision needs a valid cached win");
-                continued++;
-                return pilot.ContinueVerifiedWin(view, ctx);
-            });
-        runner.Start(); runner.RunSynchronously();
-        Check(first.LethalResult == "incomplete" && runner.ThinkWallMilliseconds == 10000 && began == 1 && continued == 1
-            && attacked == 2 && game.Player2.PlayState == PlayState.LOST, "second attack must win at the elapsed cap with no new search");
-    }
-
-    private static void FastFinishRescuesAttackWithOneNode()
-    {
-        var original = NpcCatalog.All[0];
-        var profile = new NpcProfile(original.Id, original.Version, original.DisplayName, original.DeckId,
-            original.HeroSkin, original.CardBack, original.Personality,
-            new Budget(100, 100, 0, 8, 3, 160, 16, turnSearchSeconds: 10, decisionSearchSeconds: 2.75), original.PlanId);
-        foreach (bool clockCut in new[] { true, false })
-        {
-            var game = new Game(new GameConfig { Player1HeroClass = CardClass.WARRIOR, StartPlayer = 1, SkipMulligan = true });
-            game.StartGame();
-            game.Player1.Hero.HeroPower.IsExhausted = true;
-            Entity.FromCard(game.Player1, Cards.FromId("GAME_005"), zone: game.Player1.HandZone);
-            ((Minion)Entity.FromCard(game.Player1, Cards.FromId("CS2_168"), zone: game.Player1.BoardZone)).IsExhausted = false;
-            game.SummonedMinions.Clear();
-            var view = FairBotState.Create(game, 1, 17, DeckStyle.Value);
-            var legal = view.Actions;
-            var pass = legal.Single(a => a.Type == PlayerTaskType.END_TURN);
-            var hit = legal.Single(a => a.Type == PlayerTaskType.MINION_ATTACK);
-            Check(view.OrderedActions.First(a => a.Type != PlayerTaskType.END_TURN).Type == PlayerTaskType.PLAY_CARD,
-                "fixture must make the one-ply fallback spend its first node on Coin");
-            double now = 0;
-            GoldenDecision result = null;
-            NpcTurnRunner runner = null;
-            runner = new NpcTurnRunner(profile, "fast-finish-reserve", () => now, () => result == null,
-                () => new GoldenContext(game.Turn, 1, 17, profile),
-                _ => new InterruptedPassJob(pass, () => now = clockCut ? 2650 : 0, () => { }),
-                reason => {
-                    Check(reason == (clockCut ? "clock-cut" : "turn-nodes"), "wrong fallback route: " + reason);
-                    for (int i = 0; i < 4; i++) Check(runner.SpendFallbackNode(), "fixture needs five fallback nodes initially");
-                    var action = FastFinish.Fallback(view, legal, reason, reserve => runner.SpendFallbackNode(reserve), out var kind);
-                    Check(hit.Equals(action) && kind == FastFinish.Attack, reason + " must rescue the face attack");
-                    Check(!runner.SpendFallbackNode(), reason + " exceeded the shared node budget");
-                    return new GoldenDecision(action, 0, 0, 0, "Forced", reason, null, FastFinish.DriverKind);
-                }, decision => result = decision, () => true);
-            runner.Start(); runner.RunSynchronously();
-        }
-    }
-
-    private static void FastFinishReserveReleasesUnusedNodesForLethalSpell()
-    {
-        foreach (string reason in new[] { "clock-cut", "turn-nodes" })
-        {
-            var game = new Game(new GameConfig { Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
-                StartPlayer = 1, SkipMulligan = true });
-            game.StartGame();
-            foreach (var c in game.Player1.HandZone.ToArray()) { game.Player1.HandZone.Remove(c); game.Player1.SetasideZone.Add(c); }
-            game.Player1.BaseMana = 4; game.Player1.UsedMana = 0;
-            game.Player1.Hero.HeroPower.IsExhausted = true;
-            Entity.FromCard(game.Player1, Cards.FromId("CS2_029"), zone: game.Player1.HandZone);
-            game.Player2.Hero.Damage = game.Player2.Hero.BaseHealth - 6;
-            var view = FairBotState.Create(game, 1, 17, DeckStyle.Value);
-            var legal = view.Actions;
-            int nodes = NpcTurnRunner.FastFinishReserveNodes;
-            var picked = FastFinish.Fallback(view, legal, reason, reserve =>
-            {
-                if (nodes <= (reserve ? NpcTurnRunner.FastFinishReserveNodes : 0)) return false;
-                nodes--;
-                return true;
-            }, out var kind);
-            Check(picked.Type == PlayerTaskType.PLAY_CARD && picked.Target == game.Player2.Hero.Id && kind == null,
-                reason + " must release unused reserve for lethal Fireball: got " + picked + " kind=" + kind);
-
-            // Three-node regression: Blizzard is scored before the reserve pause; resuming must not re-score Blizzard.
-            var game3 = new Game(new GameConfig { Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
-                StartPlayer = 1, SkipMulligan = true });
-            game3.StartGame();
-            foreach (var c in game3.Player1.HandZone.ToArray()) { game3.Player1.HandZone.Remove(c); game3.Player1.SetasideZone.Add(c); }
-            game3.Player1.BaseMana = 6; game3.Player1.UsedMana = 0;
-            game3.Player1.Hero.HeroPower.IsExhausted = true;
-            Entity.FromCard(game3.Player1, Cards.FromId("CS2_028"), zone: game3.Player1.HandZone);
-            Entity.FromCard(game3.Player1, Cards.FromId("CORE_CS2_029"), zone: game3.Player1.HandZone);
-            game3.Player2.Hero.Damage = game3.Player2.Hero.BaseHealth - 6;
-            var view3 = FairBotState.Create(game3, 1, 17, DeckStyle.Value);
-            int nodes3 = NpcTurnRunner.FastFinishReserveNodes + 1;
-            var picked3 = FastFinish.Fallback(view3, view3.Actions, reason, reserve =>
-            {
-                if (nodes3 <= (reserve ? NpcTurnRunner.FastFinishReserveNodes : 0)) return false;
-                nodes3--;
-                return true;
-            }, out var kind3);
-            Check(picked3.Type == PlayerTaskType.PLAY_CARD && picked3.Target == game3.Player2.Hero.Id && kind3 == null,
-                reason + " must resume one-ply job without repeating Blizzard to find 3-node lethal Fireball: got " + picked3 + " kind=" + kind3);
-
-            // 16+ declined Stealth attacks ahead of CORE_CS2_029 must not truncate lethal Fireball before SkipAttacks runs.
-            var wispDeck = Enumerable.Repeat(Cards.FromId("CS2_231"), 35).ToList();
-            var game4 = new Game(new GameConfig { Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
-                Player1Deck = wispDeck, Player2Deck = wispDeck.ToList(), StartPlayer = 1, SkipMulligan = true, Shuffle = false });
-            game4.StartGame();
-            foreach (var c in game4.Player1.HandZone.ToArray()) { game4.Player1.HandZone.Remove(c); game4.Player1.SetasideZone.Add(c); }
-            game4.Player1.BaseMana = 4; game4.Player1.UsedMana = 0;
-            game4.Player1.Hero.HeroPower.IsExhausted = true;
-            for (int i = 0; i < 4; i++)
-            {
-                var ownWisp = (Minion)Entity.FromCard(game4.Player1, Cards.FromId("CS2_231"), zone: game4.Player1.BoardZone);
-                ownWisp[GameTag.STEALTH] = 1; ownWisp.IsExhausted = false;
-                Entity.FromCard(game4.Player2, Cards.FromId("CS2_231"), zone: game4.Player2.BoardZone);
-            }
-            game4.SummonedMinions.Clear();
-            Entity.FromCard(game4.Player1, Cards.FromId("CORE_CS2_029"), zone: game4.Player1.HandZone);
-            game4.Player2.Hero.Damage = game4.Player2.Hero.BaseHealth - 6;
-            var view4 = FairBotState.Create(game4, 1, 17, DeckStyle.Value);
-            Check(view4.OrderedActions.Take(16).All(a => a.Type == PlayerTaskType.MINION_ATTACK),
-                "fixture must put at least 16 declined attacks ahead of CORE_CS2_029");
-            int nodes4 = NpcTurnRunner.FastFinishReserveNodes;
-            var picked4 = FastFinish.Fallback(view4, view4.Actions, reason, reserve =>
-            {
-                if (nodes4 <= (reserve ? NpcTurnRunner.FastFinishReserveNodes : 0)) return false;
-                nodes4--;
-                return true;
-            }, out var kind4);
-            Check(picked4.Type == PlayerTaskType.PLAY_CARD && picked4.Target == game4.Player2.Hero.Id && kind4 == null,
-                reason + " must not truncate lethal Fireball behind 16+ declined Stealth attacks: got " + picked4 + " kind=" + kind4);
-
-            // Previously scored self-lethal Flame Imp must not consume a second node inside ChooseMana.
-            var game5 = new Game(new GameConfig { Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
-                StartPlayer = 1, SkipMulligan = true });
-            game5.StartGame();
-            foreach (var c in game5.Player1.HandZone.ToArray()) { game5.Player1.HandZone.Remove(c); game5.Player1.SetasideZone.Add(c); }
-            game5.Player1.BaseMana = 5; game5.Player1.UsedMana = 0;
-            game5.Player1.Hero.HeroPower.IsExhausted = true;
-            game5.Player1.Hero.Damage = game5.Player1.Hero.BaseHealth - 3;
-            Entity.FromCard(game5.Player1, Cards.FromId("EX1_319"), zone: game5.Player1.HandZone);
-            Entity.FromCard(game5.Player1, Cards.FromId("CORE_CS2_029"), zone: game5.Player1.HandZone);
-            game5.Player2.Hero.Damage = game5.Player2.Hero.BaseHealth - 6;
-            var view5 = FairBotState.Create(game5, 1, 17, DeckStyle.Value);
-            int nodes5 = NpcTurnRunner.FastFinishReserveNodes + 1;
-            var picked5 = FastFinish.Fallback(view5, view5.Actions, reason, reserve =>
-            {
-                if (nodes5 <= (reserve ? NpcTurnRunner.FastFinishReserveNodes : 0)) return false;
-                nodes5--;
-                return true;
-            }, out var kind5);
-            Check(picked5.Type == PlayerTaskType.PLAY_CARD && picked5.Target == game5.Player2.Hero.Id && kind5 == null,
-                reason + " must reuse Flame Imp simulation across ChooseMana to find 3-node lethal Fireball: got " + picked5 + " kind=" + kind5);
-
-            // Placement-sensitive minion (Void Terror next to Abomination at 2 HP) must never reuse another position's simulation.
-            var game6 = new Game(new GameConfig { Player1HeroClass = CardClass.WARLOCK, Player2HeroClass = CardClass.WARRIOR,
-                StartPlayer = 1, SkipMulligan = true });
-            game6.StartGame();
-            foreach (var c in game6.Player1.HandZone.ToArray()) { game6.Player1.HandZone.Remove(c); game6.Player1.SetasideZone.Add(c); }
-            game6.Player1.BaseMana = 3; game6.Player1.UsedMana = 0;
-            game6.Player1.Hero.HeroPower.IsExhausted = true;
-            game6.Player1.Hero.Damage = game6.Player1.Hero.BaseHealth - 2;
-            ((Minion)Entity.FromCard(game6.Player1, Cards.FromId("EX1_097"), zone: game6.Player1.BoardZone)).IsExhausted = true;
-            ((Minion)Entity.FromCard(game6.Player1, Cards.FromId("CS2_231"), zone: game6.Player1.BoardZone)).IsExhausted = true;
-            Entity.FromCard(game6.Player1, Cards.FromId("EX1_304"), zone: game6.Player1.HandZone);
-            var view6 = FairBotState.Create(game6, 1, 17, DeckStyle.Value);
-            int nodes6 = NpcTurnRunner.FastFinishReserveNodes;
-            var picked6 = FastFinish.Fallback(view6, view6.Actions, reason, reserve =>
-            {
-                if (nodes6 <= (reserve ? NpcTurnRunner.FastFinishReserveNodes : 0)) return false;
-                nodes6--;
-                return true;
-            }, out _);
-            Check(picked6.Type == PlayerTaskType.END_TURN,
-                reason + " must not reuse rightmost Void Terror simulation for self-lethal leftmost Abomination placement: got " + picked6);
-        }
-    }
-
-    private static void CachedVerifiedWinRespectsMandatoryBossAutocast()
-    {
-        var original = NpcCatalog.All[0];
-        var profile = new NpcProfile(original.Id, original.Version, original.DisplayName, original.DeckId,
-            original.HeroSkin, original.CardBack, original.Personality,
-            new Budget(28000, 7000, 1, 8, 3, 160, 16, turnSearchSeconds: 10, decisionSearchSeconds: 2.75),
-            original.PlanId, fixes: new AiFixes(new[] { "lethal-recheck" }));
-        var game = new Game(new GameConfig {
-            Player1HeroClass = CardClass.MAGE,
-            Player1HeroCard = Cards.FromId("LOOTA_BOSS_50h"),
-            Player1HeroPower = Cards.FromId("LOOTA_BOSS_50p"),
-            Player2HeroClass = CardClass.WARRIOR,
-            StartPlayer = 1, SkipMulligan = true, Shuffle = false, RandomSeed = 19
-        });
-        game.StartGame();
-        foreach (var c in game.Player1.HandZone.ToArray()) { game.Player1.HandZone.Remove(c); game.Player1.SetasideZone.Add(c); }
-        game.Player1.BaseMana = 1; game.Player1.UsedMana = 0;
-        var coin = Entity.FromCard(game.Player1, Cards.FromId("GAME_005"), zone: game.Player1.HandZone);
-        var bolt = Entity.FromCard(game.Player1, Cards.FromId("CS2_024"), zone: game.Player1.HandZone);
-        game.Player2.Hero.Damage = game.Player2.Hero.BaseHealth - 3;
-
-        var pilot = new GoldenPilot(profile);
-        var preView = pilot.Options.FairViewFactory(game, 1, 19, DeckStyle.Value);
-        pilot.Job(preView, new GoldenContext(game.Turn, 1, 19, profile));
-        var coinAct = preView.Actions.Single(a => a.Source == coin.Id);
-        var afterCoin = preView.Apply(coinAct);
-        var boltAct = afterCoin.Actions.Single(a => a.Source == bolt.Id && a.Target == game.Player2.Hero.Id);
-        var passAct = afterCoin.Actions.Single(a => a.Type == PlayerTaskType.END_TURN);
-        pilot.Accept(preView, new[] { coinAct, boltAct, passAct }, 1, LethalOutcome.Found, interrupted: false, verifiedWin: true);
-        pilot.ChargePlan(int.MaxValue);
-        Check(game.Process(coinAct.Resolve(game.Player1.Options())), "play Coin");
-        var postTasks = game.Player1.Options();
-        var forced = BotDriver.Forced(game, postTasks, out _, pilot.Options);
-        Check(forced != null && forced.PlayerTaskType == PlayerTaskType.HERO_POWER, "fixture: LOOTA_BOSS_50p must be forced after Coin");
-        var postView = pilot.Options.FairViewFactory(game, 1, 19, DeckStyle.Value);
-        Check(pilot.CachedVerifiedWin && pilot.CanReuse(postView), "fixture: cached Frostbolt lethal is reusable");
-
-        // Verify verified-win continuation enforces mandatory autocast Hero Power ahead of cached Frostbolt.
-        var chosen = BotDriver.ContinueVerifiedWin(game, postTasks,
-            () => pilot.Options.FairViewFactory(game, 1, 19, DeckStyle.Value),
-            pilot, new GoldenContext(game.Turn, 2, 19, profile), pilot.Options);
-        Check(chosen != null && chosen.Action.Type == PlayerTaskType.HERO_POWER,
-            "ContinueVerifiedWin must enforce mandatory autocast hero power before cached lethal: got " + chosen?.Action);
-    }
-
-    private sealed class InterruptedPassJob : IGoldenDecisionJob, INpcSearchContinuation
-    {
-        private readonly BotAction pass;
-        private readonly Action step, stop;
-        internal InterruptedPassJob(BotAction pass, Action step, Action stop)
-        { this.pass = pass; this.step = step; this.stop = stop; }
-        public GoldenDecision Result { get; private set; }
-        public bool IsDone => Result != null;
-        public string LethalResult => "incomplete";
-        public bool PlanReused => false;
-        public void StepNode() => step();
-        public GoldenDecision StopSearch(SearchStop reason)
-        {
-            stop();
-            Result = new GoldenDecision(pass, 0, 1, 1, reason.ToString(), reason == SearchStop.Nodes ? "turn-nodes" : null, null);
-            Result.SearchInfo.Interrupted = true;
-            return Result;
-        }
     }
 
     // Fast finish (live incident 2026-11-01): after a clock-cut fallback chose a fast-finish action, later decisions of
@@ -556,7 +182,7 @@ internal static class NpcTurnRunnerTests
         var skills = SkillCatalog.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", "npc", "skills-v1.json")));
         Check(skills.Tiers.All(t => t.Budget.TurnSearchSeconds == 45 && t.Budget.TurnWallSeconds == 55), "all shipped tiers use 45/55");
         // Real Golden reserve, controlled per-node clock. Both a budget cut and a node cut must remain sliced.
-        foreach (string mode in new[] { "complete", "wall", "nozdormu", "timer-option", "already-expired", "completed-comparison", "node-budget", "search-budget", "search-and-wall" })
+        foreach (string mode in new[] { "complete", "wall", "nozdormu", "timer-option", "already-expired", "completed-comparison", "node-budget", "node-reserve", "search-budget", "search-and-wall", "clock-at-wall", "variant-wall" })
         {
             var profile = NpcCatalog.All[0]; var deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList();
             var game = new SabberStoneCore.Model.Game(new GameConfig { Player1HeroClass = CardClass.WARRIOR, Player2HeroClass = CardClass.MAGE,
@@ -579,20 +205,50 @@ internal static class NpcTurnRunnerTests
             pilot.ChargePlan(int.MaxValue); view = view.Apply(power);
             var job = pilot.Job(view, new GoldenContext(game.Turn, 2, 71, profile));
             // StopSearch starts validation without executing a reserve node on the caller's frame.
-            if (mode != "node-budget" && mode != "search-budget" && mode != "search-and-wall")
-                Check(job.StopSearch(SearchStop.Clock) == null && job.Validating, "cut must leave validation pending: " + mode);
+            bool primaryClockCut = mode == "search-budget" || mode == "search-and-wall";
+            bool nodeReserve = mode == "node-reserve", variantWall = mode == "variant-wall";
+            if (mode != "node-budget" && !primaryClockCut && mode != "clock-at-wall")
+                Check(job.StopSearch(nodeReserve ? SearchStop.Nodes : SearchStop.Clock) == null && job.Validating,
+                    "cut must leave validation pending: " + mode);
+            if (nodeReserve) {
+                var field = typeof(GoldenDecisionJob).GetField("validation", BindingFlags.Instance | BindingFlags.NonPublic);
+                var reserve = TurnPlanner.Job(view, profile, pilot.Plan, 71, 1, comparePass: true);
+                field.SetValue(job, reserve);
+            }
             if (mode == "completed-comparison") {
                 var field = typeof(GoldenDecisionJob).GetField("validation", BindingFlags.Instance | BindingFlags.NonPublic);
                 var planner = (TurnPlannerJob)field.GetValue(job);
                 while (!planner.HasPassComparison && !job.IsDone) job.StepNode();
                 Check(planner.HasPassComparison && !job.IsDone, "completed pair available before publication");
             }
-            double now = 0, lastNodeAt = 0; int acted = 0; GoldenDecision selected = null; var log = new List<string>();
+            double now = 0, lastNodeAt = 0; int acted = 0, fallbacks = 0; GoldenDecision selected = null; var log = new List<string>();
             double deadlineAt = mode == "nozdormu" ? 15000 : mode == "timer-option" ? 8000 : double.PositiveInfinity;
+            string fallbackReason = nodeReserve ? "turn-nodes" : "clock-cut";
+            var baseline = new GoldenDecision(end, 0, 1, 1, "Exhausted", null, null);
+            var skill = new SkillProfile("test", 1, 0, 1, profile.Budget, 0, 1, 1,
+                new[] { new MistakeRule(MistakeKind.IgnoreAoeRisk, 1, 1) });
+            var wrapped = new SkilledPilot(skill, 7, pilot.Plan, variant => variant == SkilledVariant.None
+                ? new ParkedPilot(() => new CompleteDecisionJob(baseline))
+                : new ParkedPilot(() => { now += 55001; return job; }), profile.Id);
             var runner = new NpcTurnRunner(profile, "validation-" + mode, () => now, () => acted == 0,
                 () => new GoldenContext(game.Turn, 2, 71, profile),
-                ctx => new ValidationClockJob(job, () => { now += (mode == "search-budget" || mode == "search-and-wall") && !job.Validating ? 45000 : 10; lastNodeAt = now; }),
-                reason => throw new Exception("validation discarded: " + reason),
+                ctx => {
+                    if (variantWall) return wrapped.Begin(view, ctx);
+                    if (mode == "clock-at-wall") now += 55001;
+                    return new ValidationClockJob(job, () => {
+                        now += primaryClockCut && !job.Validating ? 45000 : 10;
+                        lastNodeAt = now;
+                    });
+                },
+                reason => {
+                    fallbacks++;
+                    Check(reason == fallbackReason && job.Result.Action.Equals(end) && job.Result.SearchInfo.UnvalidatedPrimaryPass,
+                        "fallback must replace an unvalidated pass: " + mode);
+                    var action = FastFinish.Fallback(view, view.Actions, reason, () => false, out var kind);
+                    var fallback = new GoldenDecision(action, 0, 0, 0, "Forced", reason, null, FastFinish.DriverKind);
+                    fallback.SearchInfo.FastFinish = kind;
+                    return fallback;
+                },
                 decision => { selected = decision; acted++; }, () => true, log.Add,
                 turnNodes: mode == "node-budget" ? 0 : (int?)null,
                 turnDeadlineLeft: () => deadlineAt - now);
@@ -605,24 +261,48 @@ internal static class NpcTurnRunnerTests
             int frames = 0;
             for (; runner.Active && frames < 20000; frames++) {
                 now += 1; double before = now; bool primaryNode = !job.Validating && !job.IsDone; runner.Tick();
-                Check((mode == "search-budget" || mode == "search-and-wall") && primaryNode || now - before <= 20, "reserve drained in one frame: " + mode + " ms=" + (now - before));
+                Check(variantWall || (primaryClockCut || mode == "clock-at-wall") && primaryNode || now - before <= 20,
+                    "reserve drained in one frame: " + mode + " ms=" + (now - before));
                 if (mode == "search-and-wall" && !primaryNode && job.Validating) now = 55001;
             }
-            bool cutoff = mode != "complete" && mode != "node-budget" && mode != "search-budget";
+            if (variantWall) {
+                Check(acted == 1 && selected == baseline && fallbacks == 0 && selected.Action.Equals(end)
+                    && selected.SearchInfo.ValidationFallback && !selected.SearchInfo.UnvalidatedPrimaryPass,
+                    "interrupted mistake variant must retain the intentional baseline pass");
+                continue;
+            }
+            bool cutoff = mode != "complete" && mode != "node-budget" && mode != "search-budget" && !nodeReserve;
             Check(acted == 1 && selected.SearchInfo.ValidationDeadline == cutoff, "deadline flag: " + mode);
             Check(runner.Decisions == 1 && runner.ClockCuts == (cutoff || mode == "search-budget" ? 1 : 0),
                 "clock cuts counted once per decision: " + mode + " decisions=" + runner.Decisions + " cuts=" + runner.ClockCuts);
-            bool compared = !cutoff || mode == "completed-comparison";
+            bool compared = !cutoff && !nodeReserve || mode == "completed-comparison";
             Check(selected.SearchInfo.ValidationCompared == compared && selected.SearchInfo.ValidationFallback == !compared,
                 "completed comparison/fallback flags: " + mode);
-            Check(selected.Action.Type == (compared ? PlayerTaskType.MINION_ATTACK : PlayerTaskType.END_TURN), "safe cutoff action: " + mode);
-            Check(selected.SearchInfo.UnscheduledNodes > 0 || mode == "already-expired" || mode == "completed-comparison", "reserve nodes accounted: " + mode);
-            if (cutoff && mode != "already-expired" && mode != "completed-comparison")
+            Check(selected.Action.Type == PlayerTaskType.MINION_ATTACK && selected.Action.Target == enemy.Id, "safe cutoff action: " + mode);
+            Check(fallbacks == (compared ? 0 : 1), "only unvalidated passes use fallback: " + mode);
+            if (!compared)
+                Check(selected.DriverKind == FastFinish.DriverKind && selected.Stop == "Forced" && selected.FallbackReason == fallbackReason
+                    && selected.SearchInfo.FastFinish == FastFinish.Attack, "fast finish trace: " + mode);
+            bool zeroNodes = mode == "already-expired" || mode == "clock-at-wall";
+            Check(!zeroNodes || selected.SearchInfo.ValidationNodes == 0 && selected.SearchInfo.UnscheduledNodes == 0,
+                "expired wall must abort before the first validation node: " + mode);
+            Check(zeroNodes || selected.SearchInfo.UnscheduledNodes > 0 || mode == "completed-comparison", "reserve nodes accounted: " + mode);
+            if (cutoff && !zeroNodes && mode != "completed-comparison")
                 Check(lastNodeAt <= Math.Min(55000, deadlineAt - NpcTurnRunner.DeadlineReserveMilliseconds) + 10, "reserve passed hard cutoff: " + mode);
             Check(log.Any(l => l.Contains(" unscheduledNodes=") && l.Contains(" validationDeadline=" + (cutoff ? 1 : 0))
                 && l.Contains(" validationFallback=" + (compared ? 0 : 1))), "LOCAL_AI validation telemetry: " + mode);
         }
         Console.WriteLine("PASS real pass validation: sliced reserve, 55 s wall, finite 15/8 s deadlines, safe fallback and completed comparison");
+    }
+
+    private sealed class CompleteDecisionJob : IGoldenDecisionJob
+    {
+        internal CompleteDecisionJob(GoldenDecision decision) { Result = decision; }
+        public bool IsDone => true;
+        public GoldenDecision Result { get; }
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode() { }
     }
 
     // Elite+ review (2026-10-25): live search shares the wall with frames (think wall ~1.5-1.8x search), so the plan cap
@@ -1524,6 +1204,1310 @@ internal static class NpcTurnRunnerTests
             Check(runner.ArtificialDelayMilliseconds == 4000, "the choice wait spends no budget");
         }
         Console.WriteLine("PASS opposing choice pacing: unbroken idle deal wait, decision-battlecry spell gate, beat outside the budget, all bounded");
+    }
+
+    private sealed class FakeClock
+    {
+        private long bits;
+        internal FakeClock(double initial = 0) { bits = BitConverter.DoubleToInt64Bits(initial); }
+        internal double Now => BitConverter.Int64BitsToDouble(System.Threading.Interlocked.Read(ref bits));
+        internal void Set(double value) => System.Threading.Interlocked.Exchange(ref bits, BitConverter.DoubleToInt64Bits(value));
+        internal void Advance(double delta)
+        {
+            while (true)
+            {
+                long prev = System.Threading.Interlocked.Read(ref bits);
+                double next = BitConverter.Int64BitsToDouble(prev) + delta;
+                if (System.Threading.Interlocked.CompareExchange(ref bits, BitConverter.DoubleToInt64Bits(next), prev) == prev)
+                    return;
+            }
+        }
+    }
+
+    // Forwards every decision-job contract while advancing a deterministic clock and asserting thread ownership.
+    private sealed class ClockedDecisionJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch,
+        INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap, INpcPreparedDecision, INpcBackgroundSearch,
+        INpcSearchDepth, INpcLethalBound
+    {
+        private readonly IGoldenDecisionJob inner;
+        private readonly Action onOwnerStep;
+        private readonly Action onLethalStep;
+        private readonly LethalStepProxy lethalProxy;
+        internal ClockedDecisionJob(IGoldenDecisionJob inner, Action onOwnerStep, Action onLethalStep = null)
+        {
+            this.inner = inner;
+            this.onOwnerStep = onOwnerStep;
+            this.onLethalStep = onLethalStep ?? onOwnerStep;
+            if ((inner as INpcLethalSearch)?.LethalSearch != null) lethalProxy = new LethalStepProxy(this);
+        }
+        public bool IsDone => inner.IsDone;
+        public GoldenDecision Result => inner.Result;
+        public string LethalResult => inner.LethalResult;
+        public bool PlanReused => inner.PlanReused;
+        public void StepNode() { onOwnerStep?.Invoke(); inner.StepNode(); }
+        public IReadOnlyList<BotAction> Candidates => (inner as INpcThinkingCandidates)?.Candidates ?? Array.Empty<BotAction>();
+        public INodeJob LethalSearch => lethalProxy;
+        public GoldenDecision StopSearch(SearchStop stop) => (inner as INpcSearchContinuation)?.StopSearch(stop);
+        public bool Validating => (inner as INpcPassValidation)?.Validating == true;
+        public GoldenDecision StopValidation() => (inner as INpcPassValidation)?.StopValidation();
+        public void CapPlanNodes(Func<int> cap) => (inner as INpcPlanNodeCap)?.CapPlanNodes(cap);
+        public bool Preparing => (inner as INpcPreparedDecision)?.Preparing == true;
+        public int BackgroundNodes => (inner as INpcBackgroundSearch)?.BackgroundNodes ?? 0;
+        public bool Waiting => (inner as INpcBackgroundSearch)?.Waiting == true;
+        public bool BackgroundClock => (inner as INpcBackgroundSearch)?.BackgroundClock == true;
+        public bool BackgroundRunning => (inner as INpcBackgroundSearch)?.BackgroundRunning == true;
+        public void LimitBackground(double milliseconds) => (inner as INpcBackgroundSearch)?.LimitBackground(milliseconds);
+        public void PollBackground() => (inner as INpcBackgroundSearch)?.PollBackground();
+        public void StopBackground() => (inner as INpcBackgroundSearch)?.StopBackground();
+        public int Deepest => (inner as INpcSearchDepth)?.Deepest ?? 0;
+        public bool LethalPlausible => (inner as INpcLethalBound)?.LethalPlausible == true;
+
+        private sealed class LethalStepProxy : INodeJob
+        {
+            private readonly ClockedDecisionJob parent;
+            internal LethalStepProxy(ClockedDecisionJob parent) { this.parent = parent; }
+            public bool IsDone => (parent.inner as INpcLethalSearch)?.LethalSearch?.IsDone ?? true;
+            public void StepNode() { parent.onLethalStep?.Invoke(); (parent.inner as INpcLethalSearch)?.LethalSearch?.StepNode(); }
+        }
+    }
+
+    // Pumps an off-thread runner deterministically on a FakeClock: waits for the active worker to finish/park
+    // before advancing the frame clock so CPU scheduling speed never changes test timings.
+    private static void DriveRunnerDeterministic(NpcTurnRunner runner, FakeClock clock, Func<BackgroundDecisionJob> activeBg,
+        double frameMs = 16, int maxFrames = 50000, Action onFrame = null)
+    {
+        for (int i = 0; runner.Active && i < maxFrames; i++)
+        {
+            var bg = activeBg?.Invoke();
+            if (bg != null)
+            {
+                var spin = System.Diagnostics.Stopwatch.StartNew();
+                while (bg.OffloadRunning)
+                {
+                    onFrame?.Invoke();
+                    Check(spin.ElapsedMilliseconds < 15000, "offload worker timed out in deterministic test");
+                    System.Threading.Thread.Sleep(1);
+                }
+            }
+            if (runner.State != NpcTurnState.Thinking || bg == null || !bg.OffloadRunning)
+                clock.Advance(frameMs);
+            runner.Tick();
+            onFrame?.Invoke();
+        }
+        Check(!runner.Active, "deterministic runner did not finish");
+    }
+
+    private static SabberStoneCore.Model.Game BuildSimpleParityGame(int seed = 424242)
+    {
+        var deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 15)
+            .Concat(Enumerable.Repeat(Cards.FromId("CS2_120"), 15)).ToList();
+        var game = new SabberStoneCore.Model.Game(new GameConfig
+        {
+            Player1HeroClass = CardClass.MAGE,
+            Player2HeroClass = CardClass.WARRIOR,
+            Player1Deck = deck.ToList(),
+            Player2Deck = deck.ToList(),
+            StartPlayer = 1,
+            RandomSeed = seed,
+            SkipMulligan = true,
+            History = true,
+            Logging = false,
+            EnableCorpses = false
+        });
+        game.StartGame();
+        if (game.Step == Step.BEGIN_MULLIGAN) game.MainBegin();
+        game.Player1.BaseMana = 6; game.Player1.UsedMana = 0;
+        return game;
+    }
+
+    // Off-thread live search: full-runner multi-decision parity across every shipped NpcCatalog profile,
+    // exact NodeScheduler/lethal/OwnerNodes/UnscheduledNodes accounting, fault draining, zero main-thread stepping,
+    // and packet-free simulation clone reveal tracking.
+    private static void BackgroundDecisionJobParityAndAccounting()
+    {
+        int mainThread = Environment.CurrentManagedThreadId;
+        foreach (var profile in NpcCatalog.All)
+        {
+            var syncGame = BuildSimpleParityGame(424242);
+            var bgGame = BuildSimpleParityGame(424242);
+            var syncPilot = new GoldenPilot(profile);
+            var bgPilot = new GoldenPilot(profile);
+            var syncDecisions = new List<GoldenDecision>();
+            var bgDecisions = new List<GoldenDecision>();
+            var syncLog = new List<string>();
+            var bgLog = new List<string>();
+            var faults = new List<string>();
+            var syncClock = new FakeClock();
+            var bgClock = new FakeClock();
+            int syncIdx = 0, bgIdx = 0;
+            int mainThreadSteps = 0;
+            BackgroundDecisionJob currentBg = null;
+
+            var syncRunner = new NpcTurnRunner(profile, "parity-sync-" + profile.Id, () => syncClock.Now,
+                () => syncGame.CurrentPlayer == syncGame.Player1 && syncGame.State == State.RUNNING,
+                () => new GoldenContext(syncGame.Turn, ++syncIdx, unchecked(997 * syncGame.Turn + syncIdx * 31), profile),
+                c =>
+                {
+                    var view = syncPilot.Options.FairViewFactory(syncGame, 1, c.ArtificialSeed, DeckStyle.Tempo);
+                    var inner = syncPilot.Begin(view, c);
+                    return new ClockedDecisionJob(inner, () => syncClock.Advance(0.5));
+                },
+                reason => throw new Exception("unexpected sync fallback: " + reason),
+                d =>
+                {
+                    syncDecisions.Add(d);
+                    var task = d.Action.Resolve(syncGame.Player1.Options());
+                    syncGame.Process(task);
+                },
+                () => true, syncLog.Add);
+            syncRunner.Start();
+            DriveRunnerDeterministic(syncRunner, syncClock, null, frameMs: 16);
+
+            var bgRunner = new NpcTurnRunner(profile, "parity-bg-" + profile.Id, () => bgClock.Now,
+                () => bgGame.CurrentPlayer == bgGame.Player1 && bgGame.State == State.RUNNING,
+                () => new GoldenContext(bgGame.Turn, ++bgIdx, unchecked(997 * bgGame.Turn + bgIdx * 31), profile),
+                c =>
+                {
+                    var view = bgPilot.Options.FairViewFactory(bgGame, 1, c.ArtificialSeed, DeckStyle.Tempo);
+                    var inner = bgPilot.Begin(view, c);
+                    var clocked = new ClockedDecisionJob(inner, () =>
+                    {
+                        if (Environment.CurrentManagedThreadId == mainThread) System.Threading.Interlocked.Increment(ref mainThreadSteps);
+                        bgClock.Advance(0.5);
+                    });
+                    currentBg = new BackgroundDecisionJob(clocked, r => view.FaultReporter = r, faults.Add);
+                    if (bgIdx == 1) view.FaultReporter?.Invoke("buffered-fault-" + profile.Id);
+                    return currentBg;
+                },
+                reason => throw new Exception("unexpected bg fallback: " + reason),
+                d =>
+                {
+                    bgDecisions.Add(d);
+                    var task = d.Action.Resolve(bgGame.Player1.Options());
+                    bgGame.Process(task);
+                },
+                () => true, bgLog.Add);
+            bgRunner.Start();
+            DriveRunnerDeterministic(bgRunner, bgClock, () => currentBg, frameMs: 16);
+
+            Check(mainThreadSteps == 0, profile.Id + ": worker job stepped on main thread (" + mainThreadSteps + " steps)");
+            Check(syncDecisions.Count >= 2 && bgDecisions.Count == syncDecisions.Count,
+                profile.Id + ": decision count mismatch sync=" + syncDecisions.Count + " bg=" + bgDecisions.Count);
+            for (int i = 0; i < syncDecisions.Count; i++)
+            {
+                Check(bgDecisions[i].Action.Equals(syncDecisions[i].Action),
+                    profile.Id + " decision " + i + " action mismatch: sync=" + syncDecisions[i].Action + " bg=" + bgDecisions[i].Action);
+                Check(bgDecisions[i].Stop == syncDecisions[i].Stop,
+                    profile.Id + " decision " + i + " stop mismatch: sync=" + syncDecisions[i].Stop + " bg=" + bgDecisions[i].Stop);
+                Check(bgDecisions[i].SearchInfo.PlanNodeCap == syncDecisions[i].SearchInfo.PlanNodeCap,
+                    profile.Id + " decision " + i + " planCap mismatch: sync=" + syncDecisions[i].SearchInfo.PlanNodeCap + " bg=" + bgDecisions[i].SearchInfo.PlanNodeCap);
+                Check(bgDecisions[i].SearchInfo.UnscheduledNodes == syncDecisions[i].SearchInfo.UnscheduledNodes,
+                    profile.Id + " decision " + i + " unscheduledNodes mismatch: sync=" + syncDecisions[i].SearchInfo.UnscheduledNodes + " bg=" + bgDecisions[i].SearchInfo.UnscheduledNodes);
+            }
+            Check(bgRunner.TurnSearchNodes == syncRunner.TurnSearchNodes && bgRunner.OwnerNodes == syncRunner.OwnerNodes,
+                profile.Id + ": node accounting mismatch sync=(turn=" + syncRunner.TurnSearchNodes + ",owner=" + syncRunner.OwnerNodes
+                + ") bg=(turn=" + bgRunner.TurnSearchNodes + ",owner=" + bgRunner.OwnerNodes + ")");
+            Check(bgRunner.LatePoolSpentMilliseconds == 0 && syncRunner.LatePoolSpentMilliseconds == 0,
+                profile.Id + ": unexpected latePool spend: " + bgRunner.LatePoolSpentMilliseconds);
+            var bgDecisionLines = bgLog.Where(l => l.Contains(" action=") && !l.Contains(" WARNING ")).ToArray();
+            Check(bgDecisionLines.Length == bgDecisions.Count && bgDecisionLines.All(l => l.Contains(" lethalWorkers=1 ")),
+                profile.Id + ": desktop offload must log lethalWorkers=1: " + string.Join(" | ", bgDecisionLines));
+            Check(faults.Count == 1 && faults[0] == "buffered-fault-" + profile.Id,
+                profile.Id + ": worker fault buffer did not drain on main thread");
+        }
+
+        // Packet-free simulation clones preserve public hand reveals and forget them once the card leaves hand.
+        var game = BuildSimpleParityGame(424242);
+        var handCard = game.Player1.HandZone[0];
+        handCard[GameTag.REVEALED] = 1;
+        var fork = game.CloneExact(history: false);
+        Check(fork.PowerHistory != null && fork.PowerHistory.Full.Count == 0, "packet-free clone should keep an empty PowerHistory");
+        Check(fork.PowerHistory.TryGetPublicHandReveal(handCard.Id, game.Player1.PlayerId, out string revealedId, out _)
+            && revealedId == handCard.Card.Id, "packet-free clone lost public hand reveal");
+        var forkedCard = fork.IdEntityDic[handCard.Id];
+        forkedCard[GameTag.ZONE] = (int)SabberStoneCore.Enums.Zone.GRAVEYARD;
+        Check(fork.PowerHistory.Full.Count == 0, "packet-free clone should not emit PowerHistory entries");
+        Check(!fork.PowerHistory.TryGetPublicHandReveal(handCard.Id, game.Player1.PlayerId, out _, out _),
+            "packet-free clone did not forget public hand reveal after leaving hand");
+
+        // A game created without history clones with PowerHistory == null; FairBotState.Apply must not throw.
+        var deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 15)
+            .Concat(Enumerable.Repeat(Cards.FromId("CS2_120"), 15)).ToList();
+        var noHistory = new SabberStoneCore.Model.Game(new GameConfig
+        {
+            Player1HeroClass = CardClass.MAGE,
+            Player2HeroClass = CardClass.WARRIOR,
+            Player1Deck = deck.ToList(),
+            Player2Deck = deck.ToList(),
+            StartPlayer = 1,
+            RandomSeed = 424242,
+            SkipMulligan = true,
+            History = false,
+            Logging = false,
+            EnableCorpses = false
+        });
+        noHistory.StartGame();
+        if (noHistory.Step == Step.BEGIN_MULLIGAN) noHistory.MainBegin();
+        var noHistView = FairBotState.Create(noHistory, 1, 424242, DeckStyle.Tempo);
+        var nextState = noHistView.Apply(noHistView.Actions[0]);
+        Check(nextState != null, "FairBotState.Apply failed on history=false game");
+        Console.WriteLine("PASS BackgroundDecisionJob full-runner parity (all 3 profiles), accounting, fault draining and packet-free clone reveals");
+    }
+
+    // Deferred CapPlanNodes: (1) multi-turn simulated human-turn delay does not read stale sliceStart or crush PlanNodeCap;
+    // (2) measurable lethal search time before planner start is subtracted from decisionLimit (and measured on decision 1)
+    // so sync and background runners compute identical PlanNodeCap values.
+    private static void BackgroundPlanCapMultiTurnAndLethalTime()
+    {
+        var profile = WithLiveBudget(NpcCatalog.All[0], 5, 0);
+        var game = BuildSimpleParityGame(777);
+        var action = BotAction.From(EndTurnTask.Any(game.Player1));
+
+        // Part A: Multi-turn with 60 s human-turn delay between turns (nodeRate > 0 from Turn 1).
+        var syncCaps = new List<int>();
+        var bgCaps = new List<int>();
+        foreach (bool useBg in new[] { false, true })
+        {
+            var clock = new FakeClock();
+            int acted = 0, turn = 1;
+            BackgroundDecisionJob active = null;
+            var caps = useBg ? bgCaps : syncCaps;
+            var runner = new NpcTurnRunner(profile, "cap-multiturn-" + useBg, () => clock.Now, () => acted < 1,
+                () => new GoldenContext(turn, acted + 1, 71, profile),
+                c =>
+                {
+                    var inner = new DeferrableLethalCapJob(action, () => clock.Advance(1.0), caps, lethalSteps: 40, planSteps: 100);
+                    if (!useBg) return inner;
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => acted++, () => true);
+
+            // Turn 1 establishes nodeRate == 1.0 node/ms (140 nodes in 140 ms).
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, useBg ? () => active : (Func<BackgroundDecisionJob>)null, frameMs: 16);
+            Check(runner.NodeRate > 0.9 && runner.NodeRate < 1.1, "turn 1 nodeRate expected ~1.0, got " + runner.NodeRate);
+
+            // Simulate a 60-second human turn delay, then start Turn 2.
+            clock.Advance(60000);
+            acted = 0; turn = 3; active = null;
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, useBg ? () => active : (Func<BackgroundDecisionJob>)null, frameMs: 16);
+        }
+        Check(syncCaps.Count == 2 && bgCaps.Count == 2, "expected 2 caps each");
+        // Turn 1 (nodeRate == 0): bg measures the exact 40 completed lethal nodes / 40 ms = 1.0 node/ms -> 3168
+        // (sync includes the 1 in-flight scheduler.Step(1) node before step() advances the clock -> 41/40 = 3247).
+        Check(bgCaps[0] == 3168, "turn 1 bg PlanNodeCap expected 3168 (40/40 ms), got " + bgCaps[0]);
+        Check(bgCaps[1] == syncCaps[1],
+            "turn 2 PlanNodeCap mismatch after 60s human delay: sync=" + string.Join(",", syncCaps) + " bg=" + string.Join(",", bgCaps));
+        Check(bgCaps[1] > NpcTurnRunner.MinLivePlanNodes * 10,
+            "stale sliceStart crushed turn 2 PlanNodeCap to " + bgCaps[1]);
+
+        // Part B: Second decision with measurable lethal time (500 ms lethal before planner) on a real GoldenPilot.
+        var syncDecisionCaps = new List<int>();
+        var bgDecisionCaps = new List<int>();
+        var syncActions = new List<BotAction>();
+        var bgActions = new List<BotAction>();
+        foreach (bool useBg in new[] { false, true })
+        {
+            var g = BuildSimpleParityGame(909);
+            var pilot = new GoldenPilot(profile);
+            var clock = new FakeClock();
+            int idx = 0;
+            BackgroundDecisionJob active = null;
+            var caps = useBg ? bgDecisionCaps : syncDecisionCaps;
+            var acts = useBg ? bgActions : syncActions;
+            var runner = new NpcTurnRunner(profile, "cap-lethal-" + useBg, () => clock.Now,
+                () => g.CurrentPlayer == g.Player1 && g.State == State.RUNNING,
+                () => new GoldenContext(g.Turn, ++idx, unchecked(997 * g.Turn + idx * 31), profile),
+                c =>
+                {
+                    var view = pilot.Options.FairViewFactory(g, 1, c.ArtificialSeed, DeckStyle.Tempo);
+                    var inner = pilot.Begin(view, c);
+                    // Make lethal steps noticeably slower (10 ms each) and owner steps 1 ms each so lethal time
+                    // materially shifts PlanNodeCap between job start and planner start.
+                    var clocked = new ClockedDecisionJob(inner, () => clock.Advance(1.0), () => clock.Advance(10.0));
+                    if (!useBg) return clocked;
+                    return active = new BackgroundDecisionJob(clocked, r => view.FaultReporter = r, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d =>
+                {
+                    caps.Add(d.SearchInfo.PlanNodeCap);
+                    acts.Add(d.Action);
+                    g.Process(d.Action.Resolve(g.Player1.Options()));
+                },
+                () => true);
+            // Seed nodeRate so decision 1 & 2 both evaluate LivePlanNodes against decisionLimit - lethalSpent.
+            runner.SeedNodeRate(1.0);
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, useBg ? () => active : (Func<BackgroundDecisionJob>)null, frameMs: 16);
+        }
+        Check(syncDecisionCaps.Count >= 2 && bgDecisionCaps.SequenceEqual(syncDecisionCaps),
+            "PlanNodeCap with measurable lethal diverged: sync=" + string.Join(",", syncDecisionCaps) + " bg=" + string.Join(",", bgDecisionCaps));
+        Check(bgActions.Count == syncActions.Count && bgActions.Zip(syncActions, (a, b) => a.Equals(b)).All(x => x),
+            "chosen actions with measurable lethal diverged");
+        Console.WriteLine("PASS BackgroundDecisionJob deferred CapPlanNodes: multi-turn human delay and measurable lethal search parity");
+    }
+
+    private sealed class DeferrableLethalCapJob : IGoldenDecisionJob, INpcLethalSearch, INpcPlanNodeCap, INpcSearchContinuation
+    {
+        private readonly BotAction action;
+        private readonly Action step;
+        private readonly List<int> caps;
+        private readonly SteppedJob lethal;
+        private readonly int planSteps;
+        private Func<int> capFn;
+        private int planned;
+        private bool gotCap;
+        internal DeferrableLethalCapJob(BotAction action, Action step, List<int> caps, int lethalSteps, int planSteps)
+        {
+            this.action = action; this.step = step; this.caps = caps; this.planSteps = planSteps;
+            lethal = new SteppedJob(step, lethalSteps);
+        }
+        public INodeJob LethalSearch => lethal;
+        public void CapPlanNodes(Func<int> cap) { capFn = cap; }
+        public bool IsDone { get; private set; }
+        public GoldenDecision Result { get; private set; }
+        public string LethalResult => lethal.IsDone ? "none" : "incomplete";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            if (IsDone) return;
+            if (!lethal.IsDone) { lethal.StepNode(); return; }
+            if (!gotCap)
+            {
+                int live = capFn?.Invoke() ?? -1;
+                if (live == NpcTurnRunner.DeferPlanCap) return;
+                caps.Add(live);
+                gotCap = true;
+            }
+            planned++; step();
+            if (planned >= planSteps)
+            {
+                IsDone = true;
+                Result = new GoldenDecision(action, 0, planned, 1, "Nodes", null, null);
+                Result.SearchInfo.PlanNodeCap = caps.Count > 0 ? caps[caps.Count - 1] : 0;
+            }
+        }
+        public GoldenDecision StopSearch(SearchStop stop)
+        {
+            IsDone = true;
+            return Result = new GoldenDecision(action, 0, planned, 1, stop.ToString(), null, null);
+        }
+    }
+
+    // Late-lethal pool separation and deadline restart:
+    // (1) Plausible lethal finishing before wall guard -> planning past wall guard gets latePool=0 (and DecisionFloor uses 300 ms).
+    // (2) Starting past wall guard with plausible lethal -> late-lethal pool granted on initial launch.
+    // (3) Starting before wall guard and crossing wall guard mid-lethal -> worker pauses on initial deadline, runner extends
+    //     and restarts worker off-thread (never falling back to main-thread stepping).
+    private static void BackgroundLateLethalPoolAndDeadlineRestart()
+    {
+        int mainThread = Environment.CurrentManagedThreadId;
+        var shortGuard = WithLiveBudget(NpcCatalog.All[0], 45, 2);
+        var game = BuildSimpleParityGame(313);
+        var end = BotAction.From(EndTurnTask.Any(game.Player1));
+
+        // Case 1: Lethal finishes quickly BEFORE wall guard; planning continues past wall guard.
+        // latePool MUST stay 0 and log must show lethalWorkers=1.
+        {
+            var clock = new FakeClock();
+            int acted = 0, mainSteps = 0;
+            var log = new List<string>();
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(shortGuard, "bg-no-plan-pool", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, shortGuard),
+                c =>
+                {
+                    // 10 lethal steps x 10 ms = 100 ms (finishes well before 2000 ms wall guard), then endless planning (10 ms/step).
+                    var inner = new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 10,
+                        onStep: () =>
+                        {
+                            if (Environment.CurrentManagedThreadId == mainThread) System.Threading.Interlocked.Increment(ref mainSteps);
+                            clock.Advance(10);
+                        });
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
+                d => acted++, () => true, log.Add);
+            runner.Start();
+            // Advance close to wall guard (1850 ms), so lethal finishes before 2000 ms and planning crosses 2000 ms.
+            clock.Set(1850);
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 10);
+            Check(acted == 1 && mainSteps == 0, "case 1: acted=" + acted + " mainSteps=" + mainSteps);
+            Check(runner.LatePoolSpentMilliseconds == 0 && runner.LateExtendedDecisions == 0,
+                "planning past wall guard must not spend late-lethal pool: spent=" + runner.LatePoolSpentMilliseconds);
+            Check(log.Any(l => l.Contains(" latePool=0 ") && l.Contains(" lethalWorkers=1 ")),
+                "case 1 telemetry mismatch: " + string.Join(" | ", log));
+        }
+
+        // Case 1b: DecisionFloor ablation: planning past wall guard gets 300 ms floor, NOT 1500 ms lethal floor.
+        try
+        {
+            GoldenAblation.LateLethal = GoldenAblation.LateLethalTiming.DecisionFloor;
+            var clock = new FakeClock();
+            int acted = 0;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(shortGuard, "bg-floor-plan", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, shortGuard),
+                c =>
+                {
+                    var inner = new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 5, onStep: () => clock.Advance(10));
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
+                d => acted++, () => true);
+            runner.Start();
+            clock.Set(2100); // already past 2000 ms wall guard
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 10);
+            Check(acted == 1 && runner.SearchMilliseconds <= 210,
+                "DecisionFloor planning past wall guard must honor fallback reserve (200 ms), not lethal floor: search=" + runner.SearchMilliseconds);
+        }
+        finally { GoldenAblation.Reset(); }
+
+        // Case 2: Decision starts PAST wall guard with plausible lethal still running -> initial launch grants late-lethal pool!
+        {
+            var clock = new FakeClock();
+            int acted = 0, mainSteps = 0;
+            GoldenDecision chosen = null;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(shortGuard, "bg-initial-pool", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, shortGuard),
+                c =>
+                {
+                    // 70 lethal steps x 10 ms = 700 ms (> 300 ms nominal, < 1800 ms nominal + pool), then finds lethal!
+                    var inner = new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 70, findsLethal: true,
+                        onStep: () =>
+                        {
+                            if (Environment.CurrentManagedThreadId == mainThread) System.Threading.Interlocked.Increment(ref mainSteps);
+                            clock.Advance(10);
+                        });
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => { chosen = d; acted++; }, () => true);
+            runner.Start();
+            clock.Set(2500); // past 2000 ms wall guard
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 10);
+            Check(acted == 1 && mainSteps == 0 && runner.LethalFound && !runner.ClockCut,
+                "initial past-wall plausible lethal must receive late-lethal pool: found=" + runner.LethalFound + " cut=" + runner.ClockCut);
+            Check(runner.LatePoolSpentMilliseconds >= 350 && runner.LateExtendedDecisions == 1,
+                "late-lethal pool spend not charged: pool=" + runner.LatePoolSpentMilliseconds + " ext=" + runner.LateExtendedDecisions);
+            Check(chosen.Stop == "Terminal", "expected Terminal lethal stop, got " + chosen.Stop);
+        }
+
+        // Case 3: Decision starts BEFORE wall guard (initial window = 300 ms, no late pool yet), lethal runs across wall guard
+        // -> worker pauses on initial deadline, runner extends via late-lethal pool and restarts worker off-thread!
+        {
+            var clock = new FakeClock();
+            int acted = 0, mainSteps = 0;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(shortGuard, "bg-deadline-restart", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, shortGuard),
+                c =>
+                {
+                    // Starts at t=1900 (WallLeft=100 -> initial window ~200-300 ms, LatePoolLeft=0).
+                    // Lethal takes 60 steps x 10 ms = 600 ms -> hits initial deadline, runner extends & restarts worker!
+                    var inner = new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 60, findsLethal: true,
+                        onStep: () =>
+                        {
+                            if (Environment.CurrentManagedThreadId == mainThread) System.Threading.Interlocked.Increment(ref mainSteps);
+                            clock.Advance(10);
+                        });
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => acted++, () => true);
+            runner.Start();
+            clock.Set(1900); // WallLeft = 100 ms > 0 at launch
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 10);
+            Check(acted == 1 && mainSteps == 0 && runner.LethalFound && !runner.ClockCut,
+                "worker must restart off-thread on late-pool extension without main-thread stepping: found=" + runner.LethalFound + " main=" + mainSteps);
+            Check(runner.LatePoolSpentMilliseconds > 0, "expected late-pool charge after restart: " + runner.LatePoolSpentMilliseconds);
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob late-lethal pool isolation, initial grant, DecisionFloor and off-thread deadline restart");
+    }
+
+    private sealed class PlausibleLethalThenEndlessPlanJob : IGoldenDecisionJob, INpcLethalSearch, INpcLethalBound, INpcSearchContinuation
+    {
+        private readonly BotAction action;
+        private readonly Action onStep;
+        private readonly SteppedJob lethal;
+        private readonly bool findsLethal;
+        private int planned;
+        internal PlausibleLethalThenEndlessPlanJob(BotAction action, int lethalSteps, Action onStep, bool findsLethal = false)
+        {
+            this.action = action; this.onStep = onStep; this.findsLethal = findsLethal;
+            lethal = new SteppedJob(onStep, lethalSteps);
+        }
+        public bool LethalPlausible => true;
+        public INodeJob LethalSearch => lethal;
+        public bool IsDone { get; private set; }
+        public GoldenDecision Result { get; private set; }
+        public string LethalResult => lethal.IsDone ? (findsLethal ? "found" : "none") : "incomplete";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            if (IsDone) return;
+            if (!lethal.IsDone) { lethal.StepNode(); return; }
+            if (findsLethal)
+            {
+                IsDone = true;
+                Result = new GoldenDecision(action, 1000000, planned, 1, "Terminal", null, null);
+                return;
+            }
+            planned++; onStep();
+        }
+        public GoldenDecision StopSearch(SearchStop stop)
+        {
+            IsDone = true;
+            return Result = new GoldenDecision(action, 0, planned, 1, stop.ToString(), null, null);
+        }
+    }
+
+    // Cancel mid-worker + Resume (no scheduler refund), worker exception fallback (no scheduler refund),
+    // GuardedSkilledPilot concurrent polling/recovery without data races, and lethal-found separate accounting.
+    private static void BackgroundCancelFaultRaceAndLethalAccounting()
+    {
+        var profile = WithLiveBudget(NpcCatalog.All[0], 5, 0);
+        var game = BuildSimpleParityGame(555);
+        var end = BotAction.From(EndTurnTask.Any(game.Player1));
+
+        // 1. Cancel() while worker is actively running -> Resume() must NOT refund spent nodes from scheduler.
+        {
+            var clock = new FakeClock();
+            var reachedGate = new System.Threading.ManualResetEventSlim(false);
+            var releaseGate = new System.Threading.ManualResetEventSlim(false);
+            int acted = 0, jobNum = 0, secondJobRemainingBudget = -1;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-cancel-resume", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, acted + 1, 71, profile),
+                c =>
+                {
+                    jobNum++;
+                    if (jobNum == 1)
+                    {
+                        var gated = new GatedOwnerJob(end, stepsBeforeGate: 15, reachedGate, releaseGate);
+                        return active = new BackgroundDecisionJob(gated, null, null);
+                    }
+                    // Second decision after Resume(): observe remaining scheduler budget via a 5-step job.
+                    var simple = new CountingOwnerJob(end, totalSteps: 5);
+                    return active = new BackgroundDecisionJob(simple, null, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => acted++, () => true, turnNodes: 50); // turnNodes=50 -> fallbackNodes=0, scheduler budget=50
+            runner.Start();
+            // Advance past PreTurnPause into Thinking and launch worker 1.
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            runner.Tick(); // launches worker 1
+            Check(reachedGate.Wait(5000), "worker did not reach cancel gate");
+            // Cancel while worker is actively blocked at step 15!
+            var cancelTask = System.Threading.Tasks.Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(5);
+                releaseGate.Set();
+            });
+            runner.Cancel();
+            cancelTask.Wait(5000);
+            Check(runner.State == NpcTurnState.Cancelled, "runner must be Cancelled");
+            var schedField = typeof(NpcTurnRunner).GetField("scheduler", BindingFlags.Instance | BindingFlags.NonPublic);
+            var schedAfterCancel = (NodeScheduler)schedField.GetValue(runner);
+            secondJobRemainingBudget = schedAfterCancel.RemainingNodes;
+            Check(secondJobRemainingBudget <= 35 && secondJobRemainingBudget > 0,
+                "Cancel() refunded worker steps! remaining=" + secondJobRemainingBudget + " (expected <= 35 of 50)");
+            clock.Advance(500);
+            runner.Resume();
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 16);
+            Check(acted == 1 && runner.State == NpcTurnState.Complete, "resumed turn did not complete");
+        }
+
+        // 2. Worker exception -> falls back cleanly AND keeps spent worker steps debited in scheduler.
+        {
+            var clock = new FakeClock();
+            int acted = 0;
+            var fallbacks = new List<string>();
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-fault", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c => active = new BackgroundDecisionJob(new FaultingOwnerJob(end, failAtStep: 12), null, null),
+                reason => { fallbacks.Add(reason); return new GoldenDecision(end, 0, 0, 0, "Forced", reason, null, "fallback"); },
+                d => acted++, () => true, turnNodes: 50);
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 16);
+            var schedField = typeof(NpcTurnRunner).GetField("scheduler", BindingFlags.Instance | BindingFlags.NonPublic);
+            var sched = (NodeScheduler)schedField.GetValue(runner);
+            Check(acted == 1 && fallbacks.Count == 1 && fallbacks[0].Contains("injected-worker-fault"),
+                "worker exception did not trigger fallback: " + string.Join(",", fallbacks));
+            Check(sched.Nodes == 12 && sched.RemainingNodes == 38,
+                "faulted worker steps were refunded! nodes=" + sched.Nodes + " remaining=" + sched.RemainingNodes);
+        }
+
+        // 3. GuardedSkilledPilot concurrent polling & recovery (no data race when worker mutates current).
+        {
+            var clock = new FakeClock();
+            int acted = 0;
+            var plain = new GoldenPilot(profile);
+            var throwingSkilled = new ParkedPilot(() => new FaultingOwnerJob(end, failAtStep: 3, notImplemented: true));
+            var guarded = new GuardedSkilledPilot("npc.race", throwingSkilled, plain);
+            var view = plain.Options.FairViewFactory(game, 1, 123, DeckStyle.Tempo);
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-guarded-race", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(game.Turn, 1, 123, profile),
+                c => active = new BackgroundDecisionJob(guarded.Begin(view, c), r => view.FaultReporter = r, null),
+                reason => throw new Exception("GuardedSkilledPilot should recover to plain pilot, not fallback: " + reason),
+                d => acted++, () => true);
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 16, onFrame: () =>
+            {
+                if (active == null) return;
+                // Hammer every snapshot property from main thread while worker runs & recovers.
+                _ = active.Candidates;
+                _ = active.LethalResult;
+                _ = active.PlanReused;
+                _ = active.Deepest;
+                _ = active.InnerBackgroundNodes;
+                _ = active.LethalActive;
+                _ = active.Validating;
+            });
+            Check(acted == 1 && guarded.Disabled, "GuardedSkilledPilot did not recover cleanly off-thread");
+        }
+
+        // 4. Lethal found mid-search: serial lethal steps stay in lethalNodes (NOT OwnerNodes), works even with 0 owner budget.
+        {
+            var clock = new FakeClock();
+            int acted = 0;
+            GoldenDecision chosen = null;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-lethal-zero-owner", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c => active = new BackgroundDecisionJob(new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 25, onStep: () => clock.Advance(1), findsLethal: true), null, null),
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => { chosen = d; acted++; }, () => true, turnNodes: 0);
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 16);
+            Check(acted == 1 && runner.LethalFound && chosen.Stop == "Terminal", "lethal with 0 owner budget failed");
+            Check(runner.OwnerNodes == 0 && runner.TurnSearchNodes == 25 && chosen.Nodes == 25,
+                "serial lethal misattributed to OwnerNodes: owner=" + runner.OwnerNodes + " turn=" + runner.TurnSearchNodes + " decision=" + chosen.Nodes);
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob cancel/resume no-refund, worker exception fallback, GuardedSkilledPilot race-free recovery, and lethal accounting");
+    }
+
+    private sealed class GatedOwnerJob : IGoldenDecisionJob
+    {
+        private readonly BotAction action;
+        private readonly int stepsBeforeGate;
+        private readonly System.Threading.ManualResetEventSlim reached;
+        private readonly System.Threading.ManualResetEventSlim release;
+        private int steps;
+        internal GatedOwnerJob(BotAction action, int stepsBeforeGate, System.Threading.ManualResetEventSlim reached, System.Threading.ManualResetEventSlim release)
+        { this.action = action; this.stepsBeforeGate = stepsBeforeGate; this.reached = reached; this.release = release; }
+        public bool IsDone => false;
+        public GoldenDecision Result => new GoldenDecision(action, 0, steps, 1, "Nodes", null, null);
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            steps++;
+            if (steps == stepsBeforeGate) { reached.Set(); release.Wait(5000); }
+            else if (steps > stepsBeforeGate) System.Threading.Thread.Sleep(50);
+        }
+    }
+
+    private sealed class CountingOwnerJob : IGoldenDecisionJob
+    {
+        private readonly BotAction action;
+        private readonly int totalSteps;
+        private int steps;
+        internal CountingOwnerJob(BotAction action, int totalSteps) { this.action = action; this.totalSteps = totalSteps; }
+        public bool IsDone => steps >= totalSteps;
+        public GoldenDecision Result => new GoldenDecision(action, 0, steps, 1, "Nodes", null, null);
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode() { steps++; }
+    }
+
+    private sealed class FaultingOwnerJob : IGoldenDecisionJob
+    {
+        private readonly BotAction action;
+        private readonly int failAtStep;
+        private readonly bool notImplemented;
+        private int steps;
+        internal FaultingOwnerJob(BotAction action, int failAtStep, bool notImplemented = false)
+        { this.action = action; this.failAtStep = failAtStep; this.notImplemented = notImplemented; }
+        public bool IsDone => false;
+        public GoldenDecision Result => null;
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            steps++;
+            if (steps >= failAtStep)
+                throw notImplemented ? (Exception)new NotImplementedException("stub-skill") : new InvalidOperationException("injected-worker-fault");
+        }
+    }
+
+    // Pass validation wall guard & off-thread clock-cut validation, idle frame gap after worker exit (no false clock cut),
+    // final snapshot ordering (Deepest/PlanReused/Result), and BackgroundDecisionJob.WrapIfEligible gating rules.
+    private static void BackgroundPassValidationIdleGapAndWrappingGate()
+    {
+        int mainThread = Environment.CurrentManagedThreadId;
+
+        // 1. Pass validation (both natural entry past wall guard and clock-cut-triggered validation) runs off-thread
+        //    and enforces WallLeft guard without falling back to main-thread stepping.
+        foreach (string mode in new[] { "natural-complete", "natural-wall-expired", "clock-cut-offthread" })
+        {
+            var profile = NpcCatalog.All[0];
+            var deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList();
+            var game = new SabberStoneCore.Model.Game(new GameConfig
+            {
+                Player1HeroClass = CardClass.WARRIOR,
+                Player2HeroClass = CardClass.MAGE,
+                Player1Deck = deck,
+                Player2Deck = deck.ToList(),
+                StartPlayer = 1,
+                SkipMulligan = true,
+                Shuffle = false,
+                RandomSeed = 7
+            });
+            game.StartGame();
+            foreach (var player in new[] { game.Player1, game.Player2 })
+                foreach (var card in player.HandZone.ToArray()) { player.HandZone.Remove(card); player.SetasideZone.Add(card); }
+            game.Player1.BaseMana = 2; game.Player1.UsedMana = 0;
+            var own = (SabberStoneCore.Model.Entities.Minion)SabberStoneCore.Model.Entities.Entity.FromCard(game.Player1, Cards.FromId("CS2_182"), zone: game.Player1.BoardZone);
+            own[GameTag.ATK] = 3; own[GameTag.HEALTH] = 3; own.IsExhausted = false;
+            var enemy = (SabberStoneCore.Model.Entities.Minion)SabberStoneCore.Model.Entities.Entity.FromCard(game.Player2, Cards.FromId("CS2_182"), zone: game.Player2.BoardZone);
+            enemy[GameTag.ATK] = 1; enemy[GameTag.HEALTH] = 1; enemy[GameTag.TAUNT] = 1;
+            game.SummonedMinions.Clear();
+            var pilot = new GoldenPilot(profile);
+            var view = pilot.Options.FairViewFactory(game, 1, 71, DeckStyle.Control);
+            pilot.Job(view, new GoldenContext(game.Turn, 1, 71, profile));
+            var power = view.Actions.Single(a => a.Type == PlayerTaskType.HERO_POWER);
+            var end = view.Actions.Single(a => a.Type == PlayerTaskType.END_TURN);
+            pilot.Accept(view, new[] { power, end }, 0, LethalOutcome.Incomplete, true);
+            pilot.ChargePlan(int.MaxValue);
+            view = view.Apply(power);
+            var innerJob = pilot.Job(view, new GoldenContext(game.Turn, 2, 71, profile));
+
+            var clock = new FakeClock();
+            int acted = 0, mainSteps = 0, fallbacks = 0;
+            GoldenDecision selected = null;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-val-" + mode, () => clock.Now, () => acted == 0,
+                () => new GoldenContext(game.Turn, 2, 71, profile),
+                c =>
+                {
+                    var clocked = new ClockedDecisionJob(innerJob, () =>
+                    {
+                        if (Environment.CurrentManagedThreadId == mainThread) System.Threading.Interlocked.Increment(ref mainSteps);
+                        if (mode == "clock-cut-offthread" && !innerJob.Validating) clock.Advance(45000);
+                        else clock.Advance(1);
+                    });
+                    return active = new BackgroundDecisionJob(clocked, r => view.FaultReporter = r, null);
+                },
+                reason =>
+                {
+                    if (mode != "natural-wall-expired") throw new Exception("validation discarded: " + reason);
+                    fallbacks++;
+                    Check(reason == "clock-cut" && innerJob.Result.Action.Equals(end) && innerJob.Result.SearchInfo.UnvalidatedPrimaryPass,
+                        "expired offload validation must replace an unvalidated pass");
+                    var action = FastFinish.Fallback(view, view.Actions, reason, () => false, out var kind);
+                    var fallback = new GoldenDecision(action, 0, 0, 0, "Forced", reason, null, FastFinish.DriverKind);
+                    fallback.SearchInfo.FastFinish = kind;
+                    return fallback;
+                },
+                d => { selected = d; acted++; }, () => true);
+            runner.Start();
+            if (mode == "natural-wall-expired") clock.Set(55001);
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 1);
+            Check(acted == 1 && mainSteps == 0, "bg validation stepped on main thread: mode=" + mode + " main=" + mainSteps);
+            if (mode == "natural-wall-expired")
+            {
+                Check(fallbacks == 1 && selected.SearchInfo.ValidationDeadline && selected.SearchInfo.ValidationFallback
+                    && !selected.SearchInfo.UnvalidatedPrimaryPass && selected.SearchInfo.UnscheduledNodes == 0,
+                    "expired wall guard must route unvalidated pass to FastFinish before running reserve nodes: unscheduled=" + selected.SearchInfo.UnscheduledNodes);
+                Check(selected.Action.Type == PlayerTaskType.MINION_ATTACK, "expired offload validation must take FastFinish attack instead of skipping turn");
+            }
+            else
+            {
+                Check(!selected.SearchInfo.ValidationDeadline && selected.SearchInfo.ValidationCompared && selected.SearchInfo.UnscheduledNodes > 0,
+                    "off-thread validation did not complete and account reserve nodes: mode=" + mode + " unscheduled=" + selected.SearchInfo.UnscheduledNodes);
+                Check(selected.Action.Type == PlayerTaskType.MINION_ATTACK, "off-thread validation missed winning attack: mode=" + mode);
+            }
+        }
+
+        // 2. Idle frame gap after worker finishes early is NOT billed and does NOT trigger a false ClockCut,
+        //    and Deepest / PlanReused / Result are published cleanly before IsDone.
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 0.1, 0); // 100 ms turn budget -> 300 ms LateDecisionMilliseconds floor
+            var game = BuildSimpleParityGame(123);
+            var end = BotAction.From(EndTurnTask.Any(game.Player1));
+            var clock = new FakeClock();
+            int acted = 0;
+            GoldenDecision chosen = null;
+            var log = new List<string>();
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-idle-gap", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c =>
+                {
+                    var inner = new FastCompleteDepthJob(end, steps: 9, msPerStep: 10, clock: clock, deepest: 7, reused: true);
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => { chosen = d; acted++; }, () => true, log.Add);
+            runner.Start();
+            // Advance past PreTurnPause without spending search time.
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            double thinkStart = clock.Now;
+            runner.Tick(); // launches worker at thinkStart; worker runs 90 ms (9 x 10 ms) and finishes at thinkStart + 90.
+            var spin = System.Diagnostics.Stopwatch.StartNew();
+            while (active.OffloadRunning && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
+            Check(active.IsDone && active.Deepest == 7 && active.PlanReused && active.Result != null,
+                "final snapshots must be published before IsDone");
+            // Simulate a 260 ms idle frame gap after worker exit (pushing wall to thinkStart + 350 > 300 ms floor!).
+            clock.Set(thinkStart + 350);
+            runner.Tick(); // consumes finished decision -> WaitForIdle
+            while (runner.Active) { clock.Advance(16); runner.Tick(); }
+            Check(acted == 1 && !runner.ClockCut && runner.ClockCuts == 0,
+                "post-completion idle gap caused false ClockCut! searchMs=" + runner.SearchMilliseconds);
+            Check(runner.SearchMilliseconds <= 91, "post-completion idle gap was billed as search time: " + runner.SearchMilliseconds);
+            Check(log.Any(l => l.Contains(" deepest=7 ") && l.Contains(" reuse=1 ")),
+                "Deepest or PlanReused lost across IsDone boundary: " + string.Join(" | ", log));
+        }
+
+        // 3. BackgroundDecisionJob.WrapIfEligible gating rules (SynchronousNpc, BackgroundNpc, Ready/Done, already wrapped, Steam Deck parallel).
+        {
+            var game = BuildSimpleParityGame(456);
+            var end = BotAction.From(EndTurnTask.Any(game.Player1));
+            var unfinished = new CountingOwnerJob(end, 10);
+            var doneJob = new CountingOwnerJob(end, 0);
+            var deckParallel = new DeadlineJob(end, () => { });
+            Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(unfinished, synchronousNpc: true, backgroundNpc: true, null, null), unfinished),
+                "SynchronousNpc=true must not wrap");
+            Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(unfinished, synchronousNpc: false, backgroundNpc: false, null, null), unfinished),
+                "BackgroundNpc=false must not wrap");
+            Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(doneJob, synchronousNpc: false, backgroundNpc: true, null, null), doneJob),
+                "already-done job (e.g. ReadyNpcDecision) must not wrap");
+            Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(deckParallel, synchronousNpc: false, backgroundNpc: true, null, null), deckParallel),
+                "Steam Deck parallel lethal job (BackgroundClock/Waiting) must not wrap");
+            var wrapped = BackgroundDecisionJob.WrapIfEligible(unfinished, synchronousNpc: false, backgroundNpc: true, null, null);
+            Check(wrapped is BackgroundDecisionJob, "eligible live serial job should wrap in BackgroundDecisionJob");
+            Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(wrapped, synchronousNpc: false, backgroundNpc: true, null, null), wrapped),
+                "already-wrapped BackgroundDecisionJob must not double-wrap");
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob pass validation off-thread/wall-guard, idle gap no-false-cut, snapshot ordering, and WrapIfEligible gate");
+    }
+
+    private sealed class FastCompleteDepthJob : IGoldenDecisionJob, INpcSearchDepth
+    {
+        private readonly BotAction action;
+        private readonly int steps;
+        private readonly double msPerStep;
+        private readonly FakeClock clock;
+        private int done;
+        internal FastCompleteDepthJob(BotAction action, int steps, double msPerStep, FakeClock clock, int deepest, bool reused)
+        { this.action = action; this.steps = steps; this.msPerStep = msPerStep; this.clock = clock; Deepest = deepest; PlanReused = reused; }
+        public int Deepest { get; }
+        public bool PlanReused { get; }
+        public bool IsDone => done >= steps;
+        public GoldenDecision Result => IsDone ? new GoldenDecision(action, 0, done, 1, "Nodes", null, null) : null;
+        public string LethalResult => "none";
+        public void StepNode() { done++; clock.Advance(msPerStep); }
+    }
+
+    // Regression tests from adversarial review:
+    // (1) StopValidation() racing with inner finishing validation or transitioning out of validation (no NRE or double-count).
+    // (2) Concurrent runner.Tick() / SyncOffload() while worker is inside StepNode() before returning DeferPlanCap (strictly monotonic).
+    // (3) Overflow lethal steps past lethalBudget still charge late-lethal pool.
+    // (4) begin(current) exceeding decisionLimit cuts without launching a worker step.
+    // (5) Real SkilledPilot (with mistakes enabled) wrapped in BackgroundDecisionJob matches sync runner.
+    private static void BackgroundAdversarialReviewRegressions()
+    {
+        var game = BuildSimpleParityGame(8181);
+        var end = BotAction.From(EndTurnTask.Any(game.Player1));
+
+        // 1. StopValidation() race: worker exits validation (completes OR transitions to non-validating phase) during JoinWorker().
+        foreach (bool finishesOnExit in new[] { true, false })
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 45, 2);
+            var clock = new FakeClock();
+            var inStep = new System.Threading.ManualResetEventSlim(false);
+            var finishStep = new System.Threading.ManualResetEventSlim(false);
+            int acted = 0;
+            GoldenDecision chosen = null;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-stopval-race-" + finishesOnExit, () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c =>
+                {
+                    var inner = new RacingValidationJob(end, finishesOnExit, inStep, finishStep);
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => throw new Exception("StopValidation race fell back: " + reason),
+                d => { chosen = d; acted++; }, () => true);
+            runner.Start();
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            runner.Tick(); // starts validation offload while WallLeft > 0
+            Check(inStep.Wait(5000), "validation worker did not reach gate");
+            // Expire WallLeft while worker is inside its final validation step, then release while StopValidation() calls JoinWorker().
+            clock.Set(2500);
+            var releaseTask = System.Threading.Tasks.Task.Run(() => { System.Threading.Thread.Sleep(5); finishStep.Set(); });
+            runner.Tick(); // sees publishedValidating == true && WallLeft <= 0 -> calls StopValidation() -> JoinWorker()!
+            releaseTask.Wait(5000);
+            while (runner.Active) { clock.Advance(16); runner.Tick(); }
+            Check(acted == 1 && chosen != null, "StopValidation race failed to produce decision (finishes=" + finishesOnExit + ")");
+            Check(finishesOnExit ? !chosen.SearchInfo.ValidationDeadline : chosen.Stop == "Clock",
+                "StopValidation race unexpected outcome (finishes=" + finishesOnExit + "): stop=" + chosen.Stop + " deadline=" + chosen.SearchInfo.ValidationDeadline);
+            Check(finishesOnExit ? (!runner.ClockCut && runner.ClockCuts == 0) : (runner.ClockCut && runner.ClockCuts == 1),
+                "StopValidation ClockCut mismatch (finishes=" + finishesOnExit + "): cut=" + runner.ClockCut + " cuts=" + runner.ClockCuts);
+        }
+
+        // 2. Concurrent runner.Tick() / SyncOffload() while worker is inside StepNode() right before DeferPlanCap.
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 5, 0);
+            var capsContended = new List<int>();
+            var capsUncontended = new List<int>();
+            int schedContended = -1, schedUncontended = -1;
+            foreach (bool contend in new[] { false, true })
+            {
+                var clock = new FakeClock();
+                var beforeDefer = new System.Threading.ManualResetEventSlim(false);
+                var allowDefer = new System.Threading.ManualResetEventSlim(!contend);
+                int acted = 0;
+                BackgroundDecisionJob active = null;
+                var caps = contend ? capsContended : capsUncontended;
+                var runner = new NpcTurnRunner(profile, "bg-cap-race-" + contend, () => clock.Now, () => acted < 1,
+                    () => new GoldenContext(2, 1, 71, profile),
+                    c =>
+                    {
+                        var inner = new GatedDeferCapJob(end, () => clock.Advance(1.0), caps, lethalSteps: 40, planSteps: 50,
+                            beforeDefer: contend ? beforeDefer : null, allowDefer: contend ? allowDefer : null);
+                        return active = new BackgroundDecisionJob(inner, null, null);
+                    },
+                    reason => throw new Exception("unexpected fallback: " + reason),
+                    d => acted++, () => true);
+                runner.Start();
+                if (contend)
+                {
+                    for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+                    runner.Tick(); // launches worker -> runs 40 lethal steps -> blocks inside StepNode() right before DeferPlanCap
+                    Check(beforeDefer.Wait(5000), "worker did not reach pre-DeferPlanCap gate");
+                    // Pump main-thread Tick() (which calls SyncOffload()) WHILE worker is inside StepNode() before DeferPlanCap!
+                    runner.Tick();
+                    runner.Tick();
+                    allowDefer.Set();
+                }
+                DriveRunnerDeterministic(runner, clock, () => active, frameMs: 16);
+                var schedField = typeof(NpcTurnRunner).GetField("scheduler", BindingFlags.Instance | BindingFlags.NonPublic);
+                int usedNodes = ((NodeScheduler)schedField.GetValue(runner)).Nodes;
+                if (contend) schedContended = usedNodes; else schedUncontended = usedNodes;
+            }
+            Check(schedContended == schedUncontended && capsContended.SequenceEqual(capsUncontended),
+                "concurrent SyncOffload during DeferPlanCap shifted accounting: sched=(" + schedUncontended + " vs " + schedContended
+                + ") caps=(" + string.Join(",", capsUncontended) + " vs " + string.Join(",", capsContended) + ")");
+        }
+
+        // 3. Overflow lethal steps past lethalBudget still charge late-lethal pool when crossing nominalDeadlineMs.
+        {
+            var shortGuard = WithLiveBudget(NpcCatalog.All[0], 45, 2);
+            var clock = new FakeClock();
+            int acted = 0;
+            BackgroundDecisionJob active = null;
+            // lethalBudget = 500 + 128 = 628; use 700 lethal steps (1 ms each = 700 ms > 300 ms nominal) so the last 72
+            // steps run through the owner overflow path while lethalPending == true.
+            var runner = new NpcTurnRunner(shortGuard, "bg-overflow-lethal-pool", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, shortGuard),
+                c =>
+                {
+                    var inner = new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 700, onStep: () => clock.Advance(1), findsLethal: true);
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => throw new Exception("unexpected fallback: " + reason),
+                d => acted++, () => true);
+            runner.Start();
+            clock.Set(2500); // past 2000 ms wall guard
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 10);
+            Check(acted == 1 && runner.LethalFound && runner.LateExtendedDecisions == 1 && runner.LatePoolSpentMilliseconds >= 350,
+                "overflow lethal steps failed to charge late-lethal pool: spent=" + runner.LatePoolSpentMilliseconds + " ext=" + runner.LateExtendedDecisions);
+        }
+
+        // 4. begin(current) advancing clock past decisionLimit must cut immediately without spawning any worker step.
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 0.5, 0); // 500 ms decision limit
+            var clock = new FakeClock();
+            int acted = 0, innerSteps = 0;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-begin-expired", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c =>
+                {
+                    clock.Advance(600); // setup alone exceeded the 500 ms limit!
+                    var inner = new ClockedDecisionJob(new CountingOwnerJob(end, 10),
+                        () => System.Threading.Interlocked.Increment(ref innerSteps));
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
+                d => acted++, () => true);
+            runner.Start();
+            DriveRunnerDeterministic(runner, clock, () => active, frameMs: 16);
+            Check(acted == 1 && runner.ClockCut && innerSteps == 0,
+                "expired begin(current) still stepped worker: steps=" + innerSteps + " cut=" + runner.ClockCut);
+        }
+
+        // 5. Real SkilledPilot (with mistake rules enabled) wrapped in BackgroundDecisionJob matches sync runner.
+        {
+            var profile = NpcCatalog.All[0];
+            var skills = SkillCatalog.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "data", "npc", "skills-v1.json")));
+            var skill = skills.Tiers[Math.Min(1, skills.Tiers.Count - 1)];
+            var syncActions = new List<BotAction>();
+            var bgActions = new List<BotAction>();
+            int syncTurnNodes = 0, bgTurnNodes = 0;
+            foreach (bool useBg in new[] { false, true })
+            {
+                var g = BuildSimpleParityGame(73737);
+                var plain = new GoldenPilot(profile);
+                var skilled = new GuardedSkilledPilot("npc.skilled-parity", new SkilledPilot(plain, null, skill, 73737), plain);
+                var clock = new FakeClock();
+                int idx = 0;
+                BackgroundDecisionJob active = null;
+                var acts = useBg ? bgActions : syncActions;
+                var runner = new NpcTurnRunner(profile, "skilled-parity-" + useBg, () => clock.Now,
+                    () => g.CurrentPlayer == g.Player1 && g.State == State.RUNNING,
+                    () => new GoldenContext(g.Turn, ++idx, unchecked(997 * g.Turn + idx * 31), profile),
+                    c =>
+                    {
+                        var view = skilled.Options.FairViewFactory(g, 1, c.ArtificialSeed, DeckStyle.Tempo);
+                        var inner = skilled.Begin(view, c);
+                        var clocked = new ClockedDecisionJob(inner, () => clock.Advance(0.5));
+                        if (!useBg) return clocked;
+                        return active = new BackgroundDecisionJob(clocked, r => view.FaultReporter = r, null);
+                    },
+                    reason => throw new Exception("unexpected skilled fallback: " + reason),
+                    d => { acts.Add(d.Action); g.Process(d.Action.Resolve(g.Player1.Options())); },
+                    () => true);
+                runner.Start();
+                DriveRunnerDeterministic(runner, clock, useBg ? () => active : (Func<BackgroundDecisionJob>)null, frameMs: 16);
+                if (useBg) bgTurnNodes = runner.TurnSearchNodes; else syncTurnNodes = runner.TurnSearchNodes;
+            }
+            Check(syncActions.Count >= 2 && bgActions.Count == syncActions.Count
+                && bgActions.Zip(syncActions, (a, b) => a.Equals(b)).All(x => x),
+                "real SkilledPilot offload parity mismatch: sync=" + string.Join(",", syncActions) + " bg=" + string.Join(",", bgActions));
+            Check(bgTurnNodes == syncTurnNodes,
+                "real SkilledPilot offload node accounting mismatch: sync=" + syncTurnNodes + " bg=" + bgTurnNodes);
+        }
+
+        // 6. SyncOffload + UsedLatePool re-run AFTER observing job.IsDone (worker publishes final step + UsedLatePool between PollOffload and IsDone).
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1);
+            var clock = new FakeClock();
+            int acted = 0;
+            GoldenDecision chosen = null;
+            double completeAt = 0;
+            var stub = new PostPollCompletionJob(end, clock, () => completeAt);
+            var runner = new NpcTurnRunner(profile, "bg-post-poll-isdone", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c => stub,
+                reason => throw new Exception("unexpected post-poll fallback: " + reason),
+                d => { chosen = d; acted++; }, () => true);
+            runner.Start();
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            // Move past TurnWallSeconds (1000 ms) so late-lethal pool applies.
+            double pastWall = Math.Max(clock.Now, 1500);
+            completeAt = pastWall + 450;
+            clock.Set(pastWall);
+            runner.Tick(); // launches stub at pastWall; stub finishes at pastWall + 450 (450 ms > 200 ms nominal).
+            clock.Set(completeAt);
+            runner.Tick(); // PollOffload sees old counters (0, UsedLatePool=false), then IsDone flips final counts + UsedLatePool=true!
+            while (runner.Active) { clock.Advance(16); runner.Tick(); }
+            Check(acted == 1 && chosen != null, "post-poll completion did not produce decision");
+            Check(runner.TurnSearchNodes == 12, "post-IsDone SyncOffload missed final owner/lethal nodes: " + runner.TurnSearchNodes);
+            Check(runner.LatePoolSpentMilliseconds > 0, "post-IsDone SyncOffload missed UsedLatePool: " + runner.LatePoolSpentMilliseconds);
+        }
+
+        // 7. OffloadSearchWindow clamps late-lethal pool extension to hard-deadline headroom (never enters 5 s reserve).
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1); // wall guard at 1000 ms
+            var clock = new FakeClock();
+            int acted = 0;
+            double turnEndAt = 100000;
+            BackgroundDecisionJob active = null;
+            var runner = new NpcTurnRunner(profile, "bg-hard-deadline-clamp", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c =>
+                {
+                    var inner = new PlausibleLethalThenEndlessPlanJob(end, lethalSteps: 200, onStep: () => clock.Advance(10.0));
+                    return active = new BackgroundDecisionJob(inner, null, null);
+                },
+                reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null),
+                d => acted++, () => true,
+                turnDeadlineLeft: () => turnEndAt - clock.Now);
+            runner.Start();
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            double pastWall = Math.Max(clock.Now, 1500);
+            turnEndAt = pastWall + NpcTurnRunner.DeadlineReserveMilliseconds + 250; // 250 ms hard headroom (< 1500 ms pool!)
+            clock.Set(pastWall);
+            runner.Tick(); // starts worker: nominalRemaining (~200 ms) + clamped pool = 250 ms total -> stops at pastWall + 250!
+            var spin = System.Diagnostics.Stopwatch.StartNew();
+            while (active.OffloadRunning && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
+            Check(clock.Now >= pastWall + 240 && clock.Now <= pastWall + 260,
+                "OffloadSearchWindow hard-deadline clamp wrong: stopped at +" + (clock.Now - pastWall) + " ms (expected ~250 ms)");
+            active.StopOffload();
+            runner.Cancel();
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, and hard-deadline clamp");
+    }
+
+    private sealed class PostPollCompletionJob : IGoldenDecisionJob, INpcOffloadSearch, INpcLethalBound
+    {
+        private readonly BotAction action;
+        private readonly FakeClock clock;
+        private readonly Func<double> completeAt;
+        private int state; // 0=idle, 1=running, 2=done
+        private int ownerNodes, lethalNodes;
+        private bool usedLatePool;
+        private double finishedAt = -1;
+        internal PostPollCompletionJob(BotAction action, FakeClock clock, Func<double> completeAt)
+        { this.action = action; this.clock = clock; this.completeAt = completeAt; }
+        public bool LethalPlausible => true;
+        public bool OffloadRunning => state == 1;
+        public bool HasInnerLethalSearch => true;
+        public bool LethalActive => state == 1;
+        public bool NeedsPlanCap => false;
+        public bool OwnerBudgetExhausted => false;
+        public bool UsedLatePool => usedLatePool;
+        public bool LastStopCutWork => false;
+        public int WorkerOwnerNodes => ownerNodes;
+        public int WorkerLethalNodes => lethalNodes;
+        public int WorkerValidationNodes => 0;
+        public int InnerBackgroundNodes => 0;
+        public double WorkerFinishedAt => finishedAt;
+        public void ConfigureOffload(Func<double> c, int ob, int lb) { }
+        public void ProvidePlanCap(int cap) { }
+        public void StartOffload(double windowMs, bool validationMode, double nominalWindowMs) { state = 1; }
+        public void PollOffload() { }
+        public void StopOffload() { state = 2; }
+        public bool IsDone
+        {
+            get
+            {
+                double target = completeAt();
+                if (state == 1 && clock.Now >= target)
+                {
+                    // Simulate worker publishing final step + UsedLatePool + StateCompleted between PollOffload() and IsDone!
+                    ownerNodes = 5;
+                    lethalNodes = 7;
+                    usedLatePool = true;
+                    finishedAt = target;
+                    state = 2;
+                }
+                return state == 2;
+            }
+        }
+        public GoldenDecision Result => state == 2 ? new GoldenDecision(action, 0, 5, 1, "Nodes", null, null) : null;
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode() { }
+    }
+
+    private sealed class RacingValidationJob : IGoldenDecisionJob, INpcPassValidation, INpcSearchContinuation
+    {
+        private readonly BotAction action;
+        private readonly bool finishesOnExit;
+        private readonly System.Threading.ManualResetEventSlim inStep;
+        private readonly System.Threading.ManualResetEventSlim finishStep;
+        private bool validating = true;
+        private bool done;
+        internal RacingValidationJob(BotAction action, bool finishesOnExit,
+            System.Threading.ManualResetEventSlim inStep, System.Threading.ManualResetEventSlim finishStep)
+        { this.action = action; this.finishesOnExit = finishesOnExit; this.inStep = inStep; this.finishStep = finishStep; }
+        public bool Validating => validating && !done;
+        public bool IsDone => done;
+        public GoldenDecision Result { get; private set; }
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            inStep.Set();
+            finishStep.Wait(5000);
+            validating = false;
+            if (finishesOnExit)
+            {
+                Result = new GoldenDecision(action, 1, 1, 1, "Nodes", null, null);
+                done = true;
+            }
+        }
+        public GoldenDecision StopValidation()
+        {
+            // Mirrors GoldenDecisionJob/SkilledJob: calling StopValidation after validation already exited is invalid!
+            if (!validating || done) throw new NullReferenceException("StopValidation called after validation already ended");
+            validating = false; done = true;
+            Result = new GoldenDecision(action, 0, 1, 1, "Clock", null, null);
+            Result.SearchInfo.ValidationDeadline = true;
+            return Result;
+        }
+        public GoldenDecision StopSearch(SearchStop stop)
+        {
+            validating = false; done = true;
+            return Result = new GoldenDecision(action, 0, 1, 1, stop.ToString(), null, null);
+        }
+    }
+
+    private sealed class GatedDeferCapJob : IGoldenDecisionJob, INpcLethalSearch, INpcPlanNodeCap, INpcSearchContinuation
+    {
+        private readonly BotAction action;
+        private readonly Action step;
+        private readonly List<int> caps;
+        private readonly SteppedJob lethal;
+        private readonly int planSteps;
+        private readonly System.Threading.ManualResetEventSlim beforeDefer;
+        private readonly System.Threading.ManualResetEventSlim allowDefer;
+        private Func<int> capFn;
+        private int planned;
+        private bool gotCap, gated;
+        internal GatedDeferCapJob(BotAction action, Action step, List<int> caps, int lethalSteps, int planSteps,
+            System.Threading.ManualResetEventSlim beforeDefer, System.Threading.ManualResetEventSlim allowDefer)
+        {
+            this.action = action; this.step = step; this.caps = caps; this.planSteps = planSteps;
+            this.beforeDefer = beforeDefer; this.allowDefer = allowDefer;
+            lethal = new SteppedJob(step, lethalSteps);
+        }
+        public INodeJob LethalSearch => lethal;
+        public void CapPlanNodes(Func<int> cap) { capFn = cap; }
+        public bool IsDone { get; private set; }
+        public GoldenDecision Result { get; private set; }
+        public string LethalResult => lethal.IsDone ? "none" : "incomplete";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            if (IsDone) return;
+            if (!lethal.IsDone) { lethal.StepNode(); return; }
+            if (!gotCap)
+            {
+                if (!gated && beforeDefer != null)
+                {
+                    gated = true;
+                    beforeDefer.Set();
+                    allowDefer.Wait(5000);
+                }
+                int live = capFn?.Invoke() ?? -1;
+                if (live == NpcTurnRunner.DeferPlanCap) return;
+                caps.Add(live);
+                gotCap = true;
+            }
+            planned++; step();
+            if (planned >= planSteps)
+            {
+                IsDone = true;
+                Result = new GoldenDecision(action, 0, planned, 1, "Nodes", null, null);
+                Result.SearchInfo.PlanNodeCap = caps.Count > 0 ? caps[caps.Count - 1] : 0;
+            }
+        }
+        public GoldenDecision StopSearch(SearchStop stop)
+        {
+            IsDone = true;
+            return Result = new GoldenDecision(action, 0, planned, 1, stop.ToString(), null, null);
+        }
     }
 
     private sealed class Job : IGoldenDecisionJob

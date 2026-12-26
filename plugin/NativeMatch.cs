@@ -520,6 +520,9 @@ public sealed class NativeMatch
     public Func<EngineGame, string> ReplayFingerprint { get => matchRecorder.ReplayHash; set => matchRecorder.ReplayHash = value ?? MatchRecorder.Fingerprint; }
     public string MatchId { get; set; } = "headless";
     public bool SynchronousNpc { get; set; }
+    // Live client matches (ClientBridge) run NPC search on a background worker thread via BackgroundDecisionJob.
+    // Headless harnesses leave this false so synthetic clocks and direct GoldenDecisionJob probes stay deterministic.
+    internal bool BackgroundNpc { get; set; }
     internal Func<double> NpcClock { get; set; } = () => MonotonicMilliseconds;
     internal Func<bool> NativeNpcIdle { get; set; }
     // Diagnostic only: which native condition kept the board busy when an NPC idle wait hit its guard.
@@ -1133,7 +1136,7 @@ public sealed class NativeMatch
     {
 #if ENGINE_SOURCE
         if (BossDeck && Encounter != null)
-            return RunBossPilot.Create(activeEncounter, seed, difficulty, NpcWorldRuntime.World?.Catalogs.Skills, out profile, live: true);
+            return RunBossPilot.Create(activeEncounter, seed, difficulty, NpcWorldRuntime.World?.Catalogs.Skills, out profile);
 #endif
         profile = BossDeck ? null : NpcCatalog.ForDeck(opponentDeck?.Id);
         return profile == null ? null : NpcPilots.Create(profile, line => BotTrace?.Invoke(line));
@@ -1700,7 +1703,30 @@ public sealed class NativeMatch
     }
 
     // Test control only (debug instant win): the NPC concedes now on any turn, recorded as its own concession.
-    internal void ConcedeNpcForTest() => EndForTest(Game?.Player2, npc: true);
+    internal void ConcedeNpcForTest()
+    {
+#if ENGINE_SOURCE
+        if (SabberStoneCore.Actions.CoopRules.IsCoop(Game))
+        {
+            if (Game == null) throw new InvalidOperationException("Match has not started.");
+            if (Game.State == State.COMPLETE) throw new InvalidOperationException("Match is already complete.");
+            int bossId = Game[GameTag.TAG_SCRIPT_DATA_ENT_1];
+            if (!Game.IdEntityDic.TryGetValue(bossId, out var bossEntity) || bossEntity is not Minion boss)
+                throw new InvalidOperationException("Co-op boss minion not found.");
+            StopNpc();
+            CancelHandover();
+            Game.PowerHistory.Last.Clear();
+            boss.ToBeDestroyed = true;
+            Game.DeathProcessingAndAuraUpdate();
+            if (Game[GameTag.NEXT_STEP] == (int)Step.FINAL_WRAPUP) Game.FinalWrapUp();
+            if (Game[GameTag.NEXT_STEP] == (int)Step.FINAL_GAMEOVER) Game.FinalGameOver();
+            NpcConcededForTest = Game.State == State.COMPLETE;
+            SendHistory(Game.PowerHistory.Last);
+            return;
+        }
+#endif
+        EndForTest(Game?.Player2, npc: true);
+    }
 
     // Test control only (debug instant loss): the human loses now as a plain loss. The engine's concede task ends the game,
     // but nothing records a concession (HumanConceded, LocalLadder.MarkConcede), so it settles like a lost game.
@@ -2901,64 +2927,47 @@ public sealed class NativeMatch
             // Nozdormu-style finite turn deadline (monotonic clock), so elite+ never searches into a timed-out turn.
             NpcTurnDeadlineLeft,
 #if ENGINE_SOURCE
-            OpposingChoiceHold,
+            OpposingChoiceHold);
 #else
-            null,
+            null);
 #endif
-            continueVerifiedWin: ContinueNpcVerifiedWin);
         npcRunner.Start();
-    }
-
-    private bool TryForcedNpcDecision(List<PlayerTask> tasks, out DriverTrace trace)
-    {
-#if ENGINE_SOURCE
-        var scripted = DebugScenario?.NextNpcPlay(Game, tasks, DebugScenarioLog);
-        if (scripted != null) { trace = DriverTrace.Forced("npc-play-next-scenario", scripted); return true; }
-#endif
-        if (DebugScenario?.HeroAttack == "npc")
-        {
-            var attack = tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK && t.Target == Game.Player1.Hero);
-            if (attack != null) { trace = DriverTrace.Forced("hero-skin-scenario", attack); return true; }
-        }
-        if (DebugScenario?.HeroPower == "npc")
-        {
-            var power = tasks.Where(t => t.PlayerTaskType == PlayerTaskType.HERO_POWER)
-                .OrderByDescending(t => t.Target == Game.Player1.Hero).FirstOrDefault();
-            if (power != null) { trace = DriverTrace.Forced("hero-skin-power-scenario", power); return true; }
-        }
-        var end = timedTurn == Game.Turn && MonotonicMilliseconds >= turnDeadline
-            ? tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN) : null;
-        if (end != null) { trace = BotDriver.Timeout(end).Trace; return true; }
-        var forced = BotDriver.Forced(Game, tasks, out trace, (npcPilot as IGoldenPilotHost)?.Options);
-        return forced != null;
     }
 
     internal IGoldenDecisionJob BeginNpcDecision(GoldenContext context)
     {
         var tasks = NpcTasks();
-        if (TryForcedNpcDecision(tasks, out var trace)) return new ReadyNpcDecision(trace);
-        var view = NpcDecisionView(context);
-        var publicContext = new GoldenContext(context.Turn, context.DecisionIndex, context.ArtificialSeed,
-            context.NpcProfile, (npcPilot as IGoldenPilotHost)?.PublicInputs);
-        return ((IFrameSlicedGoldenPilot)npcPilot).Begin(view, publicContext);
-    }
-
-    internal GoldenDecision ContinueNpcVerifiedWin(GoldenContext context)
-    {
-        var tasks = NpcTasks();
-        if (TryForcedNpcDecision(tasks, out var trace)) return new ReadyNpcDecision(trace).Result;
-        return BotDriver.ContinueVerifiedWin(Game, tasks, () => NpcDecisionView(context),
-            npcPilot as INpcVerifiedContinuation, context, (npcPilot as IGoldenPilotHost)?.Options);
-    }
-
-    private FairBotState NpcDecisionView(GoldenContext context)
-    {
+#if ENGINE_SOURCE
+        var scripted = DebugScenario?.NextNpcPlay(Game, tasks, DebugScenarioLog);
+        if (scripted != null) return new ReadyNpcDecision(DriverTrace.Forced("npc-play-next-scenario", scripted));
+#endif
+        if (DebugScenario?.HeroAttack == "npc")
+        {
+            var attack = tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK && t.Target == Game.Player1.Hero);
+            if (attack != null) return new ReadyNpcDecision(DriverTrace.Forced("hero-skin-scenario", attack));
+        }
+        if (DebugScenario?.HeroPower == "npc")
+        {
+            var power = tasks.Where(t => t.PlayerTaskType == PlayerTaskType.HERO_POWER)
+                .OrderByDescending(t => t.Target == Game.Player1.Hero).FirstOrDefault();
+            if (power != null) return new ReadyNpcDecision(DriverTrace.Forced("hero-skin-power-scenario", power));
+        }
+        var end = timedTurn == Game.Turn && MonotonicMilliseconds >= turnDeadline
+            ? tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN) : null;
+        if (end != null) return new ReadyNpcDecision(BotDriver.Timeout(end).Trace);
+        var forced = BotDriver.Forced(Game, tasks, out var trace, (npcPilot as IGoldenPilotHost)?.Options);
+        if (forced != null) return new ReadyNpcDecision(trace);
         var options = (npcPilot as IGoldenPilotHost)?.Options;
         var view = options?.FairViewFactory == null
             ? FairBotState.Create(Game, BotPlayerId, context.ArtificialSeed, opponentDeck.Style)
             : options.FairViewFactory(Game, BotPlayerId, context.ArtificialSeed, BossDeck ? DeckStyle.Value : opponentDeck.Style);
-        view.FaultReporter = line => BotTrace?.Invoke(line);
-        return view;
+        Action<string> faultReporter = line => BotTrace?.Invoke(line);
+        view.FaultReporter = faultReporter;
+        var publicContext = new GoldenContext(context.Turn, context.DecisionIndex, context.ArtificialSeed,
+            context.NpcProfile, (npcPilot as IGoldenPilotHost)?.PublicInputs);
+        var job = ((IFrameSlicedGoldenPilot)npcPilot).Begin(view, publicContext);
+        return job is ReadyNpcDecision ? job
+            : BackgroundDecisionJob.WrapIfEligible(job, SynchronousNpc, BackgroundNpc, r => view.FaultReporter = r, faultReporter);
     }
 
     private GoldenDecision NpcFallback(string reason)
@@ -2967,10 +2976,8 @@ public sealed class NativeMatch
         var forced = BotDriver.Forced(Game, tasks, out var trace, (npcPilot as IGoldenPilotHost)?.Options);
         var task = forced ?? (reason == "action-limit" ? tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN) : null);
         // A search-free fast-finish decision still honours a hard turn deadline (Nozdormu) like BeginNpcDecision.
-        if (task == null && FastFinish.Applies(reason) && timedTurn == Game.Turn && MonotonicMilliseconds >= turnDeadline)
+        if (task == null && reason == FastFinish.Reason && timedTurn == Game.Turn && MonotonicMilliseconds >= turnDeadline)
             task = tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN);
-        if (task == null && npcRunner?.ElapsedSearchBudget == true && !npcRunner.CanSpendFallbackNode())
-            task = tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN) ?? LocalBot.Choose(tasks);
         string fastFinish = null;
         IReadOnlyList<KeyValuePair<BotAction, double>> compared = null;
         if (task == null)
@@ -2984,15 +2991,13 @@ public sealed class NativeMatch
                 // Turn budget exhausted (clock cut, no planner line): never pass with free useful actions left because the
                 // one-ply fallback had no time to look at them (FastFinish.Fallback; other reasons keep the bounded fallback).
                 task = FastFinish.Fallback(view, tasks.Select(BotAction.From).ToArray(), reason,
-                    reserve => npcRunner.SpendFallbackNode(reserve), out fastFinish, out compared,
-                    compareIfNoObviousAction: npcRunner?.ElapsedSearchBudget == true).Resolve(tasks);
+                    () => npcRunner.SpendFallbackNode(), out fastFinish, out compared).Resolve(tasks);
                 view.ReportAllDiscarded();
             }
             catch (Exception error) when (!(error is OutOfMemoryException)) {
                 BotTrace?.Invoke("fallback-evaluation-fault=" + error.GetType().Name);
                 fastFinish = null;
-                task = npcRunner?.ElapsedSearchBudget == true && FastFinish.Applies(reason) ? LocalBot.Choose(tasks)
-                    : tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN) ?? LocalBot.Choose(tasks);
+                task = tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.END_TURN) ?? LocalBot.Choose(tasks);
             }
         }
         var decision = new GoldenDecision(BotAction.From(task), 0, 0, 0, "Forced", reason, compared,
@@ -4324,6 +4329,15 @@ public sealed class NativeMatch
                 AppendHandFullEntityPosition(packet, native, entries, index);
 #endif
                 TrackVisibility(native);
+#if ENGINE_SOURCE
+                // The client files a Choose One play under the chosen option, so this reveal would list the played card itself among
+                // the cards it affected.
+                if (native.HasShowEntity && IsPublicExitReveal(entries, index) && visualBlockSources.Count > 0
+                    && visualBlockSources.Peek() == native.ShowEntity.Entity && LookupCard(native.ShowEntity.Name)?.ChooseOne == true)
+                    packet.List.Add(new PowerHistoryData { MetaData = new PegasusGame.PowerHistoryMetaData {
+                        Type = HistoryMeta.Type.HISTORY_REMOVE_ENTITIES, Data = 0, Info = new List<int> { native.ShowEntity.Entity }
+                    } });
+#endif
                 if (firstPowerTransfer && native.HasTagChange)
                     AppendTransferredPowerIdentity(packet, native.TagChange.Entity);
                 if (native.CreateGame != null || native.ResetGame != null) {
@@ -6907,8 +6921,7 @@ public sealed class NativeMatch
                 ObservePowerController(tag.EntityId, tag.Value);
             // Engine-only discard evidence is consumed by pet projection, never native controller state.
             if (tag.Tag == GameTag.LAST_CARD_DISCARDED) return null;
-            // Native HERALD_COLOSSAL_AMOUNT semantics are unqualified; never publish our internal count.
-            if ((int)tag.Tag == 4327) return null;
+            // Retail replays (builds 253216/254477) publish tag 4327 as the player entity's running Herald count (#746); no longer blocked.
             if (IsDecisionInternalTag(tag.Tag)) return null;
 #if ENGINE_SOURCE
             // A subsequently revealed deck source must not be linked to an earlier hidden deck position.
@@ -7021,10 +7034,10 @@ public sealed class NativeMatch
                 }
             };
 #if ENGINE_SOURCE
-            // Dark Wispers' native FX slots are in the opposite order from its choices.
+            // The native FX slots of Dark Wispers and of Classic and Wild Ancient of War are in the opposite order from their choices.
             // PLAY still names the selected choice in the client's history.
             if (start.BlockType == BlockType.POWER && start.Index is 0 or 1
-                && IdentityAt(identityPosition, start.Source, true, true, definitionOnly: true)?.Name == "GVG_041")
+                && IdentityAt(identityPosition, start.Source, true, true, definitionOnly: true)?.Name is "GVG_041" or "EX1_178" or "VAN_EX1_178")
                 native.PowerStart.SubOption = 1 - start.Index;
             if (start.EffectIndex.HasValue) native.PowerStart.EffectIndex = start.EffectIndex.Value;
             if (start.TriggerKeyword.HasValue) native.PowerStart.TriggerKeyword = start.TriggerKeyword.Value;
@@ -8989,7 +9002,7 @@ public sealed class NativeMatch
     {
         var result = tags == null
             ? new List<NativeTag>()
-            : tags.Where(pair => pair.Key != GameTag.LAST_CARD_DISCARDED && (int)pair.Key != 4327 && !IsDecisionInternalTag(pair.Key)).Select(pair => new NativeTag { Name = (int)pair.Key, Value = pair.Value }).ToList();
+            : tags.Where(pair => pair.Key != GameTag.LAST_CARD_DISCARDED && !IsDecisionInternalTag(pair.Key)).Select(pair => new NativeTag { Name = (int)pair.Key, Value = pair.Value }).ToList();
         // Retail TagVisualConfiguration reads GHOSTLY (hand spell 128/200), not keyword reference 3630.
         var temporary = result.FirstOrDefault(tag => tag.Name == (int)TemporaryCardTag);
         if (temporary != null)

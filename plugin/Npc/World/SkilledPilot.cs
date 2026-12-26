@@ -21,7 +21,7 @@ using SabberStoneCore.Tasks.PlayerTasks;
 //
 // Budgets: in the harness Decide runs its own NodeScheduler (two turn allowances: a missed lethal replans). Live,
 // NpcTurnRunner drives Begin/StepNode under the profile's TurnNodes plus its clock.
-public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, INpcVerifiedContinuation
+public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
 {
     public IFrameSlicedGoldenPilot Inner { get; }
     // Same deck/plan without the reply model: used for turns where IgnoreAoeRisk fires (overextension is a planning error).
@@ -35,7 +35,6 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
     private readonly Dictionary<SkilledVariant, IFrameSlicedGoldenPilot> variants = new Dictionary<SkilledVariant, IFrameSlicedGoldenPilot>();
     private readonly int[] mistakeCounts = new int[Enum.GetValues(typeof(MistakeKind)).Length];
     private int turn = int.MinValue;
-    private INpcVerifiedContinuation verifiedPilot;
     private bool ignoreAoe, lethalCommitted;
     private int lethalState; // 0 = not rolled this turn, 1 = seen (commit), 2 = missed for the rest of the turn
     private readonly HashSet<int> held = new HashSet<int>();
@@ -91,8 +90,8 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
         // No reply: ReplyL = 0 and a per-leaf reply allowance larger than any plan cap, so TurnPlanner keeps the
         // whole allowance for its own beam and scores lines statically (ReplyK = 0 would hit CardFrequencies' k > 0 guard).
         var budget = (variant & SkilledVariant.NoReply) != 0
-            ? new Budget(b.TurnNodes, b.PlanNodes, lethal, 1, 0, Math.Max(b.ReplyR, 2 * b.PlanNodes + 64), b.OwnBeamWidth, b.Dedupe, b.TurnSearchSeconds, b.TurnWallSeconds, b.Brain, b.DecisionSearchSeconds)
-            : new Budget(b.TurnNodes, b.PlanNodes, lethal, b.ReplyK, b.ReplyL, b.ReplyR, b.OwnBeamWidth, b.Dedupe, b.TurnSearchSeconds, b.TurnWallSeconds, b.Brain, b.DecisionSearchSeconds);
+            ? new Budget(b.TurnNodes, b.PlanNodes, lethal, 1, 0, Math.Max(b.ReplyR, 2 * b.PlanNodes + 64), b.OwnBeamWidth, b.Dedupe, b.TurnSearchSeconds, b.TurnWallSeconds, b.Brain)
+            : new Budget(b.TurnNodes, b.PlanNodes, lethal, b.ReplyK, b.ReplyL, b.ReplyR, b.OwnBeamWidth, b.Dedupe, b.TurnSearchSeconds, b.TurnWallSeconds, b.Brain);
         return new NpcProfile(profile.Id, profile.Version, profile.DisplayName, profile.DeckId, profile.HeroSkin,
             profile.CardBack, personality, budget, profile.PlanId, profile.HeroSkinPower, skill == null ? profile.Fixes : profile.Fixes.ForSoftmax(skill.Temperature)).WithArenaPlay(profile.Arena, profile.SkillRollId);
     }
@@ -140,9 +139,6 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
         LastMistakeLine = null; LastMistakeLoss = LastMistakeBound = 0;
         return new SkilledJob(this, view, context);
     }
-
-    GoldenDecision INpcVerifiedContinuation.ContinueVerifiedWin(FairBotState view, GoldenContext context) =>
-        verifiedPilot?.ContinueVerifiedWin(view, context);
 
     public GoldenDecision Decide(FairBotState view, GoldenContext ctx)
     {
@@ -235,7 +231,6 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
         private readonly FairBotState view;
         private readonly GoldenContext context;
         private IGoldenDecisionJob current;
-        private IFrameSlicedGoldenPilot currentPilot;
         private bool switched, missed;
         private readonly GoldenPilot primary;
         private GoldenDecision baseline;
@@ -290,8 +285,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
             // 4.0 without plan-reuse (shallow candidates sit close, so softmax deviates 3.5x as often); no probe 3.7.
             probeWanted = primary != null && primary.Profile.Fixes.On("plan-reuse") && !primary.Profile.Fixes.On("reuse-mistake-rate")
                 && owner.RollsCouldFire(context);
-            currentPilot = owner.Inner;
-            current = currentPilot.Begin(view, context);
+            current = owner.Inner.Begin(view, context);
         }
         public void StepNode()
         {
@@ -322,7 +316,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
                         int spent = (current as INpcBackgroundSearch)?.BackgroundNodes ?? 0;
                         var next = pilot.Begin(view, owner.ContextFor(pilot, context));
                         previousBackgroundNodes += spent;
-                        current = next; currentPilot = pilot;
+                        current = next;
                         if (planCap != null) (current as INpcPlanNodeCap)?.CapPlanNodes(planCap);
                         deadline.Apply(current); return;
                     }
@@ -347,6 +341,8 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
             && result.Value >= 999000 && result.Value > baseline.Value;
         public GoldenDecision StopValidation()
         {
+            if (IsDone) return Result;
+            if (!Validating) return null;
             var result = (current as INpcPassValidation)?.StopValidation();
             if (ImprovesWithLethal(result)) { Finish(result); return Result; }
             // A completed variant reply still does not certify the pending mistake's loss.
@@ -450,6 +446,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
         private bool StartProbe()
         {
             int live = planCap?.Invoke() ?? -1;
+            if (live == NpcTurnRunner.DeferPlanCap) return true;
             int cap = Math.Min(primary.Profile.Budget.PlanNodes / 4, live < 0 ? int.MaxValue : live);
             if (cap < MinProbeNodes || primary.RemainingNodes < 3 * cap) return false;
             var inputs = context.PublicInputs ?? owner.PublicInputs;
@@ -473,8 +470,6 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost, IN
             StopBackground();
             // No probed mistake taken: publish the continued plan step itself (its value, candidates and reuse).
             if (probed != null && decision == raw) decision = probed;
-            owner.verifiedPilot = decision?.SearchInfo.VerifiedWin == true
-                ? (decision == baseline ? owner.Inner : currentPilot) as INpcVerifiedContinuation : null;
             int extra = (decision == raw || decision == baseline ? pricingNodes : 0) + probeNodes;
             if (variantKind.HasValue && current.IsDone && current.Result != baseline)
                 extra += decision == current.Result ? baseline.Nodes : current.Result.Nodes;
