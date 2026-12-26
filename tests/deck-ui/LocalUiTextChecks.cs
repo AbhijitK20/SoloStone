@@ -24,6 +24,7 @@ internal static class LocalUiTextChecks
         check(englishHelp.Contains("Requires Hearthstone. Blizzard IP & contributors: see Credits."),
             "English Help states client requirement and points to Credits");
         CheckHelpControls(check);
+        CheckReportText(check, english);
         CheckCreditsControls(check, english, Read(prefix + "zhCN.json"));
         var files = assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
         check(files.Contains(prefix + "zhCN.json"), "Chinese translations are embedded");
@@ -45,12 +46,13 @@ internal static class LocalUiTextChecks
         LocalUiText.LocaleProvider = () => locale;
         try
         {
-            check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "反馈问题",
+            check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "报告问题",
                 "Chinese game menu entries");
-            check(LocalUiText.Get("report.include", "").EndsWith("开") && LocalUiText.Get("report.exclude", "").EndsWith("关"),
-                "report save opt-in is explicit");
-            check(LocalUiText.Format("report.summary", "", 2, "4 KB", LocalUiText.Get("report.excluded", ""), 3)
-                == "压缩包内有 2 个文件，共 4 KB。\n未附带存档。\n已替换 3 处个人信息。\n未上传任何内容。", "report preview and privacy notice");
+            check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出并打开 Discord",
+                "Chinese report dialog header and button");
+            check(NativeReportText.Body(false, false).Contains("资源管理器") && NativeReportText.Body(true, false).Contains("访达")
+                && NativeReportText.Body(false, true).Contains("剪贴板") && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
+                "Chinese report bodies match platform and preserve invite");
             check(LocalUiText.Get("save.choose", "") == "选择存档" && LocalUiText.Get("save.create", "") == "创建存档", "Chinese save headers");
             check(LocalUiText.Get("save.cosmetics", "") == "解锁全部外观" && LocalUiText.Get("save.cards", "") == "解锁当前环境全部卡牌"
                 && LocalUiText.Get("save.hint", "").Contains("无法更改"), "Chinese sandbox options and lock warning");
@@ -99,8 +101,11 @@ internal static class LocalUiTextChecks
                 check(LocalUiText.Get("options.tracker", "") == "Tracker Options" && LocalUiText.Format("options.difficulty", "", SaveMenuText.Level("hard")) == "NPC Difficulty: Hard"
                     && help.Contains("Discord: invite") && help.StartsWith("SoloStone is a free, community-driven project (github.com/KeyStarr/SoloStone).")
                     && help.Contains("should ask for a refund.\n\n<b>Constructed</b>"), "English options and Help fallback");
-                check(LocalUiText.Get("menu.change-profile", "") == "Change Profile" && LocalUiText.Get("menu.report-issue", "") == "Report Issue",
+                check(LocalUiText.Get("menu.change-profile", "") == "Change Profile" && LocalUiText.Get("menu.report-issue", "") == "Report Bug",
                     "English game menu fallback");
+                check(NativeReportText.Body(false, false).Contains("Explorer") && NativeReportText.Body(true, false).Contains("Finder")
+                    && NativeReportText.Body(false, true).Contains("clipboard") && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
+                    "English report bodies match platform and preserve invite");
                 check(LocalUiText.Get("save.cosmetics", "") == "All cosmetics" && SaveMenuText.Level("medium") == "Medium"
                     && SaveMenuText.Estimate("2.6", "31") == "one meta deck ~2.6 h · half collection ~31 h", "English fallback");
                 check(NativeSaveDeleteText.Body("My Save", created, true, false, "Gold 1", 1234, false, 1) ==
@@ -109,6 +114,54 @@ internal static class LocalUiTextChecks
             }
         }
         finally { LocalUiText.LocaleProvider = null; }
+    }
+
+    private static void CheckReportText(Action<bool, string> check, Dictionary<string, string> english)
+    {
+        foreach (var (key, fallback, args) in new[] {
+            ("report.body.windows", NativeReportText.BodyWindowsFormat, new[] { NativeHelpText.DiscordInvite }),
+            ("report.body.macos", NativeReportText.BodyMacFormat, new[] { NativeHelpText.DiscordInvite }),
+            ("report.body.fallback", NativeReportText.BodyFallbackFormat, new[] { NativeHelpText.DiscordInvite })
+        })
+        {
+            string formatted = string.Format(english[key], args);
+            string[] lines = formatted.Split('\n');
+            check(english[key] == fallback, key + " matches native fallback");
+            check(formatted.Length <= 720 && lines.Length <= 14 && lines.All(line => line.Length <= 120),
+                key + " fits the 1280x720 popup budget");
+            check(formatted.Contains(NativeHelpText.DiscordInvite) && formatted.Contains("#bug-reports"),
+                key + " includes invite and #bug-reports");
+        }
+        check(english["menu.report-issue"] == "Report Bug" && english["report.title"] == "REPORT A BUG"
+            && english["report.export"] == "EXPORT & OPEN DISCORD", "English report labels match");
+        check(NativeReportText.BugReportsAppUrl.StartsWith("discord://discord.com/channels/", StringComparison.Ordinal)
+            && NativeReportText.BugReportsWebUrl.StartsWith("https://discord.com/channels/", StringComparison.Ordinal)
+            && NativeReportText.DiscordEnabled, "report Discord URLs point to #bug-reports channel");
+        check(NativeReportText.IsPopupId(NativeReportText.PopupId) && NativeReportText.IsPopupId(NativeReportText.ResultPopupId)
+            && !NativeReportText.IsPopupId(NativeHelpText.PopupId), "report popup ids");
+        check(NativeReportText.DialogButtonId(NativeReportText.PopupId, "confirm") == NativeReportText.ExportId
+            && NativeReportText.DialogButtonId(NativeReportText.PopupId, "cancel") == NativeReportText.CloseId
+            && NativeReportText.DialogButtonId(NativeReportText.PopupId, "okay") == null
+            && NativeReportText.DialogButtonId(NativeReportText.ResultPopupId, "okay") == NativeReportText.ResultOkId
+            && NativeReportText.DialogButtonId(NativeReportText.ResultPopupId, "cancel") == NativeReportText.ResultOkId
+            && NativeReportText.DialogButtonId(NativeHelpText.PopupId, "confirm") == null, "report dialog button id mapping");
+        check(NativeReportText.IsDialogButtonId(NativeReportText.ExportId) && NativeReportText.IsDialogButtonId(NativeReportText.CloseId)
+            && NativeReportText.IsDialogButtonId(NativeReportText.ResultOkId) && !NativeReportText.IsDialogButtonId(NativeReportText.MenuId),
+            "report dialog button ids");
+        check(NativeReportText.IsControl(NativeReportText.MenuId) && NativeReportText.IsControl(NativeReportText.ExportId)
+            && NativeReportText.IsControl(NativeReportText.CloseId) && NativeReportText.IsControl(NativeReportText.ResultOkId)
+            && !NativeReportText.IsControl("report.include-save") && !NativeReportText.IsControl("report.save"),
+            "report control ids updated to 2-step flow");
+        check(!NativeReportText.DryRun(0) && NativeReportText.DryRun(1), "DryRun lane gating");
+        NativeReportText.TestRelease(() => check(NativeReportText.DryRun(0), "DryRun active inside TestRelease"));
+        check(!NativeReportText.DryRun(0), "DryRun cleared after TestRelease");
+        check(NativeReportText.WrapPath(new string('a', 65)).Split('\n').Select(s => s.Length).SequenceEqual(new[] { 30, 30, 5 }),
+            "WrapPath wraps at 30 chars");
+        check(NativeReportText.ExportedFallback("C:\\r.zip", true).Contains("copied")
+            && NativeReportText.ExportedFallback("C:\\r.zip", false).Contains("could not copy"),
+            "ExportedFallback distinguishes clipboard copy success vs failure");
+        string id = NativeReportText.ReportId(new DateTime(2026, 12, 26, 19, 0, 0, DateTimeKind.Utc), "abc-123");
+        check(Regex.IsMatch(id, @"^SR-20261226-190000-abc123-[a-f0-9]{4}$"), "ReportId format: " + id);
     }
 
     private static void CheckHelpControls(Action<bool, string> check)

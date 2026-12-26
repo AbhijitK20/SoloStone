@@ -53,11 +53,12 @@ internal static class NativeHelpUI
     private static float helpBaseWidth;
     private static bool fitting;
 
-    // The #57 welcome popup and Credits pages are the same kind of text popup and get the same fit.
+    // The #57 welcome popup, Credits pages, and Report Bug dialog are the same kind of text popup and get the same fit.
     private static bool IsHelp(AlertPopup popup)
     {
         string id = popup != null ? popup.GetInfo()?.m_id : null;
-        return id == NativeHelpText.PopupId || id == NativeWelcomeText.PopupId || NativeCreditsText.IsPopupId(id);
+        return id == NativeHelpText.PopupId || id == NativeWelcomeText.PopupId || NativeCreditsText.IsPopupId(id)
+            || NativeReportText.IsPopupId(id);
     }
 
     // Prefix: remember the native text width before the first layout.

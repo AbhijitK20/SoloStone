@@ -159,13 +159,13 @@ internal static class NativeUiTree
                 node.Add("text", alert.GetInfo()?.m_text);
                 // Post-match popups carry semantic ids (rewards.continue, results.detailed); others stay dialog.<button>.
                 string popupId = alert.GetInfo()?.m_id;
-                Name(alert.m_okayButton, popupId == "LOCAL_FEAT_REWARD" ? "feats.reward.dismiss" : NativeHelpText.DialogButtonId(popupId, "okay") ?? NativeWelcomeText.DialogButtonId(popupId, "okay")
+                Name(alert.m_okayButton, popupId == "LOCAL_FEAT_REWARD" ? "feats.reward.dismiss" : NativeHelpText.DialogButtonId(popupId, "okay") ?? NativeReportText.DialogButtonId(popupId, "okay") ?? NativeWelcomeText.DialogButtonId(popupId, "okay")
                     ?? NativeShopOpenText.DialogButtonId(popupId, "okay")
                     ?? GameLanguage.DialogButtonId(popupId, "okay") ?? LocalRewardPresentation.DialogButtonId(popupId, "okay"));
-                Name(alert.m_confirmButton, NativeHelpText.DialogButtonId(popupId, "confirm") ?? NativeCreditsText.DialogButtonId(popupId, "confirm") ?? NativeStarterText.DialogButtonId(popupId, "confirm")
+                Name(alert.m_confirmButton, NativeHelpText.DialogButtonId(popupId, "confirm") ?? NativeReportText.DialogButtonId(popupId, "confirm") ?? NativeCreditsText.DialogButtonId(popupId, "confirm") ?? NativeStarterText.DialogButtonId(popupId, "confirm")
                     ?? NativeSaveDeleteText.DialogButtonId(popupId, "confirm") ?? NativeDeckGuideText.DialogButtonId(popupId, "confirm") ?? GameLanguage.DialogButtonId(popupId, "confirm")
                     ?? LocalRewardPresentation.DialogButtonId(popupId, "confirm"));
-                Name(alert.m_cancelButton, NativeHelpText.DialogButtonId(popupId, "cancel") ?? NativeCreditsText.DialogButtonId(popupId, "cancel") ?? NativeStarterText.DialogButtonId(popupId, "cancel")
+                Name(alert.m_cancelButton, NativeHelpText.DialogButtonId(popupId, "cancel") ?? NativeReportText.DialogButtonId(popupId, "cancel") ?? NativeCreditsText.DialogButtonId(popupId, "cancel") ?? NativeStarterText.DialogButtonId(popupId, "cancel")
                     ?? NativeSaveDeleteText.DialogButtonId(popupId, "cancel") ?? NativeDeckGuideText.DialogButtonId(popupId, "cancel") ?? GameLanguage.DialogButtonId(popupId, "cancel")
                     ?? LocalRewardPresentation.DialogButtonId(popupId, "cancel"));
                 // The save-delete body carries the player's save name: the denylist reads its header only.
@@ -326,7 +326,6 @@ internal static class NativeUiTree
                 }
                 if (NativeProfileSelector.IsSelected(element)) item.Selected = true;
                 if (NativeProfileSelector.OwnsInput(element)) item.Selectable = true;
-                if (item.Id == "report.include-save") { item.Selectable = true; item.Selected = NativeReportUI.IncludeSave; }
                 if (NativeOptionsPanels.CheckState(item.Id, out bool optionChecked)) { item.Selectable = true; item.Selected = optionChecked; }
                 if (contexts.TryGetValue(element, out string owner)) item.Context = owner;
                 if (element is CollectionDeckBoxVisual deckBox)

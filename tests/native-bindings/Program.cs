@@ -395,7 +395,6 @@ var hooks = new[] {
     ("GameMenu", "GetButtons", "NativeReportUI", "ListRow"),
     ("GameMenu", "Show", "NativeReportUI", "PrepareMenu"),
     ("GameMenu", "LayoutMenu", "NativeReportUI", "FitMenu"),
-    ("BnetBar", "HandleEscapeKey", "NativeReportUI", "BeforeEscape"),
     ("BnetBar", "HandleEscapeKey", "NativeStatsScreen", "BeforeEscape"),
     ("BnetBar", "HandleEscapeKey", "NativeProfileSelector", "BeforeEscape"),
     ("MulliganManager", "IsCoinCard", "ClientBridge", "RecognizeStartingCoin"),

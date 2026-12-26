@@ -3,41 +3,69 @@ using System.Text.RegularExpressions;
 
 internal static class NativeReportText
 {
-    internal const string BugReportsUrl = NativeHelpText.DiscordUrl;
-    internal static string MenuLabel => LocalUiText.Get("menu.report-issue", "Report Issue");
-    internal static string Header => LocalUiText.Get("report.title", "REPORT AN ISSUE");
-    // Short lines: the native label shrinks one long line to fit its width, which made it unreadable.
-    internal static string Guidance => LocalUiText.Get("report.guidance", "Attach the zip to a post\nin #bug-reports on Discord.");
-    // Plain ASCII: native Hearthstone fonts lack checkbox glyphs.
-    // The preview step (I2d): what the zip holds, before anything is saved. Names are already redacted. Short enough for the native popup.
-    internal static string PreviewLabel => LocalUiText.Get("report.preview", "PREVIEW REPORT");
-    internal static string SaveLabel => LocalUiText.Get("report.save", "SAVE ZIP");
-    internal const int PreviewRows = 6;
-    internal static string Size(long bytes) => bytes < 1024 ? bytes + " B" : bytes < 1024 * 1024 ? (bytes + 512) / 1024 + " KB"
-        : ((bytes * 10 + 524288) / 1048576 / 10.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
-    internal static string Preview(System.Collections.Generic.IList<System.Collections.Generic.KeyValuePair<string, long>> files, bool includeSave, long replaced)
-    {
-        // Short lines: the dialog is native Game Menu size, so a file list would be unreadable.
-        long total = 0; foreach (var file in files) total += file.Value;
-        string save = includeSave ? LocalUiText.Get("report.included", "Your save is included.")
-            : LocalUiText.Get("report.excluded", "Your save is not included.");
-        return LocalUiText.Format("report.summary",
-            "The zip holds {0} files, {1}.\n{2}\n{3} personal details replaced.\nNothing is uploaded.",
-            files.Count, Size(total), save, replaced);
-    }
-    internal static string IncludeSaveLabel(bool on) => on
-        ? LocalUiText.Get("report.include", "INCLUDE MY SAVE: ON")
-        : LocalUiText.Get("report.exclude", "INCLUDE MY SAVE: OFF");
-    internal static bool DiscordEnabled => !string.IsNullOrEmpty(BugReportsUrl);
-    internal static string DiscordLabel => DiscordEnabled
-        ? LocalUiText.Get("report.discord", "OPEN DISCORD")
-        : LocalUiText.Get("report.soon", "#BUG-REPORTS (COMING SOON)");
+    internal const string PopupId = "LOCAL_SOLOSTONE_REPORT";
+    internal const string ResultPopupId = "LOCAL_SOLOSTONE_REPORT_RESULT";
+    internal const string MenuId = "menu.report-issue", ExportId = "report.export", CloseId = "report.close", ResultOkId = "report.result.ok";
+
+    internal const string BugReportsAppUrl = NativeHelpText.DiscordBugReportsAppUrl;
+    internal const string BugReportsWebUrl = NativeHelpText.DiscordBugReportsWebUrl;
+    internal const string BugReportsUrl = NativeHelpText.DiscordBugReportsWebUrl;
+    internal static bool DiscordEnabled => !string.IsNullOrEmpty(BugReportsWebUrl);
+
+    internal static string MenuLabel => LocalUiText.Get("menu.report-issue", "Report Bug");
+    internal static string Header => LocalUiText.Get("report.title", "REPORT A BUG");
+    internal static string ExportLabel => LocalUiText.Get("report.export", "EXPORT & OPEN DISCORD");
+
+    internal const string BodyWindowsFormat =
+        "Clicking <b>Export & Open Discord</b> will:\n" +
+        "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
+        "2. Open #bug-reports on Discord.\n" +
+        "3. Highlight the zip in Explorer.\n\n" +
+        "Make a new post, say what went wrong, and attach the zip.\n" +
+        "Not on the server yet? Join at {0}.";
+    internal const string BodyMacFormat =
+        "Clicking <b>Export & Open Discord</b> will:\n" +
+        "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
+        "2. Open #bug-reports on Discord.\n" +
+        "3. Highlight the zip in Finder.\n\n" +
+        "Make a new post, say what went wrong, and attach the zip.\n" +
+        "Not on the server yet? Join at {0}.";
+    internal const string BodyFallbackFormat =
+        "Clicking <b>Export & Open Discord</b> will:\n" +
+        "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
+        "2. Copy the zip path to your clipboard.\n" +
+        "3. Open #bug-reports on Discord.\n\n" +
+        "Make a new post, say what went wrong, and attach the zip.\n" +
+        "Not on the server yet? Join at {0}.";
+
+    internal static string Body(bool isMacOs, bool isWine) =>
+        isMacOs ? LocalUiText.Format("report.body.macos", BodyMacFormat, NativeHelpText.DiscordInvite)
+        : isWine ? LocalUiText.Format("report.body.fallback", BodyFallbackFormat, NativeHelpText.DiscordInvite)
+        : LocalUiText.Format("report.body.windows", BodyWindowsFormat, NativeHelpText.DiscordInvite);
+
+    internal static string ExportedFallback(string path, bool copied = true) =>
+        copied
+            ? LocalUiText.Format("report.exported.fallback", "Log zip saved and path copied.\nAttach this file in #bug-reports on Discord:\n{0}", WrapPath(path))
+            : LocalUiText.Format("report.exported.manual", "Log zip saved (could not copy automatically).\nAttach this file in #bug-reports on Discord:\n{0}", WrapPath(path));
+
+    internal static string ExportError(string message) =>
+        LocalUiText.Format("report.error", "Export failed: {0}", message);
+
+    internal static bool IsPopupId(string id) => id == PopupId || id == ResultPopupId;
+
+    internal static string DialogButtonId(string popupId, string button) =>
+        popupId == PopupId ? (button == "confirm" ? ExportId : button == "cancel" ? CloseId : null)
+        : popupId == ResultPopupId ? (button == "okay" || button == "cancel" ? ResultOkId : null)
+        : null;
+
+    internal static bool IsDialogButtonId(string id) => id == ExportId || id == CloseId || id == ResultOkId;
+
+    internal static bool IsControl(string id) => id == MenuId || IsDialogButtonId(id);
+
     internal static string ReportId(DateTime utc, string matchId) => "SR-" + utc.ToUniversalTime().ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-"
         + (string.IsNullOrEmpty(matchId) ? "nomatch" : Regex.Replace(matchId, "[^A-Za-z0-9]", "").PadRight(6, '0').Substring(0, 6))
         + "-" + Guid.NewGuid().ToString("N").Substring(0, 4);
-    internal static bool IsControl(string id) => id == "menu.report-issue"
-        || id == "report.include-save" || id == "report.export" || id == "report.save"
-        || id == "report.discord" || id == "report.copy-path" || id == "report.close";
+
     // Wine hides the Unix HOME: WINEHOMEDIR ("\??\Z:\home\deck") first, then HOME. Deployment keeps the release label beside compat/.
     internal static string DeckLabelPath(string wineHomeDir, string home)
     {
@@ -47,7 +75,8 @@ internal static class NativeReportText
         if (root.StartsWith("/", StringComparison.Ordinal)) root = "Z:" + root.Replace('/', '\\');
         return root.TrimEnd('\\', '/') + @"\Games\SoloStone\state\current";
     }
-    // Test-control presses run their native release inside this scope: the export started there never opens Explorer.
+
+    // Test-control presses run their native release inside this scope: the export started there never opens Explorer/Discord.
     // Scoped to the release, never a sticky flag affecting a player's later click.
     private static bool testPress;
     internal static void TestRelease(Action release)
@@ -55,6 +84,7 @@ internal static class NativeReportText
         testPress = true; try { release(); } finally { testPress = false; }
     }
     internal static bool DryRun(int lane) => testPress || lane != 0;
+
     internal static string WrapPath(string path)
     {
         path = path ?? "";

@@ -14,13 +14,15 @@ using UnityEngine;
 internal static class NativeReportUI
 {
     internal const string RowName = "SoloStoneReportIssue";
+    private const float RevealDelaySeconds = 0.35f;
     private static ManualLogSource log;
     private static OfflineLaunchContext launch;
     private static UIBButton menuButton;
-    private static NativeReportMenu popup;
     private static volatile Completion completed;
-    // unseen: an export finished while the form was closed; the next open shows it (same id, COPY PATH) before starting over.
-    private static bool exporting, unseen;
+    private static volatile DiscordCompletion discordCompleted;
+    private static bool dialogOpen, exporting, exportDryRun, exportOpensBrowser, discordOpened;
+    private static float pendingRevealAt = -1f;
+    private static string pendingRevealPath;
     private static ButtonListMenuDef fittedMenu;
     private static Vector3 nativePosition, nativeScale;
     private static ReportRedaction redaction;
@@ -49,45 +51,26 @@ internal static class NativeReportUI
         return built;
     }
     private static ReportExport.Result result;
-    private static string reportId, matchId, error, displayPath, revealMode;
+    private static string reportId, matchId, error, displayPath, revealMode, discordUrl;
     private static Dictionary<string, object> heroPowerInput;
     private sealed class Completion { internal ReportExport.Result Result; internal string Error; }
-    internal static bool Active => popup != null && popup.IsShown();
+    private sealed class DiscordCompletion { internal bool AppLaunched; internal string Error; internal string RevealPath; internal bool Wine; internal bool DryRun; }
+    internal static bool Active => dialogOpen && DialogManager.Get()?.ShowingDialog() == true;
     internal static bool Exporting => exporting;
-    internal static bool CanExport => !exporting && result == null;
-    // Offered after every successful export: cheap, and helps players who closed Explorer.
-    internal static bool CopyVisible => result != null && !result.Pending;
-    // The preview is built and verified but not saved: SAVE ZIP is offered; the save toggle rebuilds it.
-    internal static bool PreviewPending => result != null && result.Pending;
-    internal static bool IncludeSave { get; private set; }
-    internal static string Body => NativeReportText.Guidance; // The report id travels inside the zip (report.json).
-    internal static string Status => exporting ? LocalUiText.Get("report.preparing-preview", "Preparing the preview...")
-        : error != null ? LocalUiText.Format("report.error", "Export failed: {0}", error)
-        : result == null ? ""
-        : result.Pending ? NativeReportText.Preview(PreviewFiles(result), result.IncludeSave, result.Replaced)
-        : LocalUiText.Format("report.exported", "Exported. Attach this zip:\n{0}", NativeReportText.WrapPath(displayPath));
-    private static List<KeyValuePair<string, long>> PreviewFiles(ReportExport.Result preview)
-    {
-        var files = new List<KeyValuePair<string, long>>();
-        foreach (object entry in preview.Entries)
-            if (entry is Dictionary<string, object> row && row.TryGetValue("name", out object name) && row.TryGetValue("size", out object size))
-                files.Add(new KeyValuePair<string, long>((string)name, Convert.ToInt64(size)));
-        return files;
-    }
     internal static IEnumerable<KeyValuePair<PegUIElement, string>> Controls
     {
         get
         {
-            if (menuButton != null) yield return new KeyValuePair<PegUIElement, string>(menuButton, "menu.report-issue");
-            if (popup != null) foreach (var control in popup.Controls) yield return control;
+            if (menuButton != null) yield return new KeyValuePair<PegUIElement, string>(menuButton, NativeReportText.MenuId);
         }
     }
     internal static JsonNode State()
     {
         var state = result?.ToJson() ?? new JsonNode();
         state["reportId"] = reportId; state["active"] = Active; state["exporting"] = exporting;
-        state["includeSave"] = IncludeSave; state["error"] = error; state["revealMode"] = revealMode;
+        state["includeSave"] = false; state["error"] = error; state["revealMode"] = revealMode;
         state["displayPath"] = displayPath; state["discordEnabled"] = NativeReportText.DiscordEnabled;
+        state["discordOpened"] = discordOpened; state["discordUrl"] = discordUrl;
         return state;
     }
     internal static void Initialize(Harmony harmony, ManualLogSource logger, OfflineLaunchContext context)
@@ -97,9 +80,7 @@ internal static class NativeReportUI
         harmony.Patch(AccessTools.Method(typeof(GameMenu), "GetButtons"), postfix: new HarmonyMethod(typeof(NativeReportUI), nameof(ListRow)));
         harmony.Patch(AccessTools.Method(typeof(GameMenu), "Show"), prefix: new HarmonyMethod(typeof(NativeReportUI), nameof(PrepareMenu)));
         harmony.Patch(AccessTools.Method(typeof(GameMenu), "LayoutMenu"), postfix: new HarmonyMethod(typeof(NativeReportUI), nameof(FitMenu)) { priority = Priority.Last });
-        harmony.Patch(AccessTools.Method(typeof(BnetBar), "HandleEscapeKey"), prefix: new HarmonyMethod(typeof(NativeReportUI), nameof(BeforeEscape)) { priority = Priority.First });
     }
-    private static bool BeforeEscape(ref bool __result) { if (!Active) return true; Close(); __result = true; return false; }
     private static void PrepareMenu(GameMenu __instance) => Guard(() => {
         AccessTools.Field(typeof(ButtonListMenu), "NORMAL_SCALE").SetValue(__instance, Vector3.one);
         // Re-fit from the native placement on every show: a resolution change (Deck docked/handheld) keeps no old offset.
@@ -119,7 +100,7 @@ internal static class NativeReportUI
     private static void AddRow(GameMenu __instance) => Guard(() => {
         menuButton = null;
         menuButton = __instance.CreateMenuButton(RowName, NativeReportText.MenuLabel, _ => Guard(() => {
-            // Native menu hide and form show do not consult GameState or engine work.
+            // Native menu hide and dialog show do not consult GameState or engine work.
             var bar = BnetBar.Get();
             if (bar != null) bar.HideGameMenu(); else __instance.GameMenuHide();
             Open();
@@ -157,16 +138,58 @@ internal static class NativeReportUI
     });
     private static void Open()
     {
-        if (popup == null) popup = new GameObject("SoloStoneReportDialog").AddComponent<NativeReportMenu>();
-        // An in-flight export keeps its save choice; a result finished while closed is shown once before starting over.
-        if (exporting || unseen) { unseen = false; popup.Open(); return; }
-        DiscardPreview(); // a preview left behind by a form hidden some other way
-        IncludeSave = false;
+        if (exporting) return;
+        DialogManager dialogs = DialogManager.Get();
+        if (dialogs == null) return;
         matchId = ClientBridge.DiagnosticMatchId ?? LocalLadder.MatchId;
         heroPowerInput = CaptureHeroPowerInput();
         reportId = NativeReportText.ReportId(DateTime.UtcNow, matchId);
-        result = null; error = displayPath = revealMode = null;
-        popup.Open();
+        result = null; error = displayPath = revealMode = discordUrl = null;
+        discordOpened = false;
+        bool wine = !MacHost.IsMacOS && Wine.IsWine;
+        dialogOpen = dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
+            m_id = NativeReportText.PopupId,
+            m_headerText = NativeReportText.Header,
+            m_text = NativeReportText.Body(MacHost.IsMacOS, wine),
+            m_showAlertIcon = false,
+            m_iconSet = AlertPopup.PopupInfo.IconSet.None,
+            m_responseDisplay = AlertPopup.ResponseDisplay.CONFIRM_CANCEL,
+            m_confirmText = NativeReportText.ExportLabel,
+            m_cancelText = NativeStrings.Get("GLOBAL_CANCEL", "CANCEL").ToUpperInvariant(),
+            m_keyboardEscIsCancel = true,
+            m_responseCallback = OnDialogResponse
+        });
+    }
+    private static void OnDialogResponse(AlertPopup.Response response, object _) => Guard(() => {
+        dialogOpen = false;
+        if (response != AlertPopup.Response.CONFIRM) return;
+        // Snapshot dry-run / browser gating synchronously inside the native release callback so TestRelease applies to async completion.
+        exportDryRun = NativeReportText.DryRun(launch.LaneId);
+        exportOpensBrowser = !exportDryRun && NativeHelpText.OpensBrowser(launch.LaneId);
+        try { BeginExport(); }
+        catch (Exception failure)
+        {
+            exporting = false;
+            error = Safe(failure.GetType().Name + ": " + failure.Message);
+            Failed(failure);
+            ShowResultPopup(NativeReportText.ExportError(error));
+        }
+    });
+    private static void ShowResultPopup(string message)
+    {
+        DialogManager dialogs = DialogManager.Get();
+        if (dialogs == null) return;
+        dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
+            m_id = NativeReportText.ResultPopupId,
+            m_headerText = NativeReportText.Header,
+            m_text = message,
+            m_showAlertIcon = false,
+            m_iconSet = AlertPopup.PopupInfo.IconSet.None,
+            // AlertPopup.HandleKeyboardInput only triggers Escape when a Cancel button is active.
+            m_responseDisplay = AlertPopup.ResponseDisplay.CANCEL,
+            m_cancelText = NativeStrings.Get("GLOBAL_OKAY", "OK").ToUpperInvariant(),
+            m_keyboardEscIsCancel = true
+        });
     }
 
     // Sample before opening the report dialog, which can temporarily block input itself.
@@ -206,65 +229,11 @@ internal static class NativeReportUI
             return new Dictionary<string, object> { { "captureError", failure.GetType().Name } };
         }
     }
-    // Before a preview it just flips; during a preview it discards that preview and builds a new one with the new setting.
-    internal static bool CanToggleSave => !exporting && (result == null || result.Pending);
-    internal static void ToggleSave() => Guard(() => {
-        if (!CanToggleSave) return;
-        bool rebuild = PreviewPending;
-        if (rebuild) DiscardPreview();
-        IncludeSave = !IncludeSave;
-        if (rebuild) Export(); else popup.Refresh();
-    });
-    internal static void Close() => Guard(() => { DiscardPreview(); popup?.Hide(); });
-    // Closing with an unsaved preview throws it away: only a saved zip is a report.
-    private static void DiscardPreview()
-    {
-        if (!PreviewPending) return;
-        ReportExport.Discard(result); result = null; error = displayPath = revealMode = null; unseen = false;
-    }
-    internal static void Save() => Guard(() => {
-        if (!PreviewPending || exporting) return;
-        try { ReportExport.Commit(result); }
-        catch (Exception failure) { error = Safe(failure.GetType().Name + ": " + failure.Message); Failed(failure); popup.Refresh(); return; }
-        bool wine = !MacHost.IsMacOS && Wine.IsWine, dryRun = NativeReportText.DryRun(launch.LaneId);
-        displayPath = wine ? Wine.UnixPath(result.ZipPath) : result.ZipPath;
-        revealMode = wine ? "copy-path" : dryRun ? "dry-run" : MacHost.IsMacOS ? "finder" : "explorer";
-        if (!wine && dryRun) log?.LogInfo("REPORT_ISSUE dry-run reveal " + result.ZipPath);
-        if (!wine && !dryRun)
-        {
-            try
-            {
-                var startInfo = MacHost.IsMacOS
-                    ? new ProcessStartInfo("/usr/bin/open", "-R \"" + result.ZipPath.Replace("\"", "\\\"") + "\"") { UseShellExecute = false }
-                    : new ProcessStartInfo("explorer.exe", "/select,\"" + result.ZipPath + "\"") { UseShellExecute = true };
-                // explorer.exe /select normally exits 1 even on success: only an exception or no process means fallback.
-                using (var process = Process.Start(startInfo))
-                    if (process == null) revealMode = "copy-path";
-            }
-            catch { revealMode = "copy-path"; }
-        }
-        popup.Refresh();
-    });
-    internal static void CopyPath() => Guard(() => { if (CopyVisible) GUIUtility.systemCopyBuffer = displayPath ?? result.ZipPath; });
-    internal static void Discord() => Guard(() => {
-        if (!NativeReportText.DiscordEnabled) return;
-        if (!NativeHelpText.OpensBrowser(launch.LaneId)) log?.LogInfo("REPORT_ISSUE dry-run OpenURL " + NativeReportText.BugReportsUrl);
-        else Application.OpenURL(NativeReportText.BugReportsUrl);
-    });
     // Scoped to the native RELEASE, never a sticky test-mode flag affecting a player's later click.
     internal static void TestRelease(Action release) => NativeReportText.TestRelease(release);
-    internal static void Export()
-    {
-        try { BeginExport(); }
-        catch (Exception failure)
-        {
-            exporting = false; error = Safe(failure.GetType().Name + ": " + failure.Message);
-            Guard(() => popup?.Refresh()); Failed(failure);
-        }
-    }
     private static void BeginExport()
     {
-        if (!CanExport) return;
+        if (exporting) return;
         string profile = MacHost.IsMacOS ? Environment.GetEnvironmentVariable("HOME") : Environment.GetEnvironmentVariable("USERPROFILE");
         var request = new ReportExport.Request {
             Reports = launch.Reports, ProfilePath = ClientBridge.DiagnosticProfilePath ?? launch.ProfilePath,
@@ -274,7 +243,7 @@ internal static class NativeReportUI
             RuntimeManifest = Path.Combine(launch.Root, "tools", "Runtime-Manifest.json"),
             Revision = launch.Deck ? NativeReportText.DeckLabelPath(Environment.GetEnvironmentVariable("WINEHOMEDIR"), Environment.GetEnvironmentVariable("HOME"))
                 : Path.Combine(launch.Root, "REVISION"),
-            ReportId = reportId, MatchId = matchId, Utc = DateTime.UtcNow, IncludeSave = IncludeSave, Preview = true,
+            ReportId = reportId, MatchId = matchId, Utc = DateTime.UtcNow, IncludeSave = false, Preview = true,
             Redaction = Redaction,
             Metadata = new Dictionary<string, object> {
                 { "buildVersion", typeof(OfflineProbe).Assembly.GetName().Version.ToString() },
@@ -286,7 +255,6 @@ internal static class NativeReportUI
         exporting = true;
         try
         {
-            popup.Refresh();
             // Dedicated background thread, not the ThreadPool, so lethal-search Task.Run workers cannot starve it.
             var worker = new Thread(() => {
                 var done = new Completion();
@@ -295,7 +263,11 @@ internal static class NativeReportUI
                     bool wine = !MacHost.IsMacOS && Wine.IsWine;
                     request.Metadata["wine"] = wine; request.Metadata["wineVersion"] = wine ? Wine.Version() : null;
                     request.Metadata["wineHost"] = wine ? Wine.HostVersion() : null;
-                    done.Result = ReportExport.Export(request);
+                    // Build as .preview first so a crash or failed redaction check can never leave an unverified final zip.
+                    var built = ReportExport.Export(request);
+                    try { ReportExport.Commit(built); }
+                    catch { ReportExport.Discard(built); throw; }
+                    done.Result = built;
                 }
                 catch (Exception failure) { done.Error = Safe(failure.GetType().Name + ": " + failure.Message); }
                 completed = done;
@@ -306,17 +278,142 @@ internal static class NativeReportUI
         catch { exporting = false; throw; }
     }
     // Before ClientBridge.Update, so a stalled bridge never owns completion delivery.
-    // Also applies deferred form rebuilds, so a row is never destroyed inside its own release handler.
     internal static void Update() => Guard(() => {
         var done = completed;
         if (done != null)
         {
             completed = null; exporting = false; result = done.Result; error = done.Error;
-            if (error != null) log?.LogWarning("REPORT_ISSUE export failed: " + error);
-            if (Active) { unseen = false; popup.Refresh(); } else unseen = true;
+            if (error != null)
+            {
+                log?.LogWarning("REPORT_ISSUE export failed: " + error);
+                ShowResultPopup(NativeReportText.ExportError(error));
+                return;
+            }
+            bool wine = !MacHost.IsMacOS && Wine.IsWine;
+            displayPath = wine ? Wine.UnixPath(result.ZipPath) : result.ZipPath;
+            // Open Discord first so Explorer/Finder reveals the zip on top of it.
+            // Always honor dry-run before platform-specific reveal/clipboard handling.
+            if (!StartDiscordLaunch(result.ZipPath, wine, exportDryRun))
+                FinishReveal(result.ZipPath, wine, exportDryRun);
         }
-        popup?.ApplyRefresh();
+        var discordDone = discordCompleted;
+        if (discordDone != null)
+        {
+            discordCompleted = null;
+            if (discordDone.AppLaunched)
+            {
+                discordOpened = true;
+                discordUrl = NativeReportText.BugReportsAppUrl;
+                log?.LogInfo("REPORT_ISSUE OpenURL " + discordUrl);
+            }
+            else
+            {
+                if (discordDone.Error != null)
+                    log?.LogWarning("REPORT_ISSUE Discord app launch failed: " + discordDone.Error);
+                OpenDiscordWeb();
+            }
+            FinishReveal(discordDone.RevealPath, discordDone.Wine, discordDone.DryRun);
+        }
+        if (pendingRevealPath != null && Time.realtimeSinceStartup >= pendingRevealAt)
+        {
+            string target = pendingRevealPath;
+            pendingRevealPath = null; pendingRevealAt = -1f;
+            RevealZip(target);
+        }
     });
+    private static void FinishReveal(string zipPath, bool wine, bool dryRun)
+    {
+        if (dryRun)
+        {
+            revealMode = "dry-run";
+            log?.LogInfo("REPORT_ISSUE dry-run reveal " + zipPath);
+        }
+        else if (wine) FallbackCopyPath();
+        else
+        {
+            pendingRevealPath = zipPath;
+            pendingRevealAt = Time.realtimeSinceStartup + RevealDelaySeconds;
+        }
+    }
+    // Returns true when an off-thread Discord app launch is in flight and will trigger FinishReveal via discordCompleted.
+    private static bool StartDiscordLaunch(string revealPath, bool wine, bool dryRun)
+    {
+        if (!NativeReportText.DiscordEnabled) return false;
+        if (!exportOpensBrowser)
+        {
+            discordOpened = false;
+            discordUrl = NativeReportText.BugReportsAppUrl;
+            log?.LogInfo("REPORT_ISSUE dry-run OpenURL " + discordUrl);
+            return false;
+        }
+        string appUrl = NativeReportText.BugReportsAppUrl;
+        try
+        {
+            var worker = new Thread(() => {
+                var status = new DiscordCompletion { RevealPath = revealPath, Wine = wine, DryRun = dryRun };
+                try { status.AppLaunched = TryOpenDiscordApp(appUrl); }
+                catch (Exception failure) { status.Error = Safe(failure.GetType().Name + ": " + failure.Message); }
+                discordCompleted = status;
+            }) { IsBackground = true, Name = "SoloStoneDiscordLaunch" };
+            worker.Start();
+            return true;
+        }
+        catch (Exception failure)
+        {
+            log?.LogWarning("REPORT_ISSUE Discord launch thread failed: " + Safe(failure.GetType().Name + ": " + failure.Message));
+            OpenDiscordWeb();
+            return false;
+        }
+    }
+    private static void OpenDiscordWeb()
+    {
+        try
+        {
+            Application.OpenURL(NativeReportText.BugReportsWebUrl);
+            discordOpened = true;
+            discordUrl = NativeReportText.BugReportsWebUrl;
+            log?.LogInfo("REPORT_ISSUE OpenURL " + discordUrl);
+        }
+        catch (Exception failure)
+        {
+            discordOpened = false;
+            discordUrl = NativeReportText.BugReportsWebUrl;
+            log?.LogWarning("REPORT_ISSUE Discord open failed: " + Safe(failure.GetType().Name + ": " + failure.Message));
+        }
+    }
+    // On Windows ShellExecute returns null when delegating to an existing protocol handler instance; treat null as launched.
+    // Runs on a background thread so WaitForExit never stalls Unity's main thread.
+    private static bool TryOpenDiscordApp(string url)
+    {
+        using (var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }))
+        {
+            if (process == null) return true;
+            if (process.WaitForExit(1500)) return process.ExitCode == 0;
+            return true;
+        }
+    }
+    private static void RevealZip(string zipPath)
+    {
+        revealMode = MacHost.IsMacOS ? "finder" : "explorer";
+        try
+        {
+            var startInfo = MacHost.IsMacOS
+                ? new ProcessStartInfo("/usr/bin/open", "-R \"" + zipPath.Replace("\"", "\\\"") + "\"") { UseShellExecute = false }
+                : new ProcessStartInfo("explorer.exe", "/select,\"" + zipPath + "\"") { UseShellExecute = true };
+            // explorer.exe /select normally exits 1 even on success: only an exception or no process means fallback.
+            using (var process = Process.Start(startInfo))
+                if (process == null) FallbackCopyPath();
+        }
+        catch { FallbackCopyPath(); }
+    }
+    private static void FallbackCopyPath()
+    {
+        revealMode = "copy-path";
+        string path = displayPath ?? result?.ZipPath ?? "";
+        bool copied = false;
+        try { GUIUtility.systemCopyBuffer = path; copied = true; } catch (Exception) { }
+        ShowResultPopup(NativeReportText.ExportedFallback(path, copied));
+    }
     private static string PlayerLogPath(string profile, string product)
     {
         // This pinned Unity lacks consoleLogPath. Launchers use -logFile; honor it before the normal LocalLow path.
@@ -359,148 +456,5 @@ internal static class NativeReportUI
             catch { return path; }
             finally { if (value != IntPtr.Zero) HeapFree(GetProcessHeap(), 0, value); }
         }
-    }
-}
-
-// The same native menu board/planks used by the profile form, with native UberText slices for guidance/status.
-internal sealed class NativeReportMenu : ButtonListMenu
-{
-    private readonly List<UIBButton> rows = new List<UIBButton>();
-    private readonly Dictionary<PegUIElement, string> controls = new Dictionary<PegUIElement, string>();
-    private readonly List<GameObject> owned = new List<GameObject>();
-    private readonly List<KeyValuePair<GameObject, bool>> slices = new List<KeyValuePair<GameObject, bool>>();
-    private bool ownsDialog;
-    internal IEnumerable<KeyValuePair<PegUIElement, string>> Controls => controls;
-    protected override void Awake() => NativeReportUI.Guard(() => { m_showAnimation = false; base.Awake(); Hide(); });
-    protected override List<UIBButton> GetButtons() => rows;
-    internal void Open() { dirty = false; Build(); Show(); }
-    private bool dirty;
-    // Deferred to NativeReportUI.Update: the pressed row's release handler may still be on the stack.
-    internal void Refresh() => dirty = true;
-    internal void ApplyRefresh()
-    {
-        if (!dirty) return;
-        dirty = false; bool shown = IsShown(); if (shown) Hide(); Build(); if (shown) Show(false);
-    }
-    private UIBButton Row(string id, string text, Action action, bool enabled = true)
-    {
-        var row = CreateMenuButton(id, text, _ => { try { action(); } catch { } });
-        row.SetText(text);
-        row.SetEnabled(enabled); if (!enabled) NativeButtonTint.Apply(row, NativeButtonTint.Tint.Grey);
-        rows.Add(row); owned.Add(row.gameObject); controls[row] = id; slices.Add(new KeyValuePair<GameObject, bool>(row.gameObject, false));
-        return row;
-    }
-    private void Text(string value, UIBButton template, float height)
-    {
-        var source = ProfileFormKit.Label(template);
-        if (source == null) throw new InvalidOperationException("Native report label template missing");
-        var copy = UnityEngine.Object.Instantiate(source.gameObject, m_menu.m_buttonContainer.transform, true);
-        copy.transform.localPosition = Vector3.zero;
-        var text = copy.GetComponent(ProfileFormKit.TextType);
-        ProfileFormKit.ScaleRect(text, "Width", 1.85f); ProfileFormKit.ScaleRect(text, "Height", height);
-        ProfileFormKit.SetText(text, value); ProfileFormKit.SetColor(text, new Color(.22f, .15f, .09f, 1));
-        ProfileFormKit.UpdateNow(text);
-        owned.Add(copy); slices.Add(new KeyValuePair<GameObject, bool>(copy, true));
-    }
-    private void Build()
-    {
-        var all = AccessTools.Field(typeof(ButtonListMenu), "m_allButtons").GetValue(this) as List<UIBButton>;
-        all?.Clear();
-        foreach (var item in owned) if (item != null) { item.SetActive(false); UnityEngine.Object.Destroy(item); }
-        owned.Clear(); rows.Clear(); controls.Clear(); slices.Clear();
-        var header = AccessTools.Field(typeof(ButtonListMenuDef), "m_headerText").GetValue(m_menu) as Component;
-        ProfileFormKit.SetText(header, NativeReportText.Header);
-        var toggle = Row("report.include-save", NativeReportText.IncludeSaveLabel(NativeReportUI.IncludeSave),
-            NativeReportUI.ToggleSave, NativeReportUI.CanToggleSave);
-        // The profile form's native plank-toggle fallback is synchronous, including on a frozen presentation queue.
-        Text(NativeReportUI.Body, toggle, 3f);
-        var guidance = slices[slices.Count - 1]; slices.RemoveAt(slices.Count - 1); slices.Insert(0, guidance);
-        // Preview first: SAVE ZIP writes exactly what the preview verified; the save toggle or closing throws it away.
-        if (NativeReportUI.PreviewPending)
-            Row("report.save", NativeReportText.SaveLabel, NativeReportUI.Save);
-        else if (NativeReportUI.CanExport || NativeReportUI.Exporting)
-            Row("report.export", NativeReportUI.Exporting ? LocalUiText.Get("report.preparing", "Preparing...") : NativeReportText.PreviewLabel, NativeReportUI.Export,
-                NativeReportUI.CanExport);
-        Row("report.discord", NativeReportText.DiscordLabel, NativeReportUI.Discord, NativeReportText.DiscordEnabled);
-        string status = NativeReportUI.Status;
-        // Under the guidance, not low in the panel, where the native board darkens text.
-        if (status.Length != 0) { Text(status, toggle, 5f); var line = slices[slices.Count - 1]; slices.RemoveAt(slices.Count - 1); slices.Insert(1, line); }
-        if (NativeReportUI.CopyVisible) Row("report.copy-path", LocalUiText.Get("report.copy-path", "COPY PATH"), NativeReportUI.CopyPath);
-        Row("report.close", NativeStrings.Get("GLOBAL_BUTTON_CLOSE", "CLOSE").ToUpperInvariant(), NativeReportUI.Close);
-    }
-    public override void Show(bool playSound = true)
-    {
-        if (ownsDialog) return;
-        int before = DeckExperience.GameDialogCount;
-        try { base.Show(playSound); ownsDialog = true; }
-        catch (Exception failure) { if (DeckExperience.GameDialogCount > before) { ownsDialog = true; Hide(); } else gameObject.SetActive(false); NativeReportUI.Failed(failure); }
-    }
-    public override void Hide()
-    {
-        if (!ownsDialog) { gameObject.SetActive(false); return; }
-        try { NativeReportUI.Guard(() => base.Hide()); } finally { ownsDialog = false; }
-    }
-    protected override void OnDestroy() => NativeReportUI.Guard(() => { Hide(); base.OnDestroy(); });
-    protected override void OnBlockerRelease(UIEvent e) => NativeReportUI.Close();
-    protected override void LayoutMenu() => NativeReportUI.Guard(LayoutReport);
-    private void LayoutReport()
-    {
-        var container = m_menu.m_buttonContainer; container.ClearSlices();
-        foreach (var slice in slices)
-        {
-            slice.Key.SetActive(true); // Native Show hides every cached plank immediately before LayoutMenu.
-            container.AddSlice(slice.Key, Vector3.zero, Vector3.zero, false, true, false, slice.Value);
-        }
-        container.UpdateSlices();
-        var camera = CameraUtils.FindFirstByLayerMask(1 << m_menu.gameObject.layer);
-        if (camera == null) { LayoutMenuBackground(); return; }
-        // The slice container reserves a text slice's template height, not its rendered lines: push each slice below the one above it.
-        float above = float.NaN;
-        foreach (var slice in slices)
-        {
-            Rect r = DeckLayout.ScreenRect(slice.Key, camera);
-            if (r.height <= 0) continue;
-            if (!float.IsNaN(above))
-            {
-                float gap = r.height * (slice.Value ? .15f : .1f), shift = r.yMax - (above - gap);
-                if (shift > 0)
-                {
-                    Vector3 pos = camera.WorldToScreenPoint(slice.Key.transform.position);
-                    slice.Key.transform.position += camera.ScreenToWorldPoint(pos - Vector3.up * shift) - camera.ScreenToWorldPoint(pos);
-                    r.y -= shift;
-                }
-            }
-            above = r.yMin;
-        }
-        LayoutMenuBackground();
-        // Native background sizing omits caption text bounds; grow it to cover the text slices too.
-        Rect frame = DeckLayout.ScreenRect(m_menu.m_background.gameObject, camera);
-        float bottom = frame.yMin;
-        foreach (var slice in slices) bottom = Math.Min(bottom, DeckLayout.ScreenRect(slice.Key, camera).yMin);
-        if (bottom < frame.yMin)
-        {
-            Vector3 atFrame = camera.WorldToScreenPoint(m_menu.m_background.transform.position);
-            float worldPerPixel = (camera.ScreenToWorldPoint(atFrame + Vector3.up) - camera.ScreenToWorldPoint(atFrame)).magnitude;
-            OrientedBounds bounds = TransformUtil.ComputeOrientedWorldBounds(container.gameObject, default, default, null, true, true, true);
-            float height = bounds.Extents[2].magnitude * 2 + (frame.yMin - bottom) * worldPerPixel;
-            m_menu.m_background.SetSize(bounds.Extents[0].magnitude * 2, height);
-            m_menu.m_border.SetSize(bounds.Extents[0].magnitude * 2, height);
-            float shift = frame.yMax - DeckLayout.ScreenRect(m_menu.m_background.gameObject, camera).yMax;
-            Vector3 move = camera.ScreenToWorldPoint(atFrame + Vector3.up * shift) - camera.ScreenToWorldPoint(atFrame);
-            m_menu.m_background.transform.position += move; m_menu.m_border.transform.position += move;
-        }
-        Rect rect = DeckLayout.ScreenRect(m_menu.gameObject, camera);
-        if (rect.width <= 0 || rect.height <= 0) return;
-        // The native menu lays out near zero size, so set the size here: buttons as tall as the native Game Menu's (32 px at 720p),
-        // shrunk further only if the whole dialog would not fit.
-        float scale = Math.Min(Screen.width * .86f / rect.width, Screen.height * .86f / rect.height);
-        var plank = rows.Count > 0 ? rows[0].GetComponent<Collider>() : null;
-        float plankHeight = plank != null ? DeckLayout.Project(plank.bounds, camera).height : 0f;
-        if (plankHeight > 0) scale = Math.Min(scale, Screen.height * (32f / 720f) / plankHeight);
-        m_menu.transform.localScale *= scale;
-        rect = DeckLayout.ScreenRect(m_menu.gameObject, camera);
-        var at = camera.WorldToScreenPoint(m_menu.transform.position);
-        m_menu.transform.position += camera.ScreenToWorldPoint(new Vector3(Screen.width / 2f, Screen.height / 2f, at.z))
-            - camera.ScreenToWorldPoint(new Vector3(rect.center.x, rect.center.y, at.z));
     }
 }

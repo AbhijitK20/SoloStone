@@ -1112,7 +1112,7 @@ internal static class UiRules
             // The language popup's buttons (language.*) likewise: its fixed text says how to add a language in Battle.net.
             // Help mentions money and payment in its scam warning, and describes the in-game Shop.
             bool reviewedDialog = NativeDeckGuideText.IsDialogButtonId(element.Id) || GameLanguage.IsDialogButtonId(element.Id)
-                || NativeHelpText.IsDialogButtonId(element.Id);
+                || NativeHelpText.IsDialogButtonId(element.Id) || NativeReportText.IsDialogButtonId(element.Id);
             // A pack actor's printed card text is not a commerce action (e.g. a card with "Gift" in its name).
             bool packCard = element.Pack?.ContainsKey("cardId") == true && element.Id?.StartsWith("packs.card:", StringComparison.Ordinal) == true;
             bool adventureCaption = snapshot.Scene == "ADVENTURE" && (element.AdventureCaption
