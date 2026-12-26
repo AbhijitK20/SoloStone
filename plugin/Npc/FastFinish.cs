@@ -20,6 +20,10 @@ public static class FastFinish
 
     public static bool Applies(string reason) => reason == "clock-cut" || reason == "turn-nodes" || reason == Reason;
 
+    // Shared simulation cap across FastFinish search-free evaluation and temporary-attack validation.
+    internal const int MaxValidationSimulations = 16;
+    internal const int MaxChooseSimulations = 32;
+
     // Attacks first (visible lethal, favourable trades, face, then Taunt-forced), then obvious mana, then bounded
     // targeted plays. A pending choice returns null with kind null.
     public static BotAction Choose(FairBotState state, IEnumerable<BotAction> legal, out string kind)
@@ -29,10 +33,17 @@ public static class FastFinish
         var actions = legal.Where(a => a != null).Distinct().OrderBy(a => a.ToString(), StringComparer.Ordinal).ToArray();
         // A pending choice (Discover, Choose One, mulligan) is never answered here: kind null, the caller decides.
         if (actions.Any(a => a.Type == PlayerTaskType.CHOOSE)) { kind = null; return null; }
+        int remaining = MaxChooseSimulations;
+        bool Spend()
+        {
+            if (remaining <= 0) return false;
+            remaining--;
+            return true;
+        }
         var facts = state.Facts;
-        var attack = ChooseAttack(state, actions);
+        var attack = ChooseAttack(state, actions, Spend, out _);
         if (attack != null) { kind = Attack; return attack; }
-        var mana = ChooseMana(state, facts, actions) ?? ChooseTargetedPlay(state, facts, actions);
+        var mana = ChooseMana(state, facts, actions, Spend) ?? ChooseTargetedPlay(state, facts, actions, Spend);
         if (mana != null) { kind = Mana; return mana; }
         return null;
     }
@@ -82,8 +93,15 @@ public static class FastFinish
         player.Hero.Health > 0 && player.PlayState != PlayState.LOST && player.PlayState != PlayState.TIED;
 
     // shells: killing a harmless payoff body is no trade, it hands the owner the payoff (death-chip).
-    private static BotAction ChooseAttack(FairBotState state, BotAction[] actions)
+    private static BotAction ChooseAttack(FairBotState state, BotAction[] actions, Func<bool> spend, out bool exhausted)
     {
+        exhausted = false;
+        bool exhaustedLocal = false;
+        bool Spend()
+        {
+            if (spend != null && !spend()) { exhaustedLocal = true; return false; }
+            return true;
+        }
         var facts = state.Facts;
         var own = new Dictionary<int, FairCard>();
         foreach (var card in facts.Own.Board.Concat(new[] { facts.Own.Hero })) if (card.EntityId != 0) own[card.EntityId] = card;
@@ -107,6 +125,7 @@ public static class FastFinish
         if (faceSwings.Length > 0 && faceDamage >= enemyLife) {
             BotAction progress = null;
             foreach (var hit in faceSwings.OrderByDescending(a => Attacker(a).Attack).ThenBy(a => a.Source)) {
+                if (!Spend()) { exhausted = exhaustedLocal; return progress; }
                 try {
                     var next = state.Apply(hit);
                     var after = next.Facts;
@@ -121,15 +140,19 @@ public static class FastFinish
         }
 
         // 2. Favourable trades, highest-value victim first; survivors before even trades, cheapest attacker first.
-        var trade = attacks.Where(a => a.Target != face && !enemy[a.Target].PassiveCantAttack && Favourable(Attacker(a), enemy[a.Target])
+        foreach (var candidate in attacks.Where(a => a.Target != face && !enemy[a.Target].PassiveCantAttack && Favourable(Attacker(a), enemy[a.Target])
                 && !(state.FallbackUsesEvaluator && DeckPlanEvaluator.ChipFree(enemy[a.Target])))
             .OrderByDescending(a => Value(enemy[a.Target])).ThenBy(a => Dies(Attacker(a), enemy[a.Target]) ? 1 : 0)
-            .ThenBy(a => Value(Attacker(a))).ThenBy(a => a.Source).ThenBy(a => a.Target).FirstOrDefault(KeepsHeroAlive);
-        if (trade != null) return trade;
+            .ThenBy(a => Value(Attacker(a))).ThenBy(a => a.Source).ThenBy(a => a.Target))
+        {
+            if (!Spend()) { exhausted = exhaustedLocal; return null; }
+            if (KeepsHeroAlive(candidate)) return candidate;
+        }
 
         // 3. Nonlethal face damage, biggest first. Preserve Stealth and check public attack effects.
         if (facts.OpponentSecretCount == 0) {
             foreach (var hit in faceSwings.Where(a => !Attacker(a).Stealth).OrderByDescending(a => Attacker(a).Attack).ThenBy(a => a.Source)) {
+                if (!Spend()) { exhausted = exhaustedLocal; return null; }
                 try {
                     var next = state.Apply(hit);
                     if (!next.HasPendingChoice && KeepsBoardOnFaceHit(facts, next.Facts)) return hit;
@@ -140,9 +163,14 @@ public static class FastFinish
 
         // 4. A Taunt is in the way: hit it when the attacker survives (chip) or the ready attackers together clear it.
         //    Count only swings the hero survives when estimating the clear.
-        var taunts = attacks.Where(a => a.Target != face && enemy[a.Target].Taunt
-            && !(Attacker(a).Type == CardType.HERO && Dies(Attacker(a), enemy[a.Target])))
-            .Where(KeepsHeroAlive).ToArray();
+        var taunts = new List<BotAction>();
+        foreach (var candidate in attacks.Where(a => a.Target != face && enemy[a.Target].Taunt
+            && !(Attacker(a).Type == CardType.HERO && Dies(Attacker(a), enemy[a.Target]))))
+        {
+            if (!Spend()) break;
+            if (KeepsHeroAlive(candidate)) taunts.Add(candidate);
+        }
+        exhausted = exhaustedLocal;
         bool Clears(int target)
         {
             var defender = enemy[target];
@@ -163,7 +191,7 @@ public static class FastFinish
     // friendly minion on board at its stats, so a public drawback or a board wipe in a battlecry skips it. Spells are
     // never cast here. Live 2026-11-01 (tater96): a carved Treant ("Battlecry: Cast {0}") cast Typhoon and shuffled away a
     // 24-attack board; the fair one-ply cannot always see a carried card's effect, so such minions are never obvious.
-    private static BotAction ChooseMana(FairBotState state, FairFacts facts, BotAction[] actions)
+    private static BotAction ChooseMana(FairBotState state, FairFacts facts, BotAction[] actions, Func<bool> spend)
     {
         var hand = new Dictionary<int, FairCard>();
         foreach (var card in facts.Own.Hand) if (card.EntityId != 0) hand[card.EntityId] = card;
@@ -180,6 +208,7 @@ public static class FastFinish
         double before = state.FallbackValue();
         foreach (var action in ordered)
         {
+            if (spend != null && !spend()) break;
             try
             {
                 var next = state.Apply(action);
@@ -194,7 +223,7 @@ public static class FastFinish
     private const int TargetedPlayLimit = 16;
 
     // At most one simulation per source and target. Prefer the rightmost slot, as with obvious minions.
-    private static BotAction ChooseTargetedPlay(FairBotState state, FairFacts facts, BotAction[] actions)
+    private static BotAction ChooseTargetedPlay(FairBotState state, FairFacts facts, BotAction[] actions, Func<bool> spend)
     {
         if (facts.OpponentSecretCount != 0) return null;
         var hand = facts.Own.Hand.Where(c => c.EntityId != 0).ToDictionary(c => c.EntityId);
@@ -211,6 +240,7 @@ public static class FastFinish
         BotAction best = null;
         foreach (var action in candidates)
         {
+            if (spend != null && !spend()) break;
             try
             {
                 var next = state.Apply(action);
@@ -223,7 +253,7 @@ public static class FastFinish
                         && !after.Own.Hand.Any(kept => kept.EntityId == c.EntityId && kept.CardId == c.CardId)))
                     continue;
                 if (hand[action.Source].Type == CardType.SPELL && !ImprovesSpellTarget(facts, after, action.Target)) continue;
-                if (!CanUseTemporaryAttack(state, next, action)) continue;
+                if (!CanUseTemporaryAttack(state, next, action, spend)) continue;
                 double value = next.FallbackValue();
                 if (value > bestValue + 1e-9) { best = action; bestValue = value; }
             }
@@ -232,10 +262,14 @@ public static class FastFinish
         return best;
     }
 
-    internal static bool CanUseTemporaryAttack(FairBotState state, FairBotState next, BotAction action) =>
-        action.Type != PlayerTaskType.PLAY_CARD || action.Target == 0
-        || next.ExpiringAttack(action.Target) <= state.ExpiringAttack(action.Target)
-        || ChooseAttack(next, next.Actions)?.Source == action.Target;
+    internal static bool CanUseTemporaryAttack(FairBotState state, FairBotState next, BotAction action, Func<bool> spend)
+    {
+        if (action.Type != PlayerTaskType.PLAY_CARD || action.Target == 0
+            || next.ExpiringAttack(action.Target) <= state.ExpiringAttack(action.Target))
+            return true;
+        var attack = ChooseAttack(next, next.Actions, spend, out bool exhausted);
+        return !exhausted && attack?.Source == action.Target;
+    }
 
     // Spend a spell on a visible buff or removal. Leave setup and chip damage to the planner.
     private static bool ImprovesSpellTarget(FairFacts before, FairFacts after, int target)

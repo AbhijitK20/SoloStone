@@ -17,6 +17,7 @@ internal static class TombsPhaseFairViewTests
         BossSimulatesPhaseChange();
         HumanCannotSeeFuturePhases();
         ReplyMasksPhaseCountWithSampledDeckBranches();
+        ReplyMasksPhaseCountAfterRazorfenHunter();
         ReplyPreservesHandAndOrigins();
         RunStateStaysPrivate();
         Console.WriteLine("PASS Tombs fair phase simulation and payload privacy");
@@ -145,6 +146,45 @@ internal static class TombsPhaseFairViewTests
                 && card.ChooseOnePlayables.All(b => b[GameTag.PARENT_CARD] == card.Id
                     && copy.HistoryFacts.Query.KnownOrigin(b.Id, card.Controller.Id) == false),
                 "Rebuilt Choose One options must stay bound to their parent and count as generated");
+    }
+
+    private static void ReplyMasksPhaseCountAfterRazorfenHunter()
+    {
+        var game = Fixture();
+        var variant = Fixture();
+        game.Player2.BaseMana = 10; game.Player2.UsedMana = 0;
+        variant.Player2.BaseMana = 10; variant.Player2.UsedMana = 0;
+        var extra = PayloadRules.StoreCard(variant.Player2, TombsPhaseCardKey, Cards.FromId("NEW1_008"), 0);
+        extra[PayloadRules.Generation] = 2;
+        var hunterA = Entity.FromCard(game.Player2, Cards.FromId("CS2_196"), zone: game.Player2.HandZone);
+        var hunterB = Entity.FromCard(variant.Player2, Cards.FromId("CS2_196"), zone: variant.Player2.HandZone);
+
+        (FairBotState Root, FairBotState AfterPlay, FairBotState Reply) Simulate(Game source, int hunterId)
+        {
+            var root = FairBotState.Create(source, source.Player2.PlayerId, 73, DeckStyle.Tempo,
+                new FairOptions { TrackOwnDeck = true, MaterializeOwnDeckTriggers = true });
+            var play = root.Actions.First(a => a.Type == PlayerTaskType.PLAY_CARD && a.Source == hunterId);
+            var after = root.Apply(play);
+            var ended = after.ForReplyEndTurn();
+            var reply = ended.Determinize(Enumerable.Repeat("CS2_182", ended.Facts.Opponent.Hand.Count(c => c.Unknown)).ToArray(), 47).ForReply();
+            return (root, after, reply);
+        }
+
+        var first = Simulate(game, hunterA.Id);
+        var second = Simulate(variant, hunterB.Id);
+        int boarFirstBefore = first.AfterPlay.Facts.Own.Board.Single(c => c.CardId == "CS2_boar").EntityId;
+        int boarSecondBefore = second.AfterPlay.Facts.Own.Board.Single(c => c.CardId == "CS2_boar").EntityId;
+        DriverTests.Check(boarFirstBefore != boarSecondBefore, "Fixture must shift simulated Boar token id by hidden phase payload");
+        AssertSameMaskedPhases(first.Reply, second.Reply);
+        var boarFirst = first.Reply.Facts.Opponent.Board.Single(c => c.CardId == "CS2_boar");
+        var boarSecond = second.Reply.Facts.Opponent.Board.Single(c => c.CardId == "CS2_boar");
+        DriverTests.Check(boarFirst.EntityId == boarSecond.EntityId,
+            "Reply leaked hidden phase count through Boar token id: " + boarFirst.EntityId + " vs " + boarSecond.EntityId);
+        DriverTests.Check(first.Reply.ForReplyHand(first.AfterPlay.Facts).Select(c => c.EntityId)
+            .SequenceEqual(first.AfterPlay.Facts.Own.Hand.Select(c => c.EntityId)),
+            "Compacted reply lost hand id mapping after Razorfen Hunter");
+        DriverTests.Check(FairViewTests.Copy(first.Reply).CloneExact().IdEntityDic.ContainsKey(boarFirst.EntityId),
+            "Compacted reply clone lost Razorfen Boar");
     }
 
     private static void ReplyPreservesHandAndOrigins()

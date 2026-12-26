@@ -491,6 +491,7 @@ public sealed class FairBotState
     internal Action<string> FaultReporter;
     // Shared by every state of one decision: how many simulated actions applied, and how many a fair view discarded as private history.
     private PrivateDiscardTally discards;
+    internal int AppliedCount => discards?.Applied ?? 0;
     // A decision whose every simulated action was discarded as private history has not been searched at all; say so (#81).
     internal void ReportAllDiscarded()
     {
@@ -903,6 +904,11 @@ public sealed class FairBotState
             }
         }
         var canonicalIds = canonicalize ? CanonicalizePrivateActors(copy, retainedSlots.Select(s => s.Id), exact) : null;
+        if (exact && canonicalIds != null)
+        {
+            if (choices != null) choices = choices.Select(id => canonicalIds.TryGetValue(id, out int mapped) ? mapped : id).ToList();
+            if (offered != null) offered = new HashSet<int>(offered.Select(id => canonicalIds.TryGetValue(id, out int mapped) ? mapped : id));
+        }
         foreach (var entry in branchesToRebuild)
         {
             CreateSampledBranches(copy, entry.Parent);
@@ -1236,7 +1242,48 @@ public sealed class FairBotState
     private static readonly PropertyInfo effectFrames = typeof(SabberStoneCore.Model.Events.ResolutionScheduler).GetProperty("EffectFrames", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo[] assembleBodyFields = new[] { "_number", "_number1" }
         .Select(name => typeof(SabberStoneCore.Model.Effects.EffectFrame).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)).ToArray();
-    private static Dictionary<int, int> CanonicalizePrivateActors(EngineGame game, IEnumerable<int> retained, bool keepVisibleIds)
+    private static readonly FieldInfo entityIdField = typeof(EngineEntity).GetField("<Id>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo triggerSourceId = typeof(SabberStoneCore.Triggers.Trigger).GetField("_sourceId", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly PropertyInfo historyFactsProp = typeof(EngineGame).GetProperty(nameof(EngineGame.HistoryFacts));
+    private static readonly MethodInfo remapHistoryFacts = typeof(SabberStoneCore.Model.HistoryFacts).GetMethod("RemapEntityIds", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo clearWeaponsField = typeof(EngineGame).GetField("ClearWeapons", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo darkGiftRebirthsField = typeof(EngineGame).GetField("DarkGiftRebirths", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo prelateDeathEnchantmentsField = typeof(EngineGame).GetField("PrelateDeathEnchantments", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo spellCompletionField = typeof(EngineGame).GetField("SpellCompletion", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo spellSourceIdField = spellCompletionField.FieldType.GetField("SourceId", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo spellTargetIdField = spellCompletionField.FieldType.GetField("TargetId", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo spellHandProgressField = spellCompletionField.FieldType.GetField("HandProgress", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly GameTag[] CanonicalEntityRefTags =
+    {
+        GameTag.CREATOR, GameTag.DISPLAYED_CREATOR, GameTag.PARENT_CARD,
+        GameTag.LAST_CARD_PLAYED, GameTag.LAST_CARD_DRAWN, GameTag.LAST_CARD_DISCARDED,
+        GameTag.ATTACHED, GameTag.LINKED_ENTITY, GameTag.PROXY_CTHUN,
+        (GameTag)32120, SabberStoneCore.Actions.PayloadRules.Owner, SabberStoneCore.Actions.DiscoverRealRules.BoundEntity,
+    };
+    private static void RemapIntList(List<int> list, Dictionary<int, int> ids, HashSet<int> removed)
+    {
+        if (list == null || list.Count == 0) return;
+        var updated = new List<int>(list.Count);
+        foreach (int id in list)
+            if (ids.TryGetValue(id, out int mapped)) updated.Add(mapped);
+            else if (!removed.Contains(id)) updated.Add(id);
+        list.Clear();
+        list.AddRange(updated);
+    }
+    private static void RemapDictionaryKeys(System.Collections.IDictionary dict, Dictionary<int, int> ids, HashSet<int> removed)
+    {
+        if (dict == null || dict.Count == 0) return;
+        var entries = new List<KeyValuePair<int, object>>(dict.Count);
+        foreach (System.Collections.DictionaryEntry entry in dict)
+        {
+            int key = (int)entry.Key;
+            if (ids.TryGetValue(key, out int mapped)) entries.Add(new KeyValuePair<int, object>(mapped, entry.Value));
+            else if (!removed.Contains(key)) entries.Add(new KeyValuePair<int, object>(key, entry.Value));
+        }
+        dict.Clear();
+        foreach (var entry in entries) dict[entry.Key] = entry.Value;
+    }
+    private static Dictionary<int, int> CanonicalizePrivateActors(EngineGame game, IEnumerable<int> retained, bool compactVisible)
     {
         var hidden = game.IdEntityDic.Values.OfType<EngineUnknown>().ToArray();
         var privateIds = new HashSet<int>(hidden.Select(c => c.Id));
@@ -1250,10 +1297,10 @@ public sealed class FairBotState
             .Where(c => c != null).Select(c => c.Id));
         var queuedChoices = new List<Choice>();
         foreach (var player in new[] { game.Player1, game.Player2 })
-            for (var choice = player.Choice?.NextChoice; choice != null; choice = choice.NextChoice)
+            for (var choice = player.Choice; choice != null; choice = choice.NextChoice)
             {
-                queuedChoices.Add(choice);
-                kept.UnionWith(choice.Choices);
+                if (compactVisible || choice != player.Choice) queuedChoices.Add(choice);
+                if (choice != player.Choice) kept.UnionWith(choice.Choices);
             }
         // Keep only public memberships; private parents' option topology and retired attachments disappear.
         var slots = hidden.Where(c => c.Zone == c.Controller.HandZone || c.Zone == c.Controller.DeckZone
@@ -1274,11 +1321,35 @@ public sealed class FairBotState
         // A trigger registered apart from its owner's ActivatedTrigger (an enchantment's hand trigger: Shifting Scroll,
         // Shadow Reflection) outlived its masked owner; cloning the view then failed to find the owner.
         foreach (var stale in game.Triggers.Where(t => !game.IdEntityDic.ContainsKey(t.SourceId)).ToList()) stale.Remove();
-        // EntityList.Remove deliberately leaves its count unchanged; repair the clone's registry before reuse.
-        entityCount.SetValue(game.IdEntityDic, visible.Length);
-        int next = visible.Select(c => c.Id).DefaultIfEmpty(3).Max() + 1;
-        var free = new Queue<int>(Enumerable.Range(4, next - 4).Where(id => !game.IdEntityDic.ContainsKey(id)));
         var ids = new Dictionary<int, int>();
+        int next;
+        Queue<int> free;
+        if (compactVisible)
+        {
+            // Compact visible and retained-slot IDs densely from 4 so removed private boss phase payloads never shift token IDs.
+            foreach (var actor in visible) game.IdEntityDic.Remove(actor.Id);
+            next = 4;
+            foreach (var actor in visible.OrderBy(c => c.Id))
+            {
+                int oldId = actor.Id;
+                int newId = oldId < 4 ? oldId : next++;
+                ids.Add(oldId, newId);
+                if (oldId != newId)
+                {
+                    entityIdField.SetValue(actor, newId);
+                    actor.NativeTags[GameTag.ENTITY_ID] = newId;
+                }
+                game.IdEntityDic[newId] = actor;
+            }
+            free = new Queue<int>();
+        }
+        else
+        {
+            // EntityList.Remove deliberately leaves its count unchanged; repair the clone's registry before reuse.
+            entityCount.SetValue(game.IdEntityDic, visible.Length);
+            next = visible.Select(c => c.Id).DefaultIfEmpty(3).Max() + 1;
+            free = new Queue<int>(Enumerable.Range(4, next - 4).Where(id => !game.IdEntityDic.ContainsKey(id)));
+        }
         foreach (var old in slots)
         {
             var tags = new Dictionary<GameTag, int>(old.NativeTags);
@@ -1292,14 +1363,76 @@ public sealed class FairBotState
             slot.ZonePosition = old.ZonePosition;
             game.IdEntityDic[slot.Id] = slot;
         }
+        if (compactVisible)
+            entityCount.SetValue(game.IdEntityDic, visible.Length + slots.Length);
         foreach (var choice in queuedChoices)
+        {
+            if (compactVisible && ids.TryGetValue(choice.SourceId, out int mappedSource)) choice.SourceId = mappedSource;
             choice.Choices = choice.Choices.Select(id => ids.TryGetValue(id, out int mapped) ? mapped : id).ToList();
+        }
         foreach (var frame in assembleFrames)
             foreach (var field in assembleBodyFields)
                 if (ids.TryGetValue((int)field.GetValue(frame), out int mapped)) field.SetValue(frame, mapped);
-        // Ido's retained-card tag points back to the spell's canonical slot.
-        foreach (var actor in visible)
-            if (ids.TryGetValue(actor[(GameTag)32120], out int mapped)) actor[(GameTag)32120] = mapped;
+        if (compactVisible)
+        {
+            var allEntities = game.IdEntityDic.Values.Cast<IEntity>().Concat(new IEntity[] { game, game.Player1, game.Player2 });
+            foreach (var entity in allEntities)
+            {
+                foreach (var tag in CanonicalEntityRefTags)
+                    if (entity.NativeTags.TryGetValue(tag, out int val) && ids.TryGetValue(val, out int mapped))
+                        entity.NativeTags[tag] = mapped;
+                if (entity is IPlayable playable && SabberStoneCore.Actions.PayloadRules.ReferencesEntity(playable.Card, GameTag.TAG_SCRIPT_DATA_NUM_1)
+                    && entity.NativeTags.TryGetValue(GameTag.TAG_SCRIPT_DATA_NUM_1, out int refId) && ids.TryGetValue(refId, out int mappedRef))
+                    entity.NativeTags[GameTag.TAG_SCRIPT_DATA_NUM_1] = mappedRef;
+            }
+            var remappedIds = new HashSet<int>(ids.Keys);
+            foreach (var trigger in game.Triggers)
+                if (ids.TryGetValue(trigger.SourceId, out int mappedSource))
+                    triggerSourceId.SetValue(trigger, mappedSource);
+            foreach (var aura in game.Auras.SelectMany(AuraParts).OfType<SabberStoneCore.Auras.Aura>())
+            {
+                var applied = (ICollection<int>)auraApplied.GetValue(aura);
+                if (applied.Count == 0) continue;
+                var remapped = applied.Where(id => ids.ContainsKey(id) || !privateIds.Contains(id))
+                    .Select(id => ids.TryGetValue(id, out int mapped) ? mapped : id).ToArray();
+                applied.Clear();
+                foreach (int id in remapped) applied.Add(id);
+            }
+            for (int i = 0; i < game.OneTurnEffects.Count; i++)
+            {
+                var entry = game.OneTurnEffects[i];
+                if (ids.TryGetValue(entry.entityId, out int mapped))
+                    game.OneTurnEffects[i] = (mapped, entry.effect);
+            }
+            RemapIntList(game.RushMinions, ids, privateIds);
+            RemapIntList(game.GhostlyCards, ids, privateIds);
+            RemapIntList((List<int>)clearWeaponsField.GetValue(game), ids, privateIds);
+            RemapDictionaryKeys((System.Collections.IDictionary)darkGiftRebirthsField.GetValue(game), ids, privateIds);
+            RemapDictionaryKeys((System.Collections.IDictionary)prelateDeathEnchantmentsField.GetValue(game), ids, privateIds);
+            foreach (var player in new[] { game.Player1, game.Player2 })
+                RemapIntList(player.DiscardedEntities, ids, privateIds);
+            var spellCompletion = spellCompletionField.GetValue(game);
+            if (spellCompletion != null)
+            {
+                if (ids.TryGetValue((int)spellSourceIdField.GetValue(spellCompletion), out int mappedSource))
+                    spellSourceIdField.SetValue(spellCompletion, mappedSource);
+                if (ids.TryGetValue((int)spellTargetIdField.GetValue(spellCompletion), out int mappedTarget))
+                    spellTargetIdField.SetValue(spellCompletion, mappedTarget);
+                var progress = ((int EntityId, int ResidenceGeneration)[])spellHandProgressField.GetValue(spellCompletion);
+                if (progress != null)
+                    for (int i = 0; i < progress.Length; i++)
+                        if (ids.TryGetValue(progress[i].EntityId, out int mappedHand))
+                            progress[i] = (mappedHand, progress[i].ResidenceGeneration);
+            }
+            var dropped = new HashSet<int>(privateIds.Where(id => !remappedIds.Contains(id)));
+            historyFactsProp.SetValue(game, remapHistoryFacts.Invoke(game.HistoryFacts, new object[] { ids, dropped }));
+        }
+        else
+        {
+            // Ido's retained-card tag points back to the spell's canonical slot.
+            foreach (var actor in visible)
+                if (ids.TryGetValue(actor[(GameTag)32120], out int mapped)) actor[(GameTag)32120] = mapped;
+        }
         foreach (var actor in visible.Where(c => c.ChooseOnePlayables != null))
             for (int i = 0; i < actor.ChooseOnePlayables.Length; i++)
                 if (actor.ChooseOnePlayables[i] != null && ids.TryGetValue(actor.ChooseOnePlayables[i].Id, out int mapped))
@@ -1309,8 +1442,6 @@ public sealed class FairBotState
             new Dictionary<GameTag, int> { [GameTag.CONTROLLER] = game.Player1.PlayerId,
                 [GameTag.ZONE] = (int)EngineZone.REMOVEDFROMGAME }, id);
         game.SetIndexer(next, game.NextOop);
-        if (keepVisibleIds)
-            foreach (var actor in visible) ids.Add(actor.Id, actor.Id);
         return ids;
     }
     private static readonly FieldInfo auraApplied = typeof(SabberStoneCore.Auras.Aura)

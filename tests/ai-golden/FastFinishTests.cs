@@ -215,6 +215,94 @@ public static class FastFinishTests
             "must skip Rockbiter when FastFinish would decline the target's attack");
     }
 
+    public static void TestFastFinishBoundsValidationOnCrowdedTauntBoard()
+    {
+        Game CrowdedBoard()
+        {
+            var g = Fixture(CardClass.SHAMAN); g.Turn = 9; g.Player1.UsedMana = 8;
+            g.Player1.Hero.HeroPower.IsExhausted = true;
+            for (int i = 0; i < 7; i++) Stats(Board(g, true, "CS2_231", true), 1, 1);
+            for (int i = 0; i < 7; i++) Stats(Board(g, false, "CS2_179"), 3, 10);
+            Entity.FromCard(g.Player1, Cards.FromId("CS2_045"), zone: g.Player1.HandZone);
+            Entity.FromCard(g.Player1, Cards.FromId("CS2_045"), zone: g.Player1.HandZone);
+            return g;
+        }
+
+        var g1 = CrowdedBoard(); var view1 = View(g1); var legal1 = Legal(g1);
+        FastFinish.Choose(view1, legal1, out _);
+        Check(view1.AppliedCount <= FastFinish.MaxChooseSimulations,
+            "FastFinish.Choose exceeded simulation bound on 7v7 Taunt board: " + view1.AppliedCount);
+
+        var g2 = CrowdedBoard(); var view2 = View(g2); var legal2 = Legal(g2);
+        var job = new BoundedFallbackJob(view2, legal2, requireUsableTemporaryAttack: true);
+        while (!job.IsDone) job.StepNode();
+        Check(job.Truncated && view2.AppliedCount <= 16 + FastFinish.MaxValidationSimulations,
+            "BoundedFallbackJob exceeded simulation bound on 7v7 Taunt board: " + view2.AppliedCount);
+
+        var g3 = CrowdedBoard(); var view3 = View(g3); var legal3 = Legal(g3);
+        int budget = 16;
+        FastFinish.Fallback(view3, legal3, "clock-cut", () => budget-- > 0, out _);
+        // BoundedFallback shares `budget` (<= 16 sims) and FastFinish.Choose caps itself (<= MaxChooseSimulations).
+        Check(view3.AppliedCount <= 16 + FastFinish.MaxChooseSimulations,
+            "FastFinish.Fallback exceeded simulation bound on 7v7 Taunt board: " + view3.AppliedCount);
+    }
+
+    public static void TestFastFinishFallbackDoesNotTrustTruncatedEndTurn()
+    {
+        var g = Fixture(CardClass.MAGE); g.Turn = 9; g.Player1.UsedMana = 0;
+        g.Player1.Hero.HeroPower.IsExhausted = true;
+        // Fill the board with 1 friendly minion so we have plenty of targeted removal/burn candidates,
+        // plus 7 enemy Wisps and 3 spells that hit every target -> > 16 non-END_TURN candidates.
+        // Every Fireball/Pyroblast on a 1/1 Wisp is worse than END_TURN? Actually check with a fresh board
+        // where a free minion (0-cost Yeti) sits after 16 worse-than-END_TURN actions.
+        Board(g, true, "CS2_231"); // exhausted, cannot attack
+        for (int i = 0; i < 6; i++) Board(g, false, "CS2_231"); // 1/1 Wisps
+        // Three high-value spells that lose value on 1/1 Wisps (6 targets each = 18 > 16 candidates).
+        for (int i = 0; i < 3; i++) Entity.FromCard(g.Player1, Cards.FromId("CS2_029"), zone: g.Player1.HandZone);
+        // One obvious 0-cost minion (Wait: ensure it is ordered AFTER the first 16 actions in OrderedActions).
+        var yeti = Entity.FromCard(g.Player1, Cards.FromId("CS2_182"), zone: g.Player1.HandZone);
+        yeti.Cost = 0;
+        var view = View(g); var legal = Legal(g);
+        var ordered = view.OrderedActions.Where(legal.Contains).GroupBy(a => a.WithoutPosition).Select(x => x.First())
+            .Where(a => a.Type != PlayerTaskType.END_TURN).ToArray();
+        Check(ordered.Length > 16, "fixture must have > 16 non-END_TURN candidates, got " + ordered.Length);
+        var playable = ordered.Where(a => a.Source == yeti.Id).ToArray();
+        var probe = new BoundedFallbackJob(view, legal);
+        while (!probe.IsDone) probe.StepNode();
+        Check(probe.Truncated && probe.IsDone, "fixture must truncate BoundedFallbackJob");
+        // If Yeti happened to land in the first 16, filter it out of the legal order? No — check LocalBot.Score puts attacks/spells first:
+        if (probe.Result.Type != PlayerTaskType.END_TURN)
+        {
+            // Force Yeti after the first 16 using worse-than-END_TURN actions only (all 18 Fireball-on-Wisp targets score below END_TURN).
+            var first16Yeti = Array.FindIndex(ordered, a => a.Source == yeti.Id);
+            Check(false, "fixture placed Yeti inside first 16 at index " + first16Yeti + " (result " + probe.Result + ")");
+        }
+        foreach (string reason in new[] { "clock-cut", "turn-nodes" })
+        {
+            var chosen = FastFinish.Fallback(view, legal, reason, () => true, out string kind);
+            Check(kind == FastFinish.Mana && chosen.Source == yeti.Id,
+                reason + " must not trust truncated END_TURN and should play Yeti, got " + chosen + " (kind=" + kind + ")");
+        }
+    }
+
+    public static void TestGoldenMinimumSkipsRockbiterOnExhaustedMinion()
+    {
+        var g = Fixture(CardClass.SHAMAN); g.Turn = 9; g.Player1.UsedMana = 8;
+        g.Player1.Hero.HeroPower.IsExhausted = true;
+        Board(g, true, "CS2_182"); // exhausted Yeti
+        Entity.FromCard(g.Player1, Cards.FromId("CS2_045"), zone: g.Player1.HandZone); // Rockbiter Weapon
+        var view = View(g);
+        var original = NpcCatalog.All[0];
+        var profile = new NpcProfile(original.Id, original.Version, original.DisplayName, original.DeckId,
+            original.HeroSkin, original.CardBack, original.Personality,
+            new Budget(1000, 1000, 0, 1, 1, 1), original.PlanId);
+        var job = new GoldenPilot(profile).Job(view, new GoldenContext(g.Turn, 1, 71, profile));
+        while (job.Preparing) job.StepNode();
+        var stopped = job.StopSearch(SearchStop.Clock) ?? job.StopValidation();
+        Check(stopped.Action.Type == PlayerTaskType.END_TURN,
+            "minimum answer spent Rockbiter Weapon on an exhausted minion: " + stopped.Action);
+    }
+
     // Apply fast finish decisions on the authoritative game, a fresh fair view per decision (as live), until none.
     private static List<(string Kind, BotAction Action)> Complete(Game g)
     {

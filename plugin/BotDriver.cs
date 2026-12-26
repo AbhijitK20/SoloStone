@@ -118,13 +118,14 @@ public static class BotDriver
         => BoundedFallback(state, legal, spend, out bool _);
     internal static BotAction BoundedFallback(FairBotState state, IEnumerable<BotAction> legal, Func<bool> spend, out bool complete)
         => BoundedFallback(state, legal, spend, out complete, out _);
-    // complete: every one-ply candidate was evaluated (false: the result may be the unevaluated END_TURN default).
+    // complete: every non-END_TURN candidate was evaluated without truncation or exhausting validation (false: the result may be an unevaluated END_TURN).
     internal static BotAction BoundedFallback(FairBotState state, IEnumerable<BotAction> legal, Func<bool> spend, out bool complete,
         out IReadOnlyList<KeyValuePair<BotAction, double>> compared, bool requireUsableTemporaryAttack = false)
     {
-        var job = new BoundedFallbackJob(state, legal, requireUsableTemporaryAttack: requireUsableTemporaryAttack);
+        var job = new BoundedFallbackJob(state, legal, requireUsableTemporaryAttack: requireUsableTemporaryAttack,
+            spendSimulation: requireUsableTemporaryAttack ? spend : null);
         while (!job.IsDone && spend()) job.StepNode();
-        complete = job.IsDone; compared = job.Compared;
+        complete = job.IsDone && !job.Truncated && !job.ValidationExhausted; compared = job.Compared;
         return job.Result;
     }
     // Only the live host checks the deadline; the shared driver never reads a clock.
@@ -286,30 +287,53 @@ internal sealed class BoundedFallbackJob : INodeJob
     // What this policy scored so far, for the decision log.
     internal IReadOnlyList<KeyValuePair<BotAction, double>> Compared => compared;
     internal BotAction Result { get; private set; }
-    internal int Nodes => index;
+    internal int Nodes { get; private set; }
+    internal bool Truncated { get; }
+    internal bool ValidationExhausted { get; private set; }
     public bool IsDone => index == actions.Length;
     private readonly bool zeroDoomed;
     private readonly bool requireUsableTemporaryAttack;
-    internal BoundedFallbackJob(FairBotState state, IEnumerable<BotAction> legal, bool zeroDoomed = false, bool requireUsableTemporaryAttack = false)
+    private readonly Func<bool> spendSimulation;
+    private int validationBudget = FastFinish.MaxValidationSimulations;
+    internal BoundedFallbackJob(FairBotState state, IEnumerable<BotAction> legal, bool zeroDoomed = false,
+        bool requireUsableTemporaryAttack = false, Func<bool> spendSimulation = null)
     {
         this.state = state; this.zeroDoomed = zeroDoomed;
         this.requireUsableTemporaryAttack = requireUsableTemporaryAttack;
+        this.spendSimulation = spendSimulation;
         var allowed = new HashSet<BotAction>(legal);
         var ordered = state.OrderedActions.Where(allowed.Contains).GroupBy(a => a.WithoutPosition).Select(g => g.First()).ToArray();
         Result = ordered.FirstOrDefault(a => a.Type == PlayerTaskType.END_TURN);
         value = Result == null ? double.NegativeInfinity : state.FallbackValue(zeroDoomed);
         if (Result != null) compared.Add(new KeyValuePair<BotAction, double>(Result, value));
         if (Result == null) Result = ordered.First();
-        actions = ordered.Where(a => a.Type != PlayerTaskType.END_TURN).Take(16).ToArray();
+        var candidates = ordered.Where(a => a.Type != PlayerTaskType.END_TURN).ToArray();
+        Truncated = candidates.Length > 16;
+        actions = candidates.Take(16).ToArray();
     }
     public void StepNode()
     {
         if (IsDone) return;
         var action = actions[index++];
+        Nodes++;
         try
         {
             var next = state.Apply(action);
-            if (requireUsableTemporaryAttack && !FastFinish.CanUseTemporaryAttack(state, next, action)) return;
+            if (requireUsableTemporaryAttack)
+            {
+                bool SpendValidation()
+                {
+                    if (validationBudget <= 0 || spendSimulation != null && !spendSimulation())
+                    {
+                        ValidationExhausted = true;
+                        return false;
+                    }
+                    validationBudget--;
+                    Nodes++;
+                    return true;
+                }
+                if (!FastFinish.CanUseTemporaryAttack(state, next, action, SpendValidation)) return;
+            }
             var card = TurnManaSetup.PlayedCard(state.Facts, action);
             if (TurnManaSetup.IsSetup(card) && !TurnManaSetup.ImmediatePayoff(state.Facts, next.Facts, card)) return;
             double score = next.FallbackValue(zeroDoomed);
