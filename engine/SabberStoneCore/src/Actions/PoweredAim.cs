@@ -39,12 +39,14 @@ namespace SabberStoneCore.Actions
         internal static void CapturePlay(IPlayable entity)
         {
             if (entity?.Card == null || !Rules.ContainsKey(entity.Card.Id)) return;
-            entity[CapturedPowered] = PoweredUp.IsMet(entity) ? 1 : -1;
+            // Use positive markers (1 = unpowered, 2 = powered) because Entity clamps negative reads to 0.
+            entity[CapturedPowered] = PoweredUp.IsMet(entity) ? 2 : 1;
         }
 
         internal static void FinishPlay(IPlayable entity)
         {
-            if (entity != null && entity[CapturedPowered] != 0) entity.NativeTags.Remove(CapturedPowered);
+            if (entity != null && entity.NativeTags.ContainsKey(CapturedPowered))
+                entity.NativeTags.Remove(CapturedPowered);
         }
 
         /// <summary>Shared resolution predicate: reads captured commitment state outside hand, live PoweredUp in hand.</summary>
@@ -53,7 +55,7 @@ namespace SabberStoneCore.Actions
             if (entity == null) return false;
             if (entity.Zone == entity.Controller.HandZone) return PoweredUp.IsMet(entity);
             int captured = entity[CapturedPowered];
-            return captured != 0 ? captured > 0 : PoweredUp.IsMet(entity);
+            return captured != 0 ? captured == 2 : PoweredUp.IsMet(entity);
         }
 
         /// <summary>Whether this card asks for no target in its current (or committed) state.</summary>

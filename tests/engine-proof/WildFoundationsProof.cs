@@ -100,6 +100,13 @@ internal static class WildFoundationsProof
             var bar020 = Cards.FromId("BAR_020"); // carries FRENZY=1 in facts
             var transformed = (Minion)Generic.ChangeEntityBlock(game.Player1, m, bar020, true);
             Check(FrenzyRules.HasUnspent(transformed), "Transforming a spent Frenzy minion into a Frenzy card restores tag 1637");
+
+            // Board-to-board copy of a spent Frenzy minion preserves spent state.
+            transformed.TakeDamage(game.Player2.Hero, 1);
+            Check(!FrenzyRules.HasUnspent(transformed), "BAR_020 spends Frenzy after surviving damage");
+            var boardCopy = (Minion)Generic.Copy(game.Player1, game.Player1.Hero, transformed, Zone.PLAY);
+            Check(boardCopy != null && !FrenzyRules.HasUnspent(boardCopy),
+                "Board-to-board copy preserves spent Frenzy state");
         }
     }
 
@@ -235,7 +242,7 @@ internal static class WildFoundationsProof
 
     private static void TestDiscoverTiming()
     {
-        // Discover HAND choice must enter hand BEFORE DiscoverCompletedFact is appended.
+        // Pinned replays expect Facts.Discover at its original slot; DiscoverRealRules.Completed runs after hand delivery.
         var game = NewGame();
         while (game.Player1.HandZone.Count > 0) game.Player1.HandZone.Remove(0);
         var offer = Entity.FromCard(game.Player1, Cards.FromId("CS2_182"), null, game.Player1.SetasideZone);
@@ -282,6 +289,20 @@ internal static class WildFoundationsProof
                 Check(PoweredAim.IsPowered(hand) && !PoweredAim.Dropped(hand),
                     "PoweredAim retains committed powered state outside hand");
                 PoweredAim.FinishPlay(hand);
+                Check(!hand.NativeTags.ContainsKey(PoweredAim.CapturedPowered),
+                    "PoweredAim.FinishPlay removes CapturedPowered tag (powered)");
+                // Test unpowered capture state (positive marker 1, not clamped -1).
+                var hand2 = (Spell)Entity.FromCard(game.Player1, card, null, game.Player1.HandZone);
+                foreach (var bm in game.Player1.BoardZone.ToArray()) game.Player1.BoardZone.Remove(bm);
+                PoweredAim.CapturePlay(hand2);
+                Check(hand2.NativeTags.ContainsKey(PoweredAim.CapturedPowered) && hand2[PoweredAim.CapturedPowered] == 1,
+                    "PoweredAim stores positive unpowered marker 1");
+                Generic.RemoveFromZone(game.Player1, hand2);
+                Check(!PoweredAim.IsPowered(hand2) && PoweredAim.Dropped(hand2),
+                    "PoweredAim retains committed unpowered state outside hand");
+                PoweredAim.FinishPlay(hand2);
+                Check(!hand2.NativeTags.ContainsKey(PoweredAim.CapturedPowered),
+                    "PoweredAim.FinishPlay removes CapturedPowered tag (unpowered)");
             }
         }
         finally { restorePowered(); }

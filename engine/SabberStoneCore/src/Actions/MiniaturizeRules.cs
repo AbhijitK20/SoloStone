@@ -18,6 +18,8 @@ namespace SabberStoneCore.Actions
         public const GameTag MiniTag = (GameTag)3319;
         public const GameTag GigantifyTag = (GameTag)3399;
         public const GameTag GiantTag = (GameTag)3400;
+        internal const GameTag PendingFormsTag = (GameTag)33347;
+        public static bool IsInternalTag(GameTag tag) => tag == PendingFormsTag;
 
         private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> FormLinks =
             new ReadOnlyDictionary<string, IReadOnlyList<string>>(

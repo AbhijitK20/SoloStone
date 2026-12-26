@@ -170,7 +170,14 @@ namespace SabberStoneCore.Actions
 				}
 
                 if (miniaturizeForms.Count > 0 && game.State != State.COMPLETE)
-                    MiniaturizeRules.GiveForms(c, miniaturizeCreator, miniaturizeForms);
+                {
+                    // If a Battlecry Discover is pending, defer granting Mini/Giant until ResumeDecisionPlay
+                    // so the Mini/Giant does not take the hand slot needed by the Discover pick.
+                    if (HasDecisionPlay(c))
+                        c[MiniaturizeRules.PendingFormsTag] = source.Card.AssetId;
+                    else
+                        MiniaturizeRules.GiveForms(c, miniaturizeCreator, miniaturizeForms);
+                }
 
                 if (source is Spell && source.Power?.PowerTask is DecisionSpellTask) c[DecisionEcho] = 0;
                 if (HasDecisionPlay(c) || HasDecisionSpell(c))

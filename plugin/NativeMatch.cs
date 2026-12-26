@@ -9028,6 +9028,7 @@ public sealed class NativeMatch
             || SabberStoneCore.Actions.AutonomousTurnRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
+            || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || tag == SabberStoneCore.Actions.CannonRules.FiresThisGame;
 #else
         return false;

@@ -178,7 +178,7 @@ namespace SabberStoneCore.Model
             int idx = ownTurns.Length - 1 - turnsAgo;
             return idx >= 0 ? new HistoryWindow(ownTurns[idx].Turn) : new HistoryWindow(-1);
         }
-        /// <summary>Owner turns completed since the card entered its current open hand residence (-1 if not currently in owner's hand).</summary>
+        /// <summary>Number of the owner's turns that have started since the card entered its current open hand residence (-1 if not currently in owner's hand).</summary>
         public int OwnerTurnsSinceHandEntry(int entityId, int controllerId)
         {
             var latest = Residences(entityId, Zone.HAND).LastOrDefault();

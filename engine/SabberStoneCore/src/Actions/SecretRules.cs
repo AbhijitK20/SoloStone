@@ -19,6 +19,7 @@ namespace SabberStoneCore.Actions
 
         internal static bool Firing(IEntity secret) => secret?.Game?.FiringSecrets?.Contains(secret.Id) == true;
 
+        /// <summary>Wraps a Secret effect with the firing guard (idempotent if already guarded by SecretResolution).</summary>
         public static ISimpleTask Once(ISimpleTask effect) => new OnceTask(effect);
 
         internal static ISimpleTask Unwrap(ISimpleTask task) => task is OnceTask once ? once.Effect : task;
@@ -38,7 +39,8 @@ namespace SabberStoneCore.Actions
                 in TaskStack stack = null)
             {
                 var firing = game.FiringSecrets ??= new HashSet<int>();
-                if (!firing.Add(source.Id)) return TaskState.COMPLETE;
+                // Idempotent when SecretResolution already holds the guard for this Secret entity.
+                if (!firing.Add(source.Id)) return _effect.Process(in game, in controller, in source, in target, in stack);
                 try { return _effect.Process(in game, in controller, in source, in target, in stack); }
                 finally { firing.Remove(source.Id); }
             }

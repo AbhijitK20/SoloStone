@@ -97,17 +97,22 @@ namespace SabberStoneCore.Actions
                         }
 						if (RemoveFromZone(c, playable))
 						{
-                            // Keep Shatter parents intact until Discover completion listeners run.
+                            // Keep Shatter parents intact until Discover completion listeners apply discounts;
+                            // advance Discover Quest only after Shatter drains so its reward cannot burn a split half.
+                            bool advanceQuestAfterShatter = false;
                             using (c.HandZone.DeferCardStateEntry())
                             {
                                 AddHandPhase.Invoke(c, playable);
                                 if (gifted) DarkGifts.ResolveSweetDreams(playable);
                                 if (deferredHandDiscover)
                                 {
-                                    DiscoverRealRules.Completed(c.Choice, choice);
+                                    AutoPlayRules.CaptureDiscover(c.Choice, choice);
+                                    DiscoverRealRules.NotifyCompletionListeners(c, playable);
+                                    advanceQuestAfterShatter = true;
                                     deferredHandDiscover = false;
                                 }
                             }
+                            if (advanceQuestAfterShatter) AutoPlayRules.AdvanceDiscoverQuest(c);
 						}
 						//if (RemoveFromZone(c, playable))
 						//{
