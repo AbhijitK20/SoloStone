@@ -306,21 +306,39 @@ public sealed partial class LocalProfile
         return SoloBrawlAchievements.Brawls.All(brawl => RunModePaused(brawl.Mode));
     }
 
+    private static void ApplyAdventureFeatConsumables(LocalProfileData profile, LocalAchievementReward reward)
+    {
+        if (profile == null || reward == null) return;
+        if (reward.Gold > 0 && profile.GoldBalance >= 0)
+            profile.GoldBalance += Math.Min(reward.Gold, int.MaxValue - profile.GoldBalance);
+        if (reward.Dust > 0 && profile.DustBalance >= 0)
+            profile.DustBalance += Math.Min((long)reward.Dust, long.MaxValue - profile.DustBalance);
+        if (profile.UnopenedPacks == null) return;
+        long totalPacks = profile.UnopenedPacks.Sum(row => row == null ? 0L : Math.Max(0L, (long)row.Count));
+        void GrantPacks(string packType, int count)
+        {
+            if (count <= 0) return;
+            int grant = (int)Math.Min(count, Math.Max(0L, 1000000L - totalPacks));
+            if (grant <= 0) return;
+            AddPacks(profile, packType, grant);
+            totalPacks += grant;
+        }
+        if (reward.StandardPacks > 0) GrantPacks(FairPackRules.Standard, reward.StandardPacks);
+        if (reward.ExpansionPacks > 0 && !string.IsNullOrEmpty(reward.ExpansionPackType))
+            GrantPacks(reward.ExpansionPackType, reward.ExpansionPacks);
+    }
+
     private static void ApplyAdventureFeatRewards(LocalProfileData next, string id)
     {
         var reward = LocalAchievementCatalog.Get(id)?.Reward;
         if (reward == null) return;
-        next.GoldBalance = checked(next.GoldBalance + reward.Gold);
-        next.DustBalance = checked(next.DustBalance + reward.Dust);
-        if (reward.StandardPacks > 0) AddPacks(next, FairPackRules.Standard, reward.StandardPacks);
-        if (reward.ExpansionPacks > 0 && !string.IsNullOrEmpty(reward.ExpansionPackType))
-            AddPacks(next, reward.ExpansionPackType, reward.ExpansionPacks);
+        ApplyAdventureFeatConsumables(next, reward);
         if (reward.CardBackId > 0 && !next.OwnedCardBacks.Contains(reward.CardBackId)) next.OwnedCardBacks.Add(reward.CardBackId);
         if (reward.HeroSkinId != null) GrantHeroSkin(next, reward.HeroSkinId);
     }
 
-    // V27-V30 saves lack per-chapter, per-loadout, and per-counter debug markers; when a slot recorded any debug run,
-    // preserve progress proven by a clean retained won run or clean per-class tallies and mark the rest as debug.
+    // V27-V30 saves lack per-chapter, per-loadout, and per-counter debug markers; preserve progress proven by a clean
+    // retained won run or clean per-class tallies (and evaluate Tombs even with zero debug runs to catch synthetic unlocks).
     private static void MigrateRunDebugProvenance(LocalProfileData profile)
     {
         if (profile?.Runs == null) return;
@@ -328,16 +346,17 @@ public sealed partial class LocalProfile
         {
             if (slot == null || (slot.Definition != DalaranHeistAchievements.Mode && slot.Definition != TombsOfTerrorAchievements.Mode))
                 continue;
-            int debugRuns = slot.Wins?.Sum(w => w == null ? 0 : Math.Max(0, w.DebugRuns)) ?? 0;
-            if (debugRuns == 0) continue;
-            var winsByClass = new Dictionary<string, (int Runs, int DebugRuns)>(StringComparer.Ordinal);
+            bool isTombs = slot.Definition == TombsOfTerrorAchievements.Mode;
+            bool hasDebugRuns = slot.Wins?.Any(w => w != null && w.DebugRuns > 0) == true;
+            if (!hasDebugRuns && !isTombs) continue;
+            var winsByClass = new Dictionary<string, (long Runs, long DebugRuns)>(StringComparer.Ordinal);
             if (slot.Wins != null)
             {
                 foreach (var w in slot.Wins)
                 {
                     if (w == null || string.IsNullOrEmpty(w.Class)) continue;
-                    int runs = Math.Max(0, w.Runs);
-                    int dbg = Math.Max(0, w.DebugRuns);
+                    long runs = Math.Max(0, w.Runs);
+                    long dbg = Math.Max(0, w.DebugRuns);
                     if (winsByClass.TryGetValue(w.Class, out var existing))
                         winsByClass[w.Class] = (existing.Runs + runs, existing.DebugRuns + dbg);
                     else
@@ -349,28 +368,43 @@ public sealed partial class LocalProfile
                 if (heroId == null) return null;
                 if (slot.Definition == DalaranHeistAchievements.Mode)
                     return DalaranHeistAchievements.Heroes.FirstOrDefault(h => string.Equals(h.HeroSkin, heroId, StringComparison.Ordinal)).Class;
-                if (slot.Definition == TombsOfTerrorAchievements.Mode)
+                if (isTombs)
                     return TombsOfTerrorAchievements.Explorers.FirstOrDefault(e => string.Equals(e.HeroId, heroId, StringComparison.Ordinal)).Class;
                 return null;
             }
-            bool IsClassProvenLoadout(LocalRunClearLoadout loadout)
+            var cleanRun = slot.Run != null && !slot.Run.DebugRun && slot.Run.Status == "Won" ? slot.Run : null;
+            bool cleanNonFinale = cleanRun != null
+                && (!isTombs || !string.Equals(cleanRun.ChapterId, TombsOfTerrorAchievements.FinaleChapter, StringComparison.Ordinal));
+            long debugFinaleRuns = (isTombs && slot.Run != null && slot.Run.DebugRun && slot.Run.Status == "Won"
+                && string.Equals(slot.Run.Class, "MAGE", StringComparison.Ordinal)
+                && string.Equals(slot.Run.ChapterId, TombsOfTerrorAchievements.FinaleChapter, StringComparison.Ordinal)) ? 1L : 0L;
+            long cleanFinaleRuns = (isTombs && cleanRun != null
+                && string.Equals(cleanRun.Class, "MAGE", StringComparison.Ordinal)
+                && string.Equals(cleanRun.ChapterId, TombsOfTerrorAchievements.FinaleChapter, StringComparison.Ordinal)) ? 1L : 0L;
+            bool IsClassProvenLoadout(LocalRunClearLoadout loadout, string chapterId)
             {
+                if (isTombs && string.Equals(chapterId, TombsOfTerrorAchievements.FinaleChapter, StringComparison.Ordinal)
+                    && string.Equals(loadout?.HeroId, "ULDA_Explorers", StringComparison.Ordinal))
+                    return winsByClass.TryGetValue("MAGE", out var mw) && mw.DebugRuns == 0 && mw.Runs > 0;
                 string cls = HeroClass(loadout?.HeroId);
-                if (cls == null || !winsByClass.TryGetValue(cls, out var cw) || cw.DebugRuns != 0 || cw.Runs <= 0)
+                if (cls == null || !winsByClass.TryGetValue(cls, out var cw) || cw.Runs <= cw.DebugRuns)
                     return false;
-                if (slot.Definition == TombsOfTerrorAchievements.Mode)
+                long effectiveDebug = (isTombs && string.Equals(cls, "MAGE", StringComparison.Ordinal))
+                    ? Math.Max(0L, cw.DebugRuns - debugFinaleRuns) : cw.DebugRuns;
+                if (effectiveDebug != 0) return false;
+                if (isTombs)
                     return cw.Runs < 10 || !string.IsNullOrEmpty(loadout.HeroPowerId);
                 return true;
             }
-            var cleanRun = slot.Run != null && !slot.Run.DebugRun && slot.Run.Status == "Won" ? slot.Run : null;
-            bool cleanNonFinale = cleanRun != null
-                && (slot.Definition != TombsOfTerrorAchievements.Mode || cleanRun.ChapterId != TombsOfTerrorAchievements.FinaleChapter);
             var provenNonFinaleChapters = new Dictionary<string, int>(StringComparer.Ordinal);
+            bool hasSyntheticRenoLoadout = false;
+            bool anyRenoNonFinaleLoadout = false;
             if (slot.ChapterProgress != null)
             {
                 foreach (var row in slot.ChapterProgress)
                 {
                     if (row == null || !row.Cleared) continue;
+                    bool isFinale = isTombs && string.Equals(row.ChapterId, TombsOfTerrorAchievements.FinaleChapter, StringComparison.Ordinal);
                     bool provenByCleanRun = cleanRun != null && string.Equals(row.ChapterId, cleanRun.ChapterId, StringComparison.Ordinal);
                     bool anyProvenLoadout = false;
                     HashSet<string> chapterProvenHeroes = null;
@@ -379,12 +413,19 @@ public sealed partial class LocalProfile
                         foreach (var loadout in row.ClearLoadouts)
                         {
                             if (loadout == null) continue;
+                            if (isTombs && !isFinale && string.Equals(loadout.HeroId, "ULDA_Reno", StringComparison.Ordinal))
+                            {
+                                if (winsByClass.TryGetValue("MAGE", out var mw) && mw.Runs >= 10 && string.IsNullOrEmpty(loadout.HeroPowerId))
+                                    hasSyntheticRenoLoadout = true;
+                                else
+                                    anyRenoNonFinaleLoadout = true;
+                            }
                             bool provenLoadout = (provenByCleanRun
                                     && string.Equals(cleanRun.Hero, loadout.HeroId, StringComparison.Ordinal)
                                     && string.Equals(cleanRun.SelectedHeroPowerId, loadout.HeroPowerId, StringComparison.Ordinal)
                                     && string.Equals(cleanRun.StarterDeckId, loadout.StarterDeckId, StringComparison.Ordinal)
                                     && string.Equals(cleanRun.SignatureTreasureId, loadout.SignatureTreasureId, StringComparison.Ordinal))
-                                || IsClassProvenLoadout(loadout);
+                                || IsClassProvenLoadout(loadout, row.ChapterId);
                             if (!provenLoadout)
                             {
                                 loadout.DebugClear = true;
@@ -392,9 +433,7 @@ public sealed partial class LocalProfile
                             else
                             {
                                 anyProvenLoadout = true;
-                                if (slot.Definition == TombsOfTerrorAchievements.Mode
-                                    && !string.Equals(row.ChapterId, TombsOfTerrorAchievements.FinaleChapter, StringComparison.Ordinal)
-                                    && loadout.HeroId != null)
+                                if (isTombs && !isFinale && HeroClass(loadout.HeroId) != null)
                                 {
                                     chapterProvenHeroes ??= new HashSet<string>(StringComparer.Ordinal);
                                     if (chapterProvenHeroes.Add(loadout.HeroId))
@@ -403,7 +442,7 @@ public sealed partial class LocalProfile
                             }
                         }
                     }
-                    if (!provenByCleanRun && !anyProvenLoadout) row.DebugCleared = true;
+                    if (hasDebugRuns && !provenByCleanRun && !anyProvenLoadout) row.DebugCleared = true;
                 }
             }
             if (slot.Counters != null)
@@ -412,29 +451,37 @@ public sealed partial class LocalProfile
                 {
                     if (counter == null || counter.Value <= 0 || !string.Equals(counter.CounterId, "chapter-clears", StringComparison.Ordinal))
                         continue;
-                    long proven = cleanNonFinale && string.Equals(counter.HeroId, cleanRun.Hero, StringComparison.Ordinal) ? 1 : 0;
+                    long proven = cleanNonFinale && string.Equals(counter.HeroId, cleanRun.Hero, StringComparison.Ordinal) ? 1L : 0L;
                     string cls = HeroClass(counter.HeroId);
                     if (cls != null && winsByClass.TryGetValue(cls, out var cw))
                     {
-                        if (slot.Definition == TombsOfTerrorAchievements.Mode && !string.Equals(cls, "MAGE", StringComparison.Ordinal))
+                        if (isTombs && !string.Equals(cls, "MAGE", StringComparison.Ordinal))
                         {
-                            long cleanClassRuns = Math.Max(0, cw.Runs - cw.DebugRuns);
+                            long cleanClassRuns = Math.Max(0L, cw.Runs - cw.DebugRuns);
                             proven = Math.Max(proven, Math.Min(counter.Value, cleanClassRuns));
                         }
-                        else if (cw.DebugRuns == 0 && cw.Runs > 0)
+                        else if (isTombs && string.Equals(cls, "MAGE", StringComparison.Ordinal))
                         {
-                            if (cw.Runs < 10)
+                            long cleanMageRuns = Math.Max(0L, cw.Runs - cw.DebugRuns);
+                            long maxCleanReno = Math.Max(0L, cleanMageRuns - cleanFinaleRuns);
+                            long unattributedMageDebug = Math.Max(0L, cw.DebugRuns - debugFinaleRuns);
+                            provenNonFinaleChapters.TryGetValue(counter.HeroId, out int provenRenoChapters);
+                            if (hasSyntheticRenoLoadout || (cw.Runs >= 10 && provenRenoChapters == 0) || !anyRenoNonFinaleLoadout)
                             {
-                                proven = Math.Max(proven, Math.Min(counter.Value, cw.Runs));
+                                proven = Math.Max(proven, Math.Min(counter.Value, Math.Min(maxCleanReno, (long)provenRenoChapters)));
                             }
                             else
                             {
-                                provenNonFinaleChapters.TryGetValue(counter.HeroId, out int chapterCount);
-                                proven = Math.Max(proven, Math.Min(counter.Value, chapterCount));
+                                long counterLowerBound = Math.Max(0L, counter.Value - unattributedMageDebug);
+                                proven = Math.Max(proven, Math.Min(counter.Value, Math.Min(maxCleanReno, counterLowerBound)));
                             }
                         }
+                        else if (cw.DebugRuns == 0 && cw.Runs > 0)
+                        {
+                            proven = Math.Max(proven, Math.Min(counter.Value, cw.Runs));
+                        }
                     }
-                    counter.DebugValue = Math.Max(counter.DebugValue, Math.Max(0, counter.Value - proven));
+                    counter.DebugValue = Math.Max(counter.DebugValue, Math.Max(0L, counter.Value - proven));
                 }
             }
         }
@@ -445,27 +492,10 @@ public sealed partial class LocalProfile
     private static void BackfillLegacyAdventureConsumables(LocalProfileData profile)
     {
         if (profile == null) return;
-        long totalPacks = profile.UnopenedPacks?.Sum(row => row == null ? 0L : Math.Max(0L, (long)row.Count)) ?? 0L;
-        void GrantPacks(string packType, int count)
-        {
-            if (count <= 0 || profile.UnopenedPacks == null) return;
-            int grant = (int)Math.Min(count, Math.Max(0L, 1000000L - totalPacks));
-            if (grant <= 0) return;
-            AddPacks(profile, packType, grant);
-            totalPacks += grant;
-        }
         void Apply(string featId)
         {
             if (featId == null) return;
-            var reward = LocalAchievementCatalog.Get(featId)?.Reward;
-            if (reward == null) return;
-            if (reward.Gold > 0 && profile.GoldBalance >= 0)
-                profile.GoldBalance += Math.Min(reward.Gold, int.MaxValue - profile.GoldBalance);
-            if (reward.Dust > 0 && profile.DustBalance >= 0)
-                profile.DustBalance += Math.Min((long)reward.Dust, long.MaxValue - profile.DustBalance);
-            if (reward.StandardPacks > 0) GrantPacks(FairPackRules.Standard, reward.StandardPacks);
-            if (reward.ExpansionPacks > 0 && !string.IsNullOrEmpty(reward.ExpansionPackType))
-                GrantPacks(reward.ExpansionPackType, reward.ExpansionPacks);
+            ApplyAdventureFeatConsumables(profile, LocalAchievementCatalog.Get(featId)?.Reward);
         }
         foreach (var row in profile.DungeonRunFeatUnlocks ?? Enumerable.Empty<LocalDungeonRunFeatUnlock>()) Apply(row?.Id);
         foreach (var row in profile.MonsterHuntFeatUnlocks ?? Enumerable.Empty<LocalMonsterHuntFeatUnlock>()) Apply(row?.Id);
@@ -637,7 +667,15 @@ public sealed partial class LocalProfile
         }
     }
 
-    private static int NonDebugSlotClears(LocalRunSlot slot) => slot?.Wins.Sum(w => Math.Max(0, w.Runs - w.DebugRuns)) ?? 0;
+    private static long NonDebugSlotClears(LocalRunSlot slot) =>
+        slot?.Wins?.Sum(w => w == null ? 0L : Math.Max(0L, (long)w.Runs - Math.Max(0L, w.DebugRuns))) ?? 0L;
+
+    private static long NonDebugClassClears(LocalRunSlot slot, string cls)
+    {
+        if (slot?.Wins == null || string.IsNullOrEmpty(cls)) return 0L;
+        return slot.Wins.Where(w => w != null && string.Equals(w.Class, cls, StringComparison.Ordinal))
+            .Sum(w => Math.Max(0L, (long)w.Runs - Math.Max(0L, w.DebugRuns)));
+    }
 
     private static bool WonWithTie(LocalRunRecord run, bool allowEscape = false)
     {
@@ -712,23 +750,26 @@ public sealed partial class LocalProfile
         if (slot.Run != null && !slot.Run.DebugRun && slot.Run.Status == "Won"
             && slot.Run.ChapterId != TombsOfTerrorAchievements.FinaleChapter && slot.Run.Hero == heroId) return true;
         if (TombsExplorerClears(slot, null, heroId) > 0) return true;
-        return NonDebugSlotClears(slot) > 0 && slot.ChapterProgress.Any(p => p.Cleared && !p.DebugCleared
+        string cls = TombsOfTerrorAchievements.Explorers.FirstOrDefault(e => string.Equals(e.HeroId, heroId, StringComparison.Ordinal)).Class;
+        return cls != null && NonDebugClassClears(slot, cls) > 0 && slot.ChapterProgress.Any(p => p.Cleared && !p.DebugCleared
             && p.ChapterId != TombsOfTerrorAchievements.FinaleChapter
             && p.ClearLoadouts != null && p.ClearLoadouts.Any(loadout => loadout.HeroId == heroId && !loadout.DebugClear));
     }
 
     internal static int TombsExplorerClears(LocalRunSlot normal, LocalRunSlot heroic, string heroId)
     {
-        int Count(LocalRunSlot slot)
+        string cls = TombsOfTerrorAchievements.Explorers.FirstOrDefault(e => string.Equals(e.HeroId, heroId, StringComparison.Ordinal)).Class;
+        if (cls == null) return 0;
+        long Count(LocalRunSlot slot)
         {
-            if (slot == null) return 0;
-            int nonDebugTotal = NonDebugSlotClears(slot);
-            if (nonDebugTotal <= 0) return 0;
+            if (slot == null) return 0L;
+            long classNonDebug = NonDebugClassClears(slot, cls);
+            if (classNonDebug <= 0) return 0L;
             var row = slot.Counters?.FirstOrDefault(c => c.HeroId == heroId && c.CounterId == "chapter-clears");
-            long clean = row == null ? 0 : Math.Max(0, row.Value - row.DebugValue);
-            return (int)Math.Min(nonDebugTotal, clean);
+            long clean = row == null ? 0L : Math.Max(0L, row.Value - row.DebugValue);
+            return Math.Min(classNonDebug, clean);
         }
-        return Count(normal) + Count(heroic);
+        return (int)Math.Min(int.MaxValue, Count(normal) + Count(heroic));
     }
 
     private static List<string> UnclaimedTombsOfTerrorFeats(LocalProfileData profile, LocalRunSlot normal, LocalRunSlot heroic)
