@@ -118,11 +118,29 @@ internal static class OwnSecretFairnessTests
             var ended = view.ForReplyEndTurn();
             string endedKey = FairViewTests.Fingerprint(ended);
             var belief = new HandSample(Enumerable.Repeat("CS2_182", ended.Facts.Opponent.Hand.Count(c => c.Unknown)), 1);
-            var roots = ReplyModel.SampleRoots(ended, belief, 71, keepDeckOrder: true, searchPolicy: true);
+            int sampleSeed = 0;
+            (FairBotState Actual, FairBotState Policy) roots = default;
+            for (int candidate = 1; candidate <= 64; candidate++)
+            {
+                var sampled = ReplyModel.SampleRoots(ended, belief, candidate, keepDeckOrder: true, searchPolicy: true);
+                if (BotIn(sampled.Policy, seat).SecretZone.Single().Card.Id != IceBarrier)
+                {
+                    sampleSeed = candidate;
+                    roots = sampled;
+                    break;
+                }
+            }
+            DriverTests.Check(sampleSeed != 0, "fixture must find a seed where policy Secret sampling differs from the actual Secret");
             var actualSecret = BotIn(roots.Actual, seat).SecretZone.Single();
             var policySecret = BotIn(roots.Policy, seat).SecretZone.Single();
-            DriverTests.Check(actualSecret.Card.Id == IceBarrier && !ReferenceEquals(actualSecret, policySecret),
-                "reply policy must own its Secret actor and preserve the actual Secret");
+            DriverTests.Check(actualSecret.Card.Id == IceBarrier && policySecret.Card.Id != IceBarrier
+                && !ReferenceEquals(actualSecret, policySecret),
+                "reply policy must sample a separate Secret belief while preserving the actual Secret");
+            var expectedActual = ended.Determinize(belief.Cards, sampleSeed).ForReply(keepDeckOrder: true);
+            var expectedPolicy = ended.Determinize(belief.Cards, sampleSeed).ForReply(sampleSecrets: true, keepDeckOrder: true);
+            DriverTests.Check(FairViewTests.Fingerprint(roots.Actual) == FairViewTests.Fingerprint(expectedActual)
+                && FairViewTests.Fingerprint(roots.Policy) == FairViewTests.Fingerprint(expectedPolicy),
+                "SampleRoots must match Determinize().ForReply() for both actual and policy roots");
             string actualKey = FairViewTests.Fingerprint(roots.Actual);
             var policyPlay = roots.Policy.OrderedActions.First(a => a.Type != PlayerTaskType.END_TURN);
             roots.Policy.Apply(policyPlay);
