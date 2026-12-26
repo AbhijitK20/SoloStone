@@ -255,8 +255,8 @@ public static class FastFinishTests
         var g4 = CrowdedBoard(); var view4 = View(g4); var legal4 = Legal(g4);
         int spent = 0;
         BotDriver.BoundedFallback(view4, legal4, () => ++spent <= 64, out _, out _, requireUsableTemporaryAttack: true);
-        Check(spent <= view4.AppliedCount + 1,
-            $"BoundedFallback double-spent during validation: spent={spent}, applied={view4.AppliedCount}");
+        Check(spent == view4.AppliedCount,
+            $"BoundedFallback spend mismatch during validation: spent={spent}, applied={view4.AppliedCount}");
     }
 
     public static void TestFastFinishFallbackDoesNotTrustTruncatedEndTurn()

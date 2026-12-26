@@ -316,12 +316,6 @@ internal sealed class BoundedFallbackJob : INodeJob
         if (IsDone) return;
         if (pendingValidator != null)
         {
-            if (validationBudget <= 0)
-            {
-                ValidationExhausted = true;
-                pendingValidator = null; pendingAction = null; pendingNext = null;
-                return;
-            }
             validationBudget--;
             Nodes++;
             pendingValidator.Step();
@@ -330,6 +324,11 @@ internal sealed class BoundedFallbackJob : INodeJob
                 var action = pendingAction; var next = pendingNext; var chosen = pendingValidator.Result;
                 pendingValidator = null; pendingAction = null; pendingNext = null;
                 if (chosen?.Source == action.Target) ScoreAction(action, next);
+            }
+            else if (validationBudget <= 0)
+            {
+                ValidationExhausted = true;
+                pendingValidator = null; pendingAction = null; pendingNext = null;
             }
             return;
         }
