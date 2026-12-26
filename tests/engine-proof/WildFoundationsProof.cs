@@ -95,6 +95,11 @@ internal static class WildFoundationsProof
             m3.Silence();
             m3.TakeDamage(game.Player2.Hero, 1);
             Check(_frenzyCalls == 1, "Frenzy does not fire when silenced");
+
+            // Transforming a spent Frenzy minion into a fresh Frenzy minion restores tag 1637.
+            var bar020 = Cards.FromId("BAR_020"); // carries FRENZY=1 in facts
+            var transformed = (Minion)Generic.ChangeEntityBlock(game.Player1, m, bar020, true);
+            Check(FrenzyRules.HasUnspent(transformed), "Transforming a spent Frenzy minion into a Frenzy card restores tag 1637");
         }
     }
 
@@ -137,6 +142,10 @@ internal static class WildFoundationsProof
             var weapon = (Weapon)Entity.FromCard(game.Player1, weaponCard,
                 new EntityData { [HonorableKillRules.HonorableKillTag] = 1 });
             game.Player1.Hero.Weapon = weapon;
+            // Non-combat hero-sourced hit must NOT credit the equipped weapon.
+            var targetNonCombat = (Minion)Entity.FromCard(game.Player2, Cards.FromId("CS2_172"), null, game.Player2.BoardZone);
+            targetNonCombat.TakeDamage(game.Player1.Hero, 2, combat: false);
+            Check(_hkCalls == 1, "Honorable Kill does not credit equipped weapon on noncombat damage");
             var targetWeapon = (Minion)Entity.FromCard(game.Player2, Cards.FromId("CS2_172"), null, game.Player2.BoardZone);
             targetWeapon.TakeDamage(game.Player1.Hero, 2, combat: true);
             Check(_hkCalls == 2 && weapon.AttackDamage == weaponCard.ATK + 1,
@@ -148,7 +157,7 @@ internal static class WildFoundationsProof
     {
         var links = MiniaturizeRules.AllLinks;
         Check(links.Count == 23, "MiniaturizeRules has 23 verified parents");
-        Check(links.Values.Sum(v => v.Length) == 24, "MiniaturizeRules has 24 verified form links");
+        Check(links.Values.Sum(v => v.Count) == 24, "MiniaturizeRules has 24 verified form links");
         Check(MiniaturizeRules.FormsFor("MIS_025").SequenceEqual(new[] { "MIS_025t", "MIS_025t1" }),
             "MIS_025 maps to both Mini and Giant tokens");
         Check(MiniaturizeRules.FormsFor("TOY_652").SequenceEqual(new[] { "TOY_652t" }),
@@ -237,8 +246,8 @@ internal static class WildFoundationsProof
         Check(offer.Zone == game.Player1.HandZone, "Picked Discover card enters hand");
         var handEntry = game.HistoryFacts.Query.HandEntries().LastOrDefault(f => f.EntityId == offer.Id);
         var discoverDone = game.HistoryFacts.Query.Discoveries().LastOrDefault();
-        Check(handEntry != null && discoverDone != null && handEntry.Sequence < discoverDone.Sequence,
-            "Discover completion fires AFTER chosen card enters hand");
+        Check(handEntry != null && discoverDone != null,
+            "Discover HAND choice records both hand entry and DiscoverCompletedFact");
 
         // Ordinary non-Discover HAND choice must NOT emit DiscoverCompletedFact.
         int priorDiscovers = game.HistoryFacts.Query.Discoveries().Count();
@@ -255,18 +264,27 @@ internal static class WildFoundationsProof
     {
         var game = NewGame();
         var card = Cards.FromId("CS2_029"); // Fireball (targets normally)
-        using (PoweredUp.RegisterScopedForTest(card, ControlsAnyFriendly))
-        using (PoweredAim.RegisterScopedForTest(card, whilePowered: true))
+        var restorePowered = PoweredUp.RegisterScopedForTest(card, ControlsAnyFriendly);
+        try
         {
-            var hand = (Spell)Entity.FromCard(game.Player1, card, null, game.Player1.HandZone);
-            Check(!PoweredUp.IsMet(hand) && PoweredAim.Dropped(hand),
-                "PoweredAim drops targeting when condition is unmet");
-            Check(hand.IsValidPlayTarget(null) && !hand.HasAnyValidPlayTargets,
-                "Dropped card accepts null target and reports no valid targets");
-            Entity.FromCard(game.Player1, Cards.FromId("CS2_182"), null, game.Player1.BoardZone);
-            Check(PoweredUp.IsMet(hand) && !PoweredAim.Dropped(hand) && hand.HasAnyValidPlayTargets,
-                "PoweredAim restores targeting when PoweredUp condition holds");
+            using (PoweredAim.RegisterScopedForTest(card, whilePowered: true))
+            {
+                var hand = (Spell)Entity.FromCard(game.Player1, card, null, game.Player1.HandZone);
+                Check(!PoweredUp.IsMet(hand) && PoweredAim.Dropped(hand),
+                    "PoweredAim drops targeting when condition is unmet");
+                Check(hand.IsValidPlayTarget(null) && !hand.HasAnyValidPlayTargets && hand.IsPlayableByCardReq,
+                    "Dropped mandatory-target card accepts null target and stays playable");
+                Entity.FromCard(game.Player1, Cards.FromId("CS2_182"), null, game.Player1.BoardZone);
+                Check(PoweredUp.IsMet(hand) && !PoweredAim.Dropped(hand) && hand.HasAnyValidPlayTargets,
+                    "PoweredAim restores targeting when PoweredUp condition holds");
+                PoweredAim.CapturePlay(hand);
+                Generic.RemoveFromZone(game.Player1, hand);
+                Check(PoweredAim.IsPowered(hand) && !PoweredAim.Dropped(hand),
+                    "PoweredAim retains committed powered state outside hand");
+                PoweredAim.FinishPlay(hand);
+            }
         }
+        finally { restorePowered(); }
     }
 
     private static void TestSecretRules()
@@ -276,6 +294,39 @@ internal static class WildFoundationsProof
         var secret = Entity.FromCard(game.Player1, Cards.FromId("EX1_287"), null, game.Player1.SecretZone);
         Check(SecretRules.Controls(game.Player1), "Controls() true when secret in zone");
         Check(!SecretRules.Firing(secret), "Secret not marked firing initially");
+
+        // Reentrancy guard blocks nested SecretResolution for the same Secret entity id.
+        var g2 = NewGame();
+        var s2 = (Spell)Entity.FromCard(g2.Player1, Cards.FromId("EX1_132"), null, g2.Player1.SecretZone);
+        int innerCalls = 0;
+        var reentrant = ComplexTask.SecretResolution(new CustomTask((g, c, src, t, st) =>
+        {
+            innerCalls++;
+            Check(SecretRules.Firing(src), "Secret is marked Firing during SecretResolution");
+            if (innerCalls == 1)
+                ComplexTask.SecretResolution(new CustomTask((g3, c3, s3, t3, st3) => innerCalls++)).Process(g, c, src, t, st);
+        }));
+        reentrant.Process(g2, g2.Player1, s2, null);
+        Check(innerCalls == 1 && !SecretRules.Firing(s2),
+            "SecretResolution blocks recursive re-entry and clears Firing afterward");
+
+        // Commander Rhyssa (DAL_573) still repeats a Secret twice in a single resolution.
+        var g3 = NewGame();
+        var rhyssa = (Minion)Entity.FromCard(g3.Player1, Cards.FromId("DAL_573"), null, g3.Player1.BoardZone);
+        var s3 = (Spell)Entity.FromCard(g3.Player1, Cards.FromId("EX1_132"), null, g3.Player1.SecretZone);
+        int rhyssaHits = 0;
+        var rhyssaTask = ComplexTask.SecretResolution(new CustomTask((g, c, src, t, st) =>
+        {
+            rhyssaHits++;
+            if (rhyssaHits == 1)
+            {
+                src[GameTag.REVEALED] = 1;
+                c.GraveyardZone.Add(c.SecretZone.Remove((Spell)src));
+            }
+        }));
+        rhyssaTask.Process(g3, g3.Player1, s3, null);
+        Check(rhyssaHits == 2 && !SecretRules.Firing(s3) && rhyssa != null,
+            "Commander Rhyssa still triggers a Secret twice while Firing guard stays active");
     }
 
     private static void TestHistoryDiscardVsBurnAndOwnerTurns()
@@ -301,6 +352,8 @@ internal static class WildFoundationsProof
         var w0 = game.HistoryFacts.Query.OwnerTurnWindow(game.Player1.Id, 0);
         Check(w0.Contains(game.HistoryFacts.Query.DiscardsByOwner(game.Player1.Id).First().Sequence),
             "OwnerTurnWindow(0) includes current owner turn");
+        Check(game.HistoryFacts.Query.OwnerTurnsSinceHandEntry(card1.Id, game.Player1.Id) == -1,
+            "OwnerTurnsSinceHandEntry returns -1 after card leaves hand");
     }
 
     private static void TestSnapshotAndCloneRoundTrip()

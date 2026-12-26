@@ -81,8 +81,8 @@ and encounter handling; the adaptations are licensed like the rest of our own fi
 Wild expansion foundation helpers in engine/SabberStoneCore/src/Actions/ (PoweredAim.cs, StayInHandRules.cs,
 KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers from ChronoClash.
 
-  Project:     ChronoClash (AGPL-3.0-or-later with LICENSE-ADDITIONAL-PERMISSION.md)
-  Taken from:  commit 461a3e62fc7313a93ee8e4473415864e7073bdec (2026-12-24), specifically:
+  Project:     ChronoClash (AGPL-3.0-or-later; its LICENSE-ADDITIONAL-PERMISSION.md explicitly excludes engine/)
+  Taken from:  commit 461a3e62fc7313a93ee8e4473415864e7073bdec (2026-12-23), specifically:
                engine/SabberStoneCore/src/Actions/PoweredAim.cs
                engine/SabberStoneCore/src/Actions/StayInHandRules.cs
                engine/SabberStoneCore/src/Actions/KeptCostTransform.cs

@@ -69,7 +69,7 @@ namespace SabberStoneCore.Actions
 
             var game = target.Game;
             IPlayable keywordSource = combat ? HeroSwapRules.ResolvePhaseHero(source) : source;
-            if (keywordSource is Hero hero && hero.Weapon != null && hero.Weapon[HonorableKillTag] == 1)
+            if (combat && keywordSource is Hero hero && hero.Weapon != null && hero.Weapon[HonorableKillTag] == 1)
                 keywordSource = hero.Weapon;
 
             if (keywordSource == null || keywordSource.Controller != game.CurrentPlayer) return;

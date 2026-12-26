@@ -178,14 +178,15 @@ namespace SabberStoneCore.Model
             int idx = ownTurns.Length - 1 - turnsAgo;
             return idx >= 0 ? new HistoryWindow(ownTurns[idx].Turn) : new HistoryWindow(-1);
         }
-        /// <summary>Owner turns completed since the card entered its current hand residence (-1 if not in hand).</summary>
+        /// <summary>Owner turns completed since the card entered its current open hand residence (-1 if not currently in owner's hand).</summary>
         public int OwnerTurnsSinceHandEntry(int entityId, int controllerId)
         {
-            var current = Residence(entityId, Zone.HAND);
-            if (current.WindowEmpty) return -1;
+            var latest = Residences(entityId, Zone.HAND).LastOrDefault();
+            if (latest.EntrySequence == 0 || latest.ExitSequence.HasValue || latest.ControllerId != controllerId)
+                return -1;
             int count = 0;
             foreach (var turn in Events<TurnStartedFact>())
-                if (turn.ControllerId == controllerId && turn.Sequence > current.FromSequence)
+                if (turn.ControllerId == controllerId && turn.Sequence > latest.EntrySequence)
                     count++;
             return count;
         }

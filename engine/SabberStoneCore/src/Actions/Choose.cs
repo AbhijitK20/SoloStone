@@ -47,7 +47,7 @@ namespace SabberStoneCore.Actions
 
                 bool completedDiscover = c.Choice.HistoryDiscoverId != 0;
                 bool deferredHandDiscover = completedDiscover && c.Choice.ChoiceAction == ChoiceAction.HAND;
-				if (!deferredHandDiscover) g.Facts.Discover(c.Choice, choice);
+				g.Facts.Discover(c.Choice, choice);
 				IPlayable playable = g.IdEntityDic[choice];
 				g.Facts.AdmitDefinition(playable.Card);
                 bool gifted = DarkGifts.IsGiftChoice(c.Choice);
@@ -97,8 +97,17 @@ namespace SabberStoneCore.Actions
                         }
 						if (RemoveFromZone(c, playable))
 						{
-							AddHandPhase.Invoke(c, playable);
-                            if (gifted) DarkGifts.ResolveSweetDreams(playable);
+                            // Keep Shatter parents intact until Discover completion listeners run.
+                            using (c.HandZone.DeferCardStateEntry())
+                            {
+                                AddHandPhase.Invoke(c, playable);
+                                if (gifted) DarkGifts.ResolveSweetDreams(playable);
+                                if (deferredHandDiscover)
+                                {
+                                    DiscoverRealRules.Completed(c.Choice, choice);
+                                    deferredHandDiscover = false;
+                                }
+                            }
 						}
 						//if (RemoveFromZone(c, playable))
 						//{
@@ -281,7 +290,6 @@ namespace SabberStoneCore.Actions
 
                 if (deferredHandDiscover)
                 {
-                    g.Facts.Discover(c.Choice, choice);
                     DiscoverRealRules.Completed(c.Choice, choice);
                 }
 

@@ -33,11 +33,13 @@ internal static class WildLatestWaveAdmissionProof
         Check(currentIds.Count == priorIds.Count + ids.Count,
             "Cumulative pool grows by exactly the latest wave count");
 
-        // Verify every older wave remains replayable and unchanged in size.
+        // Verify every older wave remains replayable with its exact admitted ID set.
         for (int v = 1; v < latestVersion; v++)
         {
-            var prevPool = FairPackRules.Eligible(FairPackRules.Wild, FairPackRules.RuleVersion, v);
-            Check(prevPool.Count > 0, "Historical Wild pool remains formable at version " + v);
+            var expected = WildCatalog.IdsAtVersion(v).ToHashSet(StringComparer.Ordinal);
+            var actual = FairPackRules.Eligible(FairPackRules.Wild, FairPackRules.RuleVersion, v)
+                .Select(card => card.Id).ToHashSet(StringComparer.Ordinal);
+            Check(actual.SetEquals(expected), "Historical Wild pool matches exact admitted ID set at version " + v);
         }
 
         var wildPool = FairPackRules.Eligible(FairPackRules.Wild, FairPackRules.RuleVersion)
