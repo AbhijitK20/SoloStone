@@ -616,6 +616,10 @@ namespace SabberStoneCore.Model
             }
             if (Model.Rewind.TimeResetRules.TryExecuteTemporalLoop(this, gameTask))
                 return true;
+            if (gameTask is ForgeCardTask forge && (forge.Game != this || forge.DecisionId != _optionsDecisionId)) return false;
+            if (gameTask is ActivateTitanTask titanActivation &&
+                (titanActivation.Game != this || titanActivation.DecisionId != _optionsDecisionId ||
+                 !TitanRules.CanUse(titanActivation.Controller,titanActivation.Source as Minion,titanActivation.ChooseOne,titanActivation.ActionTarget))) return false;
             if (gameTask is ActivateOldGodTask godActivation &&
                 (godActivation.Game != this || godActivation.DecisionId != _optionsDecisionId ||
                  !(godActivation.Source is Minion god) || !OldGodRules.CanActivate(godActivation.Controller, god))) return false;
@@ -993,6 +997,7 @@ namespace SabberStoneCore.Model
 		public void BeginFirst()
 		{
 			Log(LogLevel.VERBOSE, BlockType.PLAY, "Game", !Logging ? "" : $"Begin First.");
+            Actions.TitansAnomalyRules.BeforeOpening(this);
 
 			// set next step
 			NextStep = Step.BEGIN_SHUFFLE;
@@ -1149,7 +1154,6 @@ namespace SabberStoneCore.Model
 			//Generic.DrawCard(FirstPlayer.Opponent, Cards.FromId("GAME_005"));
 
 			TurnQueueRules.CaptureMulliganHand(this);
-
 			// Run modes deal bonus opening cards (Tea Time's "draw 2 extra cards for the next boss only")
 			// after Mulligan resolves, with the ordinary draw machinery inside its own history block, so
 			// Cast-When-Drawn, hand-full burn, fatigue and native wire packets project cleanly. Respect
@@ -1177,6 +1181,7 @@ namespace SabberStoneCore.Model
 				}
 			}
 
+			Actions.TitansAnomalyRules.Activate(this);
 			StartOfGameRules.Resolve(this);
 			AddStartingHand(Player1);
 			AddStartingHand(Player2);
@@ -1746,6 +1751,7 @@ namespace SabberStoneCore.Model
             CardSets.Client.Sets.Isiset.Refresh(this);
             Actions.DormantRules.CheckConditions(this);
             Actions.CombatRules.RefreshIgnoreTaunt(this);
+            Actions.TitanRules.Refresh(this);
             RefreshHistoryDisplays();
         }
 

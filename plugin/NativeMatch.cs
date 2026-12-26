@@ -481,6 +481,9 @@ public sealed class NativeMatch
 
     internal int ProofOptionKeyword(BotAction action) => action.Type == PlayerTaskType.TRADE_CARD ? 1720
         : action.Type == PlayerTaskType.PREPARE_CARD ? 4354
+#if ENGINE_SOURCE
+        : action.Type == PlayerTaskType.FORGE_CARD ? (int)GameTag.FORGE
+#endif
         : IsOpposingBoardPlay(action) ? DisguisedPowerKeyword
         : 0;
 #endif
@@ -2653,6 +2656,14 @@ public sealed class NativeMatch
         int source = option.MainOption.EntityId;
         bool eitherSide = IsEitherSideHandCard(source);
 #if STANDARD_PROOF || ENGINE_SOURCE
+#if ENGINE_SOURCE
+        if (option.MainOption.PowerKeyword == (int)GameTag.FORGE)
+        {
+            if (target != 0 || sub != -1 || position != 0 || option.SubOptions.Count != 0 || option.MainOption.Targets.Count != 0)
+                throw new ArgumentException("Forge option has unexpected parameters.");
+            return options.PlayerTaskList.Single(task => task.PlayerTaskType == PlayerTaskType.FORGE_CARD && SourceId(task) == source);
+        }
+#endif
         if (option.MainOption.PowerKeyword == 4354)
         {
             if (target != 0 || sub != -1 || position != 0 || option.SubOptions.Count != 0 || option.MainOption.Targets.Count != 0)
@@ -2674,6 +2685,17 @@ public sealed class NativeMatch
             throw new ArgumentException("Unsupported option keyword.");
 #endif
 #if ENGINE_SOURCE
+        if (options.PlayerTaskList.Any(task => task is ActivateTitanTask && SourceId(task) == source))
+        {
+            if (position != 0 || sub < 0 || !Game.GetPendingDecisions().Any(d =>
+                d.Id == humanDecisionId && d.ControllerId == HumanSeat.Id))
+                throw new ArgumentException("Titan activation parameters or decision are stale.");
+            int actorId = option.SubOptions[sub].EntityId;
+            return options.PlayerTaskList.OfType<ActivateTitanTask>().Single(task =>
+                task.Source.Id == source && SabberStoneCore.Actions.TitanRules.Actor((Minion)task.Source,task.ChooseOne)?.Id == actorId
+                && (task.ActionTarget?.Id ?? 0) == target
+                && SabberStoneCore.Actions.TitanRules.CanUse(HumanSeat,(Minion)task.Source,task.ChooseOne,task.ActionTarget));
+        }
         if (options.PlayerTaskList.Any(task => task is ActivateOldGodTask && SourceId(task) == source))
         {
             if (target != 0 || position != 0 || sub != -1 ||
@@ -2715,6 +2737,9 @@ public sealed class NativeMatch
             task.PlayerTaskType != PlayerTaskType.END_TURN &&
 #if STANDARD_PROOF || ENGINE_SOURCE
             task.PlayerTaskType != PlayerTaskType.TRADE_CARD && task.PlayerTaskType != PlayerTaskType.PREPARE_CARD &&
+#if ENGINE_SOURCE
+            task.PlayerTaskType != PlayerTaskType.FORGE_CARD &&
+#endif
 #endif
             SourceId(task) == source &&
 #if ENGINE_SOURCE
@@ -3380,6 +3405,7 @@ public sealed class NativeMatch
                ?? tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.HERO_POWER && t.Target?.Id == enemyHero)
                ?? tasks.FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.HERO_POWER)
 #if ENGINE_SOURCE
+               ?? tasks.OfType<ActivateTitanTask>().FirstOrDefault()
                ?? tasks.OfType<ActivateOldGodTask>().FirstOrDefault()
 #endif
                ?? tasks.Single(t => t.PlayerTaskType == PlayerTaskType.END_TURN);
@@ -3811,6 +3837,9 @@ public sealed class NativeMatch
 #if STANDARD_PROOF || ENGINE_SOURCE
                     && (option.MainOption.PowerKeyword == 0 || option.MainOption.PowerKeyword == 4089)
                     && t.PlayerTaskType != PlayerTaskType.TRADE_CARD && t.PlayerTaskType != PlayerTaskType.PREPARE_CARD
+#if ENGINE_SOURCE
+                    && t.PlayerTaskType != PlayerTaskType.FORGE_CARD
+#endif
 #endif
                 )
 #if ENGINE_SOURCE
@@ -3821,7 +3850,7 @@ public sealed class NativeMatch
         }
 #if ENGINE_SOURCE
         humanPlacementBoardHadLocations = Game.Player1.BoardZone.HasLocations || Game.Player2.BoardZone.HasLocations;
-        if (tasks.Any(task => task is ActivateLocationTask || task is ActivateOldGodTask))
+        if (tasks.Any(task => task is ActivateLocationTask || task is ActivateOldGodTask || task is ActivateTitanTask))
             humanDecisionId = Game.GetPendingDecisions().Single(decision =>
                 decision.Kind == SabberStoneCore.Model.Decisions.DecisionKind.Options && decision.ControllerId == HumanSeat.Id).Id;
 #endif
@@ -4194,6 +4223,7 @@ public sealed class NativeMatch
                 AddSecretActivationReveal(packet, trigger.Source);
 #if STANDARD_PROOF || ENGINE_SOURCE
             int prepareMana = 0;
+            bool forging = false;
             if (entry is PowerHistoryBlockStart tradeStart && tradeStart.BlockType == BlockType.DECK_ACTION)
             {
                 bool prepare = index + 1 < entries.Count
@@ -4206,14 +4236,18 @@ public sealed class NativeMatch
                     // Composed cards can be Tradeable even when their registry template is not.
                     int tradeable = traded != null && traded.Tags.TryGetValue(GameTag.TRADEABLE, out int captured)
                         ? captured : DefinitionTag(traded?.Name, GameTag.TRADEABLE, 0);
+                    int forge = traded != null && traded.Tags.TryGetValue(GameTag.FORGE, out int capturedForge)
+                        ? capturedForge : DefinitionTag(traded?.Name, GameTag.FORGE, 0);
+                    forging = tradeable != 1 && forge == 1;
+                    if (tradeable != 1 && !forging) throw new InvalidOperationException("Unexpected deck-action source.");
 #else
                     int tradeable = Game.IdEntityDic.TryGetValue(tradeStart.Source, out var traded) ? traded.Card[GameTag.TRADEABLE] : 0;
-#endif
                     if (tradeable != 1) throw new InvalidOperationException("Unexpected deck-action source.");
+#endif
                 }
-                // Prepare retains hidden hand identity; only Trade has a forced reveal.
+                // Prepare and Forge keep the card in hand; only Trade has a forced reveal.
                 if (prepare) prepareMana = PrepareManaSpent(entries, index, tradeStart.Source);
-                tradeSource = prepare ? 0 : tradeStart.Source;
+                tradeSource = prepare || forging ? 0 : tradeStart.Source;
                 tradeHidden = false;
             }
             PowerHistoryData native;
@@ -8767,12 +8801,12 @@ public sealed class NativeMatch
             : Game.IdEntityDic.TryGetValue(id, out var replaced) ? replaced[SabberStoneCore.Actions.CardStateBoundary.ReplacedHiddenZone] : 0;
         if (zone == EngineZone.SETASIDE && (replacedZone == (int)EngineZone.DECK
             || replacedZone == (int)EngineZone.HAND && controller == BotPlayerId)) return true;
-        if (zone == EngineZone.SETASIDE && controller == BotPlayerId
+        if ((zone == EngineZone.SETASIDE || zone == EngineZone.REMOVEDFROMGAME) && controller == BotPlayerId
             && (privateChoiceOffers.Contains(id)
                 || TagValue(tags, SabberStoneCore.Actions.Generic.PrivateDecisionOfferTag) == BotPlayerId)) return true;
         int privateOffer = resetEntities != null ? TagValue(tags, SabberStoneCore.Actions.Generic.PrivateDecisionOfferTag)
             : Game.IdEntityDic.TryGetValue(id, out var offered) ? offered[SabberStoneCore.Actions.Generic.PrivateDecisionOfferTag] : 0;
-        if (privateOffer == BotPlayerId && zone == EngineZone.SETASIDE) return true;
+        if (privateOffer == BotPlayerId && (zone == EngineZone.SETASIDE || zone == EngineZone.REMOVEDFROMGAME)) return true;
         if (privateOffer == HumanPlayerId && (zone == EngineZone.SETASIDE || zone == EngineZone.INVALID))
             for (var next = HumanSeat.Choice?.NextChoice; next != null; next = next.NextChoice)
                 if (next.Choices.Contains(id)) return true;
@@ -8989,7 +9023,7 @@ public sealed class NativeMatch
             || SabberStoneCore.Actions.PayloadRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.AuraSpellRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.HealingRules.IsInternalTag(tag) || SabberStoneCore.Actions.ShatterRules.IsInternalTag(tag) || SabberStoneCore.Actions.HandProgressRules.IsInternalTag(tag)
-            || SabberStoneCore.Actions.CthunRules.IsInternalTag(tag) || SabberStoneCore.Actions.OldGodRules.IsInternalTag(tag)
+            || SabberStoneCore.Actions.CthunRules.IsInternalTag(tag) || SabberStoneCore.Actions.OldGodRules.IsInternalTag(tag) || SabberStoneCore.Actions.TitanRules.IsInternalTag(tag) || SabberStoneCore.Actions.TitansAnomalyRules.IsInternalTag(tag) || SabberStoneCore.Actions.PlagueRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.CardClassRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.AutonomousTurnRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || tag == SabberStoneCore.Actions.CannonRules.FiresThisGame;
