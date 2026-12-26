@@ -377,8 +377,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
         if (parallel != null) pilot.ObserveLethalSearch?.Invoke(parallel);
         if (parallel == null) serialLethal = recheck == null ? (INodeJob)lethal : new LethalSequence(recheck, lethal);
         if (cap > 0 && !pilot.CanReuse(view)) minimum = new BoundedFallbackJob(view, view.Actions,
-            pilot.Profile.Fixes.On("doomed-minions"), requireUsableTemporaryAttack: true,
-            spendSimulation: () => minimum.Nodes < cap);
+            pilot.Profile.Fixes.On("doomed-minions"), requireUsableTemporaryAttack: true);
     }
     public void StepNode()
     {

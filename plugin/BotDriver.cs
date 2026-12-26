@@ -122,8 +122,7 @@ public static class BotDriver
     internal static BotAction BoundedFallback(FairBotState state, IEnumerable<BotAction> legal, Func<bool> spend, out bool complete,
         out IReadOnlyList<KeyValuePair<BotAction, double>> compared, bool requireUsableTemporaryAttack = false)
     {
-        var job = new BoundedFallbackJob(state, legal, requireUsableTemporaryAttack: requireUsableTemporaryAttack,
-            spendSimulation: requireUsableTemporaryAttack ? spend : null);
+        var job = new BoundedFallbackJob(state, legal, requireUsableTemporaryAttack: requireUsableTemporaryAttack);
         while (!job.IsDone && spend()) job.StepNode();
         complete = job.IsDone && !job.Truncated && !job.ValidationExhausted; compared = job.Compared;
         return job.Result;
@@ -293,17 +292,15 @@ internal sealed class BoundedFallbackJob : INodeJob
     public bool IsDone => pendingValidator == null && index == actions.Length;
     private readonly bool zeroDoomed;
     private readonly bool requireUsableTemporaryAttack;
-    private readonly Func<bool> spendSimulation;
     private int validationBudget = FastFinish.MaxValidationSimulations;
     private BotAction pendingAction;
     private FairBotState pendingNext;
     private FastFinish.AttackSelectionJob pendingValidator;
     internal BoundedFallbackJob(FairBotState state, IEnumerable<BotAction> legal, bool zeroDoomed = false,
-        bool requireUsableTemporaryAttack = false, Func<bool> spendSimulation = null)
+        bool requireUsableTemporaryAttack = false)
     {
         this.state = state; this.zeroDoomed = zeroDoomed;
         this.requireUsableTemporaryAttack = requireUsableTemporaryAttack;
-        this.spendSimulation = spendSimulation;
         var allowed = new HashSet<BotAction>(legal);
         var ordered = state.OrderedActions.Where(allowed.Contains).GroupBy(a => a.WithoutPosition).Select(g => g.First()).ToArray();
         Result = ordered.FirstOrDefault(a => a.Type == PlayerTaskType.END_TURN);
@@ -319,7 +316,7 @@ internal sealed class BoundedFallbackJob : INodeJob
         if (IsDone) return;
         if (pendingValidator != null)
         {
-            if (validationBudget <= 0 || spendSimulation != null && !spendSimulation())
+            if (validationBudget <= 0)
             {
                 ValidationExhausted = true;
                 pendingValidator = null; pendingAction = null; pendingNext = null;
@@ -344,6 +341,7 @@ internal sealed class BoundedFallbackJob : INodeJob
             if (requireUsableTemporaryAttack && current.Type == PlayerTaskType.PLAY_CARD && current.Target != 0
                 && next.ExpiringAttack(current.Target) > state.ExpiringAttack(current.Target))
             {
+                if (validationBudget <= 0) { ValidationExhausted = true; return; }
                 var validator = FastFinish.BeginAttackSelection(next, next.Actions);
                 if (!validator.IsDone)
                 {

@@ -1272,7 +1272,7 @@ public sealed class FairBotState
         GameTag.CREATOR, GameTag.DISPLAYED_CREATOR, GameTag.PARENT_CARD,
         GameTag.LAST_CARD_PLAYED, GameTag.LAST_CARD_DRAWN, GameTag.LAST_CARD_DISCARDED,
         GameTag.ATTACHED, GameTag.LINKED_ENTITY, GameTag.PROXY_CTHUN,
-        GameTag.WEAPON, GameTag.HERO_ENTITY,
+        GameTag.WEAPON, GameTag.HERO_ENTITY, SabberStoneCore.Actions.BasicHeroPowerRules.SecondaryEntity,
         (GameTag)32120, SabberStoneCore.Actions.PayloadRules.Owner, SabberStoneCore.Actions.DiscoverRealRules.BoundEntity,
     };
     private static void RemapSetEffects(List<(GameTag Tag, int Source, int Value)> effects, Dictionary<int, int> ids, HashSet<int> dropped)
@@ -1486,6 +1486,15 @@ public sealed class FairBotState
                     int pid = (int)conditionalAuraPresentationIdField.GetValue(condAura);
                     if (ids.TryGetValue(pid, out int mappedPid)) conditionalAuraPresentationIdField.SetValue(condAura, mappedPid);
                     else if (dropped.Contains(pid)) conditionalAuraPresentationIdField.SetValue(condAura, 0);
+                    if (condAura.Owner != null)
+                    {
+                        foreach (var tag in new[] { (GameTag)31291, (GameTag)31292 })
+                            if (condAura.Owner.NativeTags.TryGetValue(tag, out int secVal) && secVal != 0)
+                            {
+                                if (ids.TryGetValue(secVal, out int mappedSec)) condAura.Owner.NativeTags[tag] = mappedSec;
+                                else if (dropped.Contains(secVal)) condAura.Owner.NativeTags[tag] = 0;
+                            }
+                    }
                 }
                 else if (aura is SabberStoneCore.Auras.HandAdjacencyCostAura adjAura)
                 {
@@ -1697,7 +1706,7 @@ public sealed class FairBotState
             return leaf.Own.Secrets.Where(c => Facts.Opponent.SecretEntityIds.Contains(c.EntityId));
         var surviving = new HashSet<int>();
         foreach (int id in Facts.Opponent.SecretEntityIds)
-            surviving.Add(replySourceIds.TryGetValue(id, out int source) ? source : id);
+            if (replySourceIds.TryGetValue(id, out int source)) surviving.Add(source);
         return leaf.Own.Secrets.Where(c => surviving.Contains(c.EntityId));
     }
     internal bool HasOwnSecrets => Bot.SecretZone.Any(c => c.IsSecret);

@@ -251,6 +251,12 @@ public static class FastFinishTests
         // BoundedFallback shares `budget` (<= 16 sims) and FastFinish.Choose caps itself (<= MaxChooseSimulations).
         Check(view3.AppliedCount <= 16 + FastFinish.MaxChooseSimulations,
             "FastFinish.Fallback exceeded simulation bound on 7v7 Taunt board: " + view3.AppliedCount);
+
+        var g4 = CrowdedBoard(); var view4 = View(g4); var legal4 = Legal(g4);
+        int spent = 0;
+        BotDriver.BoundedFallback(view4, legal4, () => ++spent <= 64, out _, out _, requireUsableTemporaryAttack: true);
+        Check(spent <= view4.AppliedCount + 1,
+            $"BoundedFallback double-spent during validation: spent={spent}, applied={view4.AppliedCount}");
     }
 
     public static void TestFastFinishFallbackDoesNotTrustTruncatedEndTurn()

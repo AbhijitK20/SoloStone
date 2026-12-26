@@ -190,13 +190,14 @@ internal static class TombsPhaseFairViewTests
 
     private static void ReplyCompactsEnchantmentWeaponChooseOneAuraAndSecret()
     {
-        (FairBotState Root, FairBotState Ended, FairBotState Reply, int MaidenId) Build(bool changedPhases)
+        (FairBotState Root, FairBotState Ended, FairBotState Reply, int MaidenId, int EnchId, int[] ChooseOneBranchIds, string[] ChooseOneBranchCards) Build(bool changedPhases)
         {
             var game = Fixture(changedPhases: changedPhases, chooseOneDeck: true);
             var boss = game.Player2;
             var minion = (Minion)Entity.FromCard(boss, Cards.FromId("CS2_182"), zone: boss.BoardZone);
-            // Active enchantment on a board minion (shifted ID after compaction).
-            Generic.AddEnchantmentBlock(game, Cards.FromId("CS2_045e"), boss.Hero, minion);
+            // Active permanent enchantment on a board minion (survives ForReplyEndTurn, shifted ID after compaction).
+            Generic.AddEnchantmentBlock(game, Cards.FromId("CS2_087e"), boss.Hero, minion);
+            int enchId = minion.AppliedEnchantments.Single(e => e.Card.Id == "CS2_087e").Id;
             // Active weapon (WEAPON tag must be remapped and must not leak hidden phase count).
             var weapon = (Weapon)Entity.FromCard(boss, Cards.FromId("CS2_106"));
             boss.Hero.AddWeapon(weapon);
@@ -207,10 +208,12 @@ internal static class TombsPhaseFairViewTests
             int baseHeroPowerCost = game.Player1.Hero.HeroPower.Card.Cost;
             // Active Secret (must keep surviving Secret credit through ForReplySecrets).
             var secret = (Spell)Entity.FromCard(boss, Cards.FromId("EX1_289"), zone: boss.SecretZone);
-            // Choose One card in hand (ChooseOnePlayables must not be double-remapped).
-            var chooseOne = boss.HandZone.First(c => c.Card.Id == "EX1_160");
+            // Visible non-sampled Choose One minion on board (ChooseOnePlayables must not be double-remapped).
+            var chooseOne = (Minion)Entity.FromCard(boss, Cards.FromId("EX1_165"), zone: boss.BoardZone);
             DriverTests.Check(chooseOne.ChooseOnePlayables != null && chooseOne.ChooseOnePlayables.Length == 2,
-                "Fixture must include Choose One branches");
+                "Fixture must include visible Choose One branches");
+            int[] chooseBranchIds = chooseOne.ChooseOnePlayables.Select(b => b.Id).ToArray();
+            string[] chooseBranchCards = chooseOne.ChooseOnePlayables.Select(b => b.Card.Id).ToArray();
             var root = FairBotState.Create(game, boss.PlayerId, 73, DeckStyle.Tempo,
                 new FairOptions { TrackOwnDeck = true, MaterializeOwnDeckTriggers = true });
             var ended = root.ForReplyEndTurn();
@@ -219,7 +222,7 @@ internal static class TombsPhaseFairViewTests
                 && discountedCost < baseHeroPowerCost && secret.IsSecret,
                 $"Fixture setup incomplete: ench={minion.AppliedEnchantments.Count}, aura={maiden.OngoingEffect != null}, cost={discountedCost}/{baseHeroPowerCost}, secret={secret.IsSecret}");
             var reply = ended.Determinize(Enumerable.Repeat("CS2_182", ended.Facts.Opponent.Hand.Count(c => c.Unknown)).ToArray(), 47).ForReply();
-            return (root, ended, reply, maiden.Id);
+            return (root, ended, reply, maiden.Id, enchId, chooseBranchIds, chooseBranchCards);
         }
 
         var first = Build(false);
@@ -230,11 +233,17 @@ internal static class TombsPhaseFairViewTests
         var copy = FairViewTests.Copy(first.Reply);
         DriverTests.Check(copy.Player2.Hero[GameTag.WEAPON] == copy.Player2.Hero.Weapon.Id,
             "Compacted reply Hero WEAPON tag drifted from Weapon entity id");
-        var replyChoose = copy.Player2.HandZone.FirstOrDefault(c => c.ChooseOnePlayables != null);
-        if (replyChoose != null)
-            foreach (var branch in replyChoose.ChooseOnePlayables.Where(b => b != null))
-                DriverTests.Check(copy.IdEntityDic.TryGetValue(branch.Id, out var resolved) && ReferenceEquals(resolved, branch),
-                    "Compacted ChooseOnePlayables branch points to wrong or missing entity");
+        var replyChoose = copy.Player2.BoardZone.First(c => c.Card.Id == "EX1_165");
+        DriverTests.Check(replyChoose.ChooseOnePlayables != null && replyChoose.ChooseOnePlayables.Length == 2,
+            "Compacted reply lost visible Choose One branches");
+        var replyBranchIds = replyChoose.ChooseOnePlayables.Select(b => b.Id).ToArray();
+        DriverTests.Check(!replyBranchIds.SequenceEqual(first.ChooseOneBranchIds),
+            "Fixture must shift Choose One branch ids during compaction");
+        DriverTests.Check(replyChoose.ChooseOnePlayables.Select(b => b.Card.Id).SequenceEqual(first.ChooseOneBranchCards),
+            "Compacted ChooseOnePlayables branch cards changed");
+        foreach (var branch in replyChoose.ChooseOnePlayables)
+            DriverTests.Check(copy.IdEntityDic.TryGetValue(branch.Id, out var resolved) && ReferenceEquals(resolved, branch),
+                "Compacted ChooseOnePlayables branch points to wrong or missing entity");
         foreach (var ench in copy.IdEntityDic.Values.OfType<Enchantment>())
         {
             DriverTests.Check(copy.IdEntityDic.ContainsKey(ench.Id)
@@ -250,6 +259,20 @@ internal static class TombsPhaseFairViewTests
             "Fixture must shift Maiden of the Lake entity id during compaction");
         var cloned = copy.CloneExact();
         cloned.AuraUpdate();
+        var clonedChoose = cloned.Player2.BoardZone.First(c => c.Card.Id == "EX1_165");
+        DriverTests.Check(clonedChoose.ChooseOnePlayables != null
+            && clonedChoose.ChooseOnePlayables.Length == 2
+            && clonedChoose.ChooseOnePlayables.Select(b => b.Id).SequenceEqual(replyBranchIds)
+            && clonedChoose.ChooseOnePlayables.Select(b => b.Card.Id).SequenceEqual(first.ChooseOneBranchCards)
+            && clonedChoose.ChooseOnePlayables.All(b => cloned.IdEntityDic.TryGetValue(b.Id, out var r) && ReferenceEquals(r, b)),
+            "Cloned compacted ChooseOnePlayables branches drifted");
+        var clonedMinion = cloned.Player2.BoardZone.First(m => m.Card.Id == "CS2_182");
+        var clonedEnch = clonedMinion.AppliedEnchantments.Single(e => e.Card.Id == "CS2_087e");
+        DriverTests.Check(clonedEnch.Id != first.EnchId
+            && cloned.IdEntityDic.TryGetValue(clonedEnch.Id, out var resolvedEnch) && ReferenceEquals(resolvedEnch, clonedEnch)
+            && ReferenceEquals(clonedEnch.Creator, cloned.Player2.Hero)
+            && ReferenceEquals(clonedEnch.Target, clonedMinion),
+            "Cloned compacted Enchantment id, creator, or target drifted");
         var clonedMaiden = cloned.Player1.BoardZone.First(m => m.Card.Id == "AT_085");
         var clonedHeroPower = cloned.Player1.Hero.HeroPower;
         int baseHeroPowerCost = clonedHeroPower.Card.Cost;
