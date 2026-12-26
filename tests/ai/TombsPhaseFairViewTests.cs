@@ -18,6 +18,7 @@ internal static class TombsPhaseFairViewTests
         HumanCannotSeeFuturePhases();
         ReplyMasksPhaseCountWithSampledDeckBranches();
         ReplyMasksPhaseCountAfterRazorfenHunter();
+        ReplyCompactsEnchantmentWeaponChooseOneAuraAndSecret();
         ReplyPreservesHandAndOrigins();
         RunStateStaysPrivate();
         Console.WriteLine("PASS Tombs fair phase simulation and payload privacy");
@@ -185,6 +186,80 @@ internal static class TombsPhaseFairViewTests
             "Compacted reply lost hand id mapping after Razorfen Hunter");
         DriverTests.Check(FairViewTests.Copy(first.Reply).CloneExact().IdEntityDic.ContainsKey(boarFirst.EntityId),
             "Compacted reply clone lost Razorfen Boar");
+    }
+
+    private static void ReplyCompactsEnchantmentWeaponChooseOneAuraAndSecret()
+    {
+        (FairBotState Root, FairBotState Ended, FairBotState Reply, int MaidenId) Build(bool changedPhases)
+        {
+            var game = Fixture(changedPhases: changedPhases, chooseOneDeck: true);
+            var boss = game.Player2;
+            var minion = (Minion)Entity.FromCard(boss, Cards.FromId("CS2_182"), zone: boss.BoardZone);
+            // Active enchantment on a board minion (shifted ID after compaction).
+            Generic.AddEnchantmentBlock(game, Cards.FromId("CS2_045e"), boss.Hero, minion);
+            // Active weapon (WEAPON tag must be remapped and must not leak hidden phase count).
+            var weapon = (Weapon)Entity.FromCard(boss, Cards.FromId("CS2_106"));
+            boss.Hero.AddWeapon(weapon);
+            // Active cost aura (Maiden of the Lake on Player1 discounting Player1's visible Hero Power).
+            var maiden = (Minion)Entity.FromCard(game.Player1, Cards.FromId("AT_085"), zone: game.Player1.BoardZone);
+            game.AuraUpdate();
+            int discountedCost = game.Player1.Hero.HeroPower.Cost;
+            int baseHeroPowerCost = game.Player1.Hero.HeroPower.Card.Cost;
+            // Active Secret (must keep surviving Secret credit through ForReplySecrets).
+            var secret = (Spell)Entity.FromCard(boss, Cards.FromId("EX1_289"), zone: boss.SecretZone);
+            // Choose One card in hand (ChooseOnePlayables must not be double-remapped).
+            var chooseOne = boss.HandZone.First(c => c.Card.Id == "EX1_160");
+            DriverTests.Check(chooseOne.ChooseOnePlayables != null && chooseOne.ChooseOnePlayables.Length == 2,
+                "Fixture must include Choose One branches");
+            var root = FairBotState.Create(game, boss.PlayerId, 73, DeckStyle.Tempo,
+                new FairOptions { TrackOwnDeck = true, MaterializeOwnDeckTriggers = true });
+            var ended = root.ForReplyEndTurn();
+            // Sanity check the live objects were actually present.
+            DriverTests.Check(minion.AppliedEnchantments.Count > 0 && maiden.OngoingEffect != null
+                && discountedCost < baseHeroPowerCost && secret.IsSecret,
+                $"Fixture setup incomplete: ench={minion.AppliedEnchantments.Count}, aura={maiden.OngoingEffect != null}, cost={discountedCost}/{baseHeroPowerCost}, secret={secret.IsSecret}");
+            var reply = ended.Determinize(Enumerable.Repeat("CS2_182", ended.Facts.Opponent.Hand.Count(c => c.Unknown)).ToArray(), 47).ForReply();
+            return (root, ended, reply, maiden.Id);
+        }
+
+        var first = Build(false);
+        var second = Build(true);
+        AssertSameMaskedPhases(first.Reply, second.Reply);
+        DriverTests.Check(first.Reply.Facts.Opponent.Weapon.EntityId == second.Reply.Facts.Opponent.Weapon.EntityId,
+            "Reply leaked hidden phase count through Weapon entity id");
+        var copy = FairViewTests.Copy(first.Reply);
+        DriverTests.Check(copy.Player2.Hero[GameTag.WEAPON] == copy.Player2.Hero.Weapon.Id,
+            "Compacted reply Hero WEAPON tag drifted from Weapon entity id");
+        var replyChoose = copy.Player2.HandZone.FirstOrDefault(c => c.ChooseOnePlayables != null);
+        if (replyChoose != null)
+            foreach (var branch in replyChoose.ChooseOnePlayables.Where(b => b != null))
+                DriverTests.Check(copy.IdEntityDic.TryGetValue(branch.Id, out var resolved) && ReferenceEquals(resolved, branch),
+                    "Compacted ChooseOnePlayables branch points to wrong or missing entity");
+        foreach (var ench in copy.IdEntityDic.Values.OfType<Enchantment>())
+        {
+            DriverTests.Check(copy.IdEntityDic.ContainsKey(ench.Id)
+                && (ench.Target == null || copy.IdEntityDic.ContainsKey(ench.Target.Id)),
+                "Compacted Enchantment id or target is stale");
+        }
+        // Surviving Secret must stay matched via ForReplySecrets after compaction.
+        var survivingSecrets = first.Reply.ForReplySecrets(first.Ended.Facts).ToArray();
+        DriverTests.Check(survivingSecrets.Length == 1 && survivingSecrets[0].CardId == "EX1_289",
+            "ForReplySecrets lost surviving Ice Block after compaction: count=" + survivingSecrets.Length);
+        // Active aura must shift ID on compaction and still be removable when its owner is removed on a clone.
+        DriverTests.Check(copy.Player1.BoardZone.First(m => m.Card.Id == "AT_085").Id != first.MaidenId,
+            "Fixture must shift Maiden of the Lake entity id during compaction");
+        var cloned = copy.CloneExact();
+        cloned.AuraUpdate();
+        var clonedMaiden = cloned.Player1.BoardZone.First(m => m.Card.Id == "AT_085");
+        var clonedHeroPower = cloned.Player1.Hero.HeroPower;
+        int baseHeroPowerCost = clonedHeroPower.Card.Cost;
+        int discounted = clonedHeroPower.Cost;
+        DriverTests.Check(discounted < baseHeroPowerCost,
+            $"Compacted reply lost Maiden of the Lake discount: got {discounted}/{baseHeroPowerCost}");
+        clonedMaiden.OngoingEffect?.Remove();
+        cloned.AuraUpdate();
+        DriverTests.Check(clonedHeroPower.Cost == baseHeroPowerCost,
+            $"Compacted reply kept stale cost discount after removing Maiden aura: got {clonedHeroPower.Cost}/{baseHeroPowerCost}");
     }
 
     private static void ReplyPreservesHandAndOrigins()

@@ -290,11 +290,14 @@ internal sealed class BoundedFallbackJob : INodeJob
     internal int Nodes { get; private set; }
     internal bool Truncated { get; }
     internal bool ValidationExhausted { get; private set; }
-    public bool IsDone => index == actions.Length;
+    public bool IsDone => pendingValidator == null && index == actions.Length;
     private readonly bool zeroDoomed;
     private readonly bool requireUsableTemporaryAttack;
     private readonly Func<bool> spendSimulation;
     private int validationBudget = FastFinish.MaxValidationSimulations;
+    private BotAction pendingAction;
+    private FairBotState pendingNext;
+    private FastFinish.AttackSelectionJob pendingValidator;
     internal BoundedFallbackJob(FairBotState state, IEnumerable<BotAction> legal, bool zeroDoomed = false,
         bool requireUsableTemporaryAttack = false, Func<bool> spendSimulation = null)
     {
@@ -314,26 +317,50 @@ internal sealed class BoundedFallbackJob : INodeJob
     public void StepNode()
     {
         if (IsDone) return;
-        var action = actions[index++];
+        if (pendingValidator != null)
+        {
+            if (validationBudget <= 0 || spendSimulation != null && !spendSimulation())
+            {
+                ValidationExhausted = true;
+                pendingValidator = null; pendingAction = null; pendingNext = null;
+                return;
+            }
+            validationBudget--;
+            Nodes++;
+            pendingValidator.Step();
+            if (pendingValidator.IsDone)
+            {
+                var action = pendingAction; var next = pendingNext; var chosen = pendingValidator.Result;
+                pendingValidator = null; pendingAction = null; pendingNext = null;
+                if (chosen?.Source == action.Target) ScoreAction(action, next);
+            }
+            return;
+        }
+        var current = actions[index++];
         Nodes++;
         try
         {
-            var next = state.Apply(action);
-            if (requireUsableTemporaryAttack)
+            var next = state.Apply(current);
+            if (requireUsableTemporaryAttack && current.Type == PlayerTaskType.PLAY_CARD && current.Target != 0
+                && next.ExpiringAttack(current.Target) > state.ExpiringAttack(current.Target))
             {
-                bool SpendValidation()
+                var validator = FastFinish.BeginAttackSelection(next, next.Actions);
+                if (!validator.IsDone)
                 {
-                    if (validationBudget <= 0 || spendSimulation != null && !spendSimulation())
-                    {
-                        ValidationExhausted = true;
-                        return false;
-                    }
-                    validationBudget--;
-                    Nodes++;
-                    return true;
+                    pendingAction = current; pendingNext = next; pendingValidator = validator;
+                    return;
                 }
-                if (!FastFinish.CanUseTemporaryAttack(state, next, action, SpendValidation)) return;
+                if (validator.Result?.Source != current.Target) return;
             }
+            ScoreAction(current, next);
+        }
+        catch (Exception error) when (FairHistory.IsPrivate(error)) { }
+        catch (SimulationFailureException error) { state.ReportFault(error); }
+    }
+    private void ScoreAction(BotAction action, FairBotState next)
+    {
+        try
+        {
             var card = TurnManaSetup.PlayedCard(state.Facts, action);
             if (TurnManaSetup.IsSetup(card) && !TurnManaSetup.ImmediatePayoff(state.Facts, next.Facts, card)) return;
             double score = next.FallbackValue(zeroDoomed);

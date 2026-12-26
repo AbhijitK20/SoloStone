@@ -235,7 +235,13 @@ public static class FastFinishTests
 
         var g2 = CrowdedBoard(); var view2 = View(g2); var legal2 = Legal(g2);
         var job = new BoundedFallbackJob(view2, legal2, requireUsableTemporaryAttack: true);
-        while (!job.IsDone) job.StepNode();
+        while (!job.IsDone)
+        {
+            int before = view2.AppliedCount;
+            job.StepNode();
+            Check(view2.AppliedCount - before <= 1,
+                "BoundedFallbackJob.StepNode ran more than 1 simulation: " + (view2.AppliedCount - before));
+        }
         Check(job.Truncated && view2.AppliedCount <= 16 + FastFinish.MaxValidationSimulations,
             "BoundedFallbackJob exceeded simulation bound on 7v7 Taunt board: " + view2.AppliedCount);
 

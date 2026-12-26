@@ -57,9 +57,11 @@ public sealed partial class DeckPlanEvaluator : IStateEvaluator
     internal void SetOpponentEvidence(CardClass startingClass, IEnumerable<string> plays)
     { inferredClass = startingClass; inferredPlays = GoldenData.Copy(plays); inferredTable = null; }
     internal double ReplyValue(FairFacts reply, FairFacts leaf, IReadOnlyList<FairCard> hand, bool terminal = true)
+        => ReplyValue(reply, leaf, hand, leaf.Own.Secrets.Where(c => reply.Opponent.SecretEntityIds.Contains(c.EntityId)), terminal);
+    internal double ReplyValue(FairFacts reply, FairFacts leaf, IReadOnlyList<FairCard> hand, IEnumerable<FairCard> survivingSecrets, bool terminal = true)
     {
         double value = Score(reply.Opponent, reply.Own, reply.Turn, 0, leaf.OwnDeckKnowledge, hand,
-            leaf.Own.Secrets.Where(c => reply.Opponent.SecretEntityIds.Contains(c.EntityId)), reply, true, terminal);
+            survivingSecrets, reply, true, terminal);
         if (GoldenAblation.ReplyHandCost && Math.Abs(value) < 999000) value -= Hand(reply.Own.Hand);
         return value;
     }

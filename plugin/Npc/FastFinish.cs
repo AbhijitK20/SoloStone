@@ -93,97 +93,143 @@ public static class FastFinish
         player.Hero.Health > 0 && player.PlayState != PlayState.LOST && player.PlayState != PlayState.TIED;
 
     // shells: killing a harmless payoff body is no trade, it hands the owner the payoff (death-chip).
+    internal sealed class AttackSelectionJob
+    {
+        private readonly FairBotState state;
+        private readonly FairFacts facts;
+        private readonly Dictionary<int, FairCard> enemy;
+        private readonly Dictionary<int, FairCard> own;
+        private readonly int face;
+        private readonly BotAction[] lethalCandidates;
+        private readonly BotAction[] tradeCandidates;
+        private readonly BotAction[] faceCandidates;
+        private readonly BotAction[] tauntCandidates;
+        private readonly List<BotAction> viableTaunts = new List<BotAction>();
+        private int phase; // 0=lethal, 1=trade, 2=face, 3=taunt, 4=done
+        private int index;
+        private BotAction lethalProgress;
+        internal bool IsDone => phase == 4;
+        internal BotAction Result { get; private set; }
+
+        internal AttackSelectionJob(FairBotState state, BotAction[] actions)
+        {
+            this.state = state;
+            facts = state.Facts;
+            own = new Dictionary<int, FairCard>();
+            foreach (var card in facts.Own.Board.Concat(new[] { facts.Own.Hero })) if (card.EntityId != 0) own[card.EntityId] = card;
+            enemy = new Dictionary<int, FairCard>();
+            foreach (var card in facts.Opponent.Board) if (card.EntityId != 0) enemy[card.EntityId] = card;
+            face = facts.Opponent.Hero.EntityId;
+            var attacks = actions.Where(a => (a.Type == PlayerTaskType.MINION_ATTACK || a.Type == PlayerTaskType.HERO_ATTACK)
+                && own.ContainsKey(a.Source) && own[a.Source].Attack > 0 && (a.Target == face || enemy.ContainsKey(a.Target))).ToArray();
+            if (attacks.Length == 0) { phase = 4; return; }
+            FairCard Attacker(BotAction a) => own[a.Source];
+            var faceSwings = attacks.Where(a => a.Target == face).ToArray();
+            long faceDamage = faceSwings.GroupBy(a => a.Source).Sum(g => (long)Attacker(g.First()).Attack * AttacksLeft(Attacker(g.First())));
+            long enemyLife = (long)facts.Opponent.Hero.Health + facts.Opponent.Hero.Armor;
+            lethalCandidates = faceSwings.Length > 0 && faceDamage >= enemyLife
+                ? faceSwings.OrderByDescending(a => Attacker(a).Attack).ThenBy(a => a.Source).ToArray()
+                : Array.Empty<BotAction>();
+            tradeCandidates = attacks.Where(a => a.Target != face && !enemy[a.Target].PassiveCantAttack && Favourable(Attacker(a), enemy[a.Target])
+                    && !(state.FallbackUsesEvaluator && DeckPlanEvaluator.ChipFree(enemy[a.Target])))
+                .OrderByDescending(a => Value(enemy[a.Target])).ThenBy(a => Dies(Attacker(a), enemy[a.Target]) ? 1 : 0)
+                .ThenBy(a => Value(Attacker(a))).ThenBy(a => a.Source).ThenBy(a => a.Target).ToArray();
+            faceCandidates = facts.OpponentSecretCount == 0
+                ? faceSwings.Where(a => !Attacker(a).Stealth).OrderByDescending(a => Attacker(a).Attack).ThenBy(a => a.Source).ToArray()
+                : Array.Empty<BotAction>();
+            tauntCandidates = attacks.Where(a => a.Target != face && enemy[a.Target].Taunt
+                && !(Attacker(a).Type == CardType.HERO && Dies(Attacker(a), enemy[a.Target]))).ToArray();
+            AdvanceEmptyPhases();
+        }
+
+        private void AdvanceEmptyPhases()
+        {
+            while (phase < 4)
+            {
+                if (phase == 0 && index >= lethalCandidates.Length)
+                {
+                    if (lethalProgress != null) { Result = lethalProgress; phase = 4; return; }
+                    phase = 1; index = 0; continue;
+                }
+                if (phase == 1 && index >= tradeCandidates.Length) { phase = 2; index = 0; continue; }
+                if (phase == 2 && index >= faceCandidates.Length) { phase = 3; index = 0; continue; }
+                if (phase == 3 && index >= tauntCandidates.Length) { Result = SelectTaunt(); phase = 4; return; }
+                return;
+            }
+        }
+
+        internal void Step()
+        {
+            if (IsDone) return;
+            try
+            {
+                if (phase == 0)
+                {
+                    var hit = lethalCandidates[index++];
+                    var next = state.Apply(hit);
+                    var after = next.Facts;
+                    if (HeroSurvives(after.Own))
+                    {
+                        if (after.Opponent.PlayState == PlayState.LOST) { Result = hit; phase = 4; return; }
+                        if (lethalProgress == null && !next.HasPendingChoice && after.Opponent.EffectiveLife < facts.Opponent.EffectiveLife)
+                            lethalProgress = hit;
+                    }
+                }
+                else if (phase == 1)
+                {
+                    var candidate = tradeCandidates[index++];
+                    if (HeroSurvives(state.Apply(candidate).Facts.Own)) { Result = candidate; phase = 4; return; }
+                }
+                else if (phase == 2)
+                {
+                    var hit = faceCandidates[index++];
+                    var next = state.Apply(hit);
+                    if (!next.HasPendingChoice && KeepsBoardOnFaceHit(facts, next.Facts)) { Result = hit; phase = 4; return; }
+                }
+                else if (phase == 3)
+                {
+                    var candidate = tauntCandidates[index++];
+                    if (HeroSurvives(state.Apply(candidate).Facts.Own)) viableTaunts.Add(candidate);
+                }
+            }
+            catch (Exception error) when (!(error is OutOfMemoryException)) { }
+            AdvanceEmptyPhases();
+        }
+
+        internal BotAction PartialResult() => phase == 0 ? lethalProgress : phase == 3 ? SelectTaunt() : Result;
+
+        private BotAction SelectTaunt()
+        {
+            if (viableTaunts.Count == 0) return null;
+            FairCard Attacker(BotAction a) => own[a.Source];
+            bool Clears(int target)
+            {
+                var defender = enemy[target];
+                var swings = viableTaunts.Where(a => a.Target == target).GroupBy(a => a.Source).Select(g => Attacker(g.First())).ToArray();
+                if (swings.Length == 0) return false;
+                if (!defender.DivineShield && swings.Any(c => Tagged(c, GameTag.POISONOUS))) return true;
+                var damage = swings.Select(c => (long)c.Attack * AttacksLeft(c)).OrderBy(x => x).ToArray();
+                long total = damage.Sum();
+                return defender.DivineShield ? damage.Length >= 2 && total - damage[0] >= defender.Health : total >= defender.Health;
+            }
+            return viableTaunts.Where(a => !Dies(Attacker(a), enemy[a.Target]) || Clears(a.Target))
+                .OrderBy(a => Dies(Attacker(a), enemy[a.Target]) ? 1 : 0).ThenByDescending(a => Attacker(a).Attack)
+                .ThenBy(a => enemy[a.Target].Health).ThenBy(a => a.Source).ThenBy(a => a.Target).FirstOrDefault();
+        }
+    }
+
+    internal static AttackSelectionJob BeginAttackSelection(FairBotState state, BotAction[] actions) => new AttackSelectionJob(state, actions);
+
     private static BotAction ChooseAttack(FairBotState state, BotAction[] actions, Func<bool> spend, out bool exhausted)
     {
         exhausted = false;
-        bool exhaustedLocal = false;
-        bool Spend()
+        var job = new AttackSelectionJob(state, actions);
+        while (!job.IsDone)
         {
-            if (spend != null && !spend()) { exhaustedLocal = true; return false; }
-            return true;
+            if (spend != null && !spend()) { exhausted = true; return job.PartialResult(); }
+            job.Step();
         }
-        var facts = state.Facts;
-        var own = new Dictionary<int, FairCard>();
-        foreach (var card in facts.Own.Board.Concat(new[] { facts.Own.Hero })) if (card.EntityId != 0) own[card.EntityId] = card;
-        var enemy = new Dictionary<int, FairCard>();
-        foreach (var card in facts.Opponent.Board) if (card.EntityId != 0) enemy[card.EntityId] = card;
-        int face = facts.Opponent.Hero.EntityId;
-        var attacks = actions.Where(a => (a.Type == PlayerTaskType.MINION_ATTACK || a.Type == PlayerTaskType.HERO_ATTACK)
-            && own.ContainsKey(a.Source) && own[a.Source].Attack > 0 && (a.Target == face || enemy.ContainsKey(a.Target))).ToArray();
-        if (attacks.Length == 0) return null;
-        FairCard Attacker(BotAction a) => own[a.Source];
-        bool KeepsHeroAlive(BotAction attack)
-        {
-            try { return HeroSurvives(state.Apply(attack).Facts.Own); }
-            catch (Exception error) when (!(error is OutOfMemoryException)) { return false; }
-        }
-
-        // 1. Visible lethal: the legal face swings together reach the opponent's health + armour.
-        var faceSwings = attacks.Where(a => a.Target == face).ToArray();
-        long faceDamage = faceSwings.GroupBy(a => a.Source).Sum(g => (long)Attacker(g.First()).Attack * AttacksLeft(Attacker(g.First())));
-        long enemyLife = (long)facts.Opponent.Hero.Health + facts.Opponent.Hero.Armor;
-        if (faceSwings.Length > 0 && faceDamage >= enemyLife) {
-            BotAction progress = null;
-            foreach (var hit in faceSwings.OrderByDescending(a => Attacker(a).Attack).ThenBy(a => a.Source)) {
-                if (!Spend()) { exhausted = exhaustedLocal; return progress; }
-                try {
-                    var next = state.Apply(hit);
-                    var after = next.Facts;
-                    if (!HeroSurvives(after.Own)) continue;
-                    if (after.Opponent.PlayState == PlayState.LOST) return hit;
-                    if (progress == null && !next.HasPendingChoice && after.Opponent.EffectiveLife < facts.Opponent.EffectiveLife)
-                        progress = hit;
-                }
-                catch (Exception error) when (!(error is OutOfMemoryException)) { }
-            }
-            if (progress != null) return progress;
-        }
-
-        // 2. Favourable trades, highest-value victim first; survivors before even trades, cheapest attacker first.
-        foreach (var candidate in attacks.Where(a => a.Target != face && !enemy[a.Target].PassiveCantAttack && Favourable(Attacker(a), enemy[a.Target])
-                && !(state.FallbackUsesEvaluator && DeckPlanEvaluator.ChipFree(enemy[a.Target])))
-            .OrderByDescending(a => Value(enemy[a.Target])).ThenBy(a => Dies(Attacker(a), enemy[a.Target]) ? 1 : 0)
-            .ThenBy(a => Value(Attacker(a))).ThenBy(a => a.Source).ThenBy(a => a.Target))
-        {
-            if (!Spend()) { exhausted = exhaustedLocal; return null; }
-            if (KeepsHeroAlive(candidate)) return candidate;
-        }
-
-        // 3. Nonlethal face damage, biggest first. Preserve Stealth and check public attack effects.
-        if (facts.OpponentSecretCount == 0) {
-            foreach (var hit in faceSwings.Where(a => !Attacker(a).Stealth).OrderByDescending(a => Attacker(a).Attack).ThenBy(a => a.Source)) {
-                if (!Spend()) { exhausted = exhaustedLocal; return null; }
-                try {
-                    var next = state.Apply(hit);
-                    if (!next.HasPendingChoice && KeepsBoardOnFaceHit(facts, next.Facts)) return hit;
-                }
-                catch (Exception error) when (!(error is OutOfMemoryException)) { }
-            }
-        }
-
-        // 4. A Taunt is in the way: hit it when the attacker survives (chip) or the ready attackers together clear it.
-        //    Count only swings the hero survives when estimating the clear.
-        var taunts = new List<BotAction>();
-        foreach (var candidate in attacks.Where(a => a.Target != face && enemy[a.Target].Taunt
-            && !(Attacker(a).Type == CardType.HERO && Dies(Attacker(a), enemy[a.Target]))))
-        {
-            if (!Spend()) break;
-            if (KeepsHeroAlive(candidate)) taunts.Add(candidate);
-        }
-        exhausted = exhaustedLocal;
-        bool Clears(int target)
-        {
-            var defender = enemy[target];
-            var swings = taunts.Where(a => a.Target == target).GroupBy(a => a.Source).Select(g => Attacker(g.First())).ToArray();
-            if (swings.Length == 0) return false;
-            if (!defender.DivineShield && swings.Any(c => Tagged(c, GameTag.POISONOUS))) return true;
-            var damage = swings.Select(c => (long)c.Attack * AttacksLeft(c)).OrderBy(x => x).ToArray();
-            long total = damage.Sum();
-            return defender.DivineShield ? damage.Length >= 2 && total - damage[0] >= defender.Health : total >= defender.Health;
-        }
-        return taunts.Where(a => !Dies(Attacker(a), enemy[a.Target]) || Clears(a.Target))
-            .OrderBy(a => Dies(Attacker(a), enemy[a.Target]) ? 1 : 0).ThenByDescending(a => Attacker(a).Attack)
-            .ThenBy(a => enemy[a.Target].Health).ThenBy(a => a.Source).ThenBy(a => a.Target).FirstOrDefault();
+        return job.Result;
     }
 
     // Obvious mana: untargeted minions without Choose One/Discover or a carried card (rightmost slot), then an untargeted
