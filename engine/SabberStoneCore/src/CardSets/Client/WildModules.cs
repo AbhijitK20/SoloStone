@@ -99,6 +99,9 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.Dragons.DragonsModules.Apply(register);
             Sets.Wild.WildQuickWinsCards.Apply(register);
             Sets.Wild.BarrensBattlecriesCards.Apply(register);
+            Sets.Wild.Barrens.BarrensNeutralCards.Apply(register);
+            Sets.Wild.Barrens.BarrensClassCardsA.Apply(register);
+            Sets.Wild.Barrens.BarrensClassCardsB.Apply(register);
             Sets.Wild.StormwindLowRiskCards.Apply(register);
             Sets.Wild.CastleNathriaLowRiskCards.Apply(register);
             Sets.Wild.ThroneOfTheTidesDredge.Apply(register);

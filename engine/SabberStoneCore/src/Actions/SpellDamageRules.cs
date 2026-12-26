@@ -22,9 +22,19 @@ namespace SabberStoneCore.Actions
         public static bool PreventsHealing(ICharacter target) => target is Hero
             && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false);
 
-        public static int Bonus(IPlayable source) => source is Spell spell
-            ? DamageArithmetic.Double(DamageArithmetic.Add(source.Controller.CurrentSpellPower, source[GameTag.SPELLPOWER]), spell.ReceveivesDoubleSpellDamage ? 1 : 0)
-            : source.Controller.CurrentSpellPower;
+        public static int Bonus(IPlayable source)
+        {
+            if (!(source is Spell spell)) return source.Controller.CurrentSpellPower;
+            int bonus = DamageArithmetic.Add(source.Controller.CurrentSpellPower, source[GameTag.SPELLPOWER]);
+            if (spell.Card[GameTag.SPELL_SCHOOL] == 4)
+                bonus = DamageArithmetic.Add(bonus, NatureSpellPower(source.Controller));
+            return DamageArithmetic.Double(bonus, spell.ReceveivesDoubleSpellDamage ? 1 : 0);
+        }
+
+        // Bru'kan (BAR_048): Nature Spell Damage +3 while interactable and unsilenced.
+        private static int NatureSpellPower(Controller controller) =>
+            3 * controller.BoardZone.CountInteractable(m =>
+                !m.IsDead && !m.IsSilenced && m.Card.Id == "BAR_048");
         public static int Amount(IPlayable source, int amount) => DamageArithmetic.Double(DamageArithmetic.Add(amount, Bonus(source)),
             source.Controller.ControllerAuraEffects[GameTag.SPELLPOWER_DOUBLE]);
 

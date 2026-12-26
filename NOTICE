@@ -91,6 +91,18 @@ KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers fr
 SoloStone contributors adapted these helpers to native SoloStone APIs (PoweredUp.IsMet, Generic.AddHandPhaseAt,
 Generic.ChangeEntityBlock, and non-serialized Game.FiringSecrets). Files inside engine/ are licensed under AGPL-3.0.
 
+Forged in the Barrens + Wailing Caverns card implementations in engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Barrens/
+reference rule logic from OpenHS-Server (AGPL-3.0):
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Taken from:  commit 0907834, specifically:
+               HsServer/BarrensCardsGenHs.cs
+               HsServer/CurrentCoreCardsGen.cs
+
+SoloStone contributors wrote native SoloStone engine implementations using FrenzyRules, SigilRules, DormantRules,
+PayloadRules, CostRules, BoardZone.Interactable, and DecisionBattlecryTask/DecisionSpellTask. Files inside engine/
+are licensed under AGPL-3.0.
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in
