@@ -112,7 +112,10 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
-            WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
+            Sets.Wild.SunkenCity.Apply(register);
+            WildEffectHooks.PoisonousSpells = c =>
+                Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells(c)
+                || Sets.Wild.SunkenCity.HasPoisonousSpells(c);
         }
     }
 }

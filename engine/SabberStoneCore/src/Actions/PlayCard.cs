@@ -477,6 +477,13 @@ namespace SabberStoneCore.Actions
 					OnPlayTrigger.Invoke(game, minion);
 				}
 
+                if (playedFromHand && CardSets.Client.Sets.Wild.SunkenCity.TryCounterPlayedMinion(c, minion))
+                {
+                    c.BoardZone.Remove(minion);
+                    c.GraveyardZone.Add(minion);
+                    return true;
+                }
+
                 if (magneticHost != null)
                 {
                     using (game.Resolution.Enter(ResolutionKind.Battlecry))
