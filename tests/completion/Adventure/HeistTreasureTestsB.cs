@@ -170,7 +170,7 @@ internal static class HeistTreasureTestsB
             var handTaunts = handPool.Where(card => card.Type == CardType.MINION && card.Taunt).ToList();
             int bodyIndex = handTaunts.IndexOf(body);
             H.Check(bodyIndex >= 0, "the hand generation pool can select the fixture Colossal Taunt");
-            int seed = Enumerable.Range(1, 10000).First(seed =>
+            int seed = Enumerable.Range(1, 200000).First(seed =>
             {
                 var random = new Util.DeepCloneableRandom(seed);
                 return random.Next(100) < 6 && random.Next(handTaunts.Count) == bodyIndex;
