@@ -55,10 +55,26 @@ namespace SabberStoneCore.Actions
 				}
 			};
 
+		// Forced combat keeps normal attack allowance and events, without letting a swing (whether
+		// executed, rejected, or trigger-canceled) corrupt the controller's turn option counter.
+		internal static bool ForcedAttack(Controller controller, ICharacter attacker, ICharacter defender, bool skipDeathPhase = false)
+		{
+			Game game = controller.Game;
+			EventMetaData context = game.CurrentEventData;
+			int before = controller.NumOptionsPlayedThisTurn;
+			bool accepted = AttackBlock(controller, attacker, defender, true, skipDeathPhase);
+			controller.NumOptionsPlayedThisTurn = before;
+			game.CurrentEventData = context;
+			return accepted;
+		}
+
 		private static bool RunAttackBlock(Controller c, ICharacter source, ICharacter target,
 			bool skipPrePhase, bool skipDeathPhase, bool returnToAction)
 		{
 				Game g = c.Game;
+				if (!IsCombatParticipant(source) || !IsCombatParticipant(target))
+					return false;
+
 				if (skipPrePhase)
 				{
 					if (g.History)
@@ -163,15 +179,13 @@ namespace SabberStoneCore.Actions
 				return true;
 		}
 
-		private static bool HeroLost(Hero hero) =>
-			hero == null || hero.Health <= 0 || hero.ToBeDestroyed
-			|| hero.Zone != null && hero.Zone.Type != Zone.PLAY;
-
-		private static bool CannotContinueAttack(ICharacter source, ICharacter target) =>
-			source.ToBeDestroyed || target.ToBeDestroyed
-			|| source.Zone != null && source.Zone.Type != Zone.PLAY
-			|| target.Zone != null && target.Zone.Type != Zone.PLAY
-			|| HeroLost(source.Controller.Hero) || HeroLost(source.Controller.Opponent.Hero);
+		private static bool IsCombatParticipant(ICharacter character) =>
+			character != null && !character.IsDead && (character switch
+			{
+				Minion minion => minion.Zone == minion.Controller.BoardZone && !minion.Untouchable,
+				Hero hero => hero == hero.Controller.Hero && (hero.Zone == null || hero.Zone.Type == Zone.PLAY),
+				_ => false
+			});
 
 		private static void FollowPhaseCombatant(Game game, ref ICharacter character, GameTag flag, GameTag proposal, bool flagsPublished)
 		{
@@ -262,10 +276,13 @@ namespace SabberStoneCore.Actions
                     FollowPhaseCombatant(g, ref defending, GameTag.DEFENDING, GameTag.PROPOSED_DEFENDER, flagsPublished: false);
                     g.CurrentEventData.EventSource = HeroSwapRules.ResolvePhaseHero(g.CurrentEventData.EventSource);
                     g.CurrentEventData.EventTarget = HeroSwapRules.ResolvePhaseHero(g.CurrentEventData.EventTarget);
-                    var actual = g.CurrentEventData.ForgetfulRedirected ? (ICharacter)g.CurrentEventData.EventTarget : defending;
+                    var targetAfterTriggers = g.CurrentEventData.EventTarget as ICharacter;
+                    var actual = g.CurrentEventData.ForgetfulRedirected ? targetAfterTriggers : defending;
                     // A Secret can kill a Hero while it resolves; combat damage must not run into a game whose
                     // attacker or defender seat already lost (or is losing) its Hero.
-                    if (cancelled || CannotContinueAttack(source, actual))
+                    if (cancelled || !IsCombatParticipant(source) || !IsCombatParticipant(actual)
+                        || (targetAfterTriggers != actual && !IsCombatParticipant(targetAfterTriggers))
+                        || !IsCombatParticipant(source.Controller.Hero) || !IsCombatParticipant(source.Controller.Opponent.Hero))
                     {
                         source.NativeTags[GameTag.ATTACKING] = 0;
                         defending.NativeTags[GameTag.DEFENDING] = 0;
@@ -304,13 +321,21 @@ namespace SabberStoneCore.Actions
 				game.ProcessTasks();
 				game.TaskQueue.EndEvent();
 
-				var beforeTargetTriggers = source;
-				var target = HeroSwapRules.ResolvePhaseHero((ICharacter)game.CurrentEventData.EventTarget);
+				var originalTarget = (ICharacter)game.CurrentEventData.EventTarget;
+				var target = HeroSwapRules.ResolvePhaseHero(originalTarget);
+				bool targetPhaseSwapped = target != originalTarget;
 				FollowPhaseCombatant(game, ref source, GameTag.ATTACKING, GameTag.PROPOSED_ATTACKER, flagsPublished: true);
 				game.CurrentEventData.EventSource = HeroSwapRules.ResolvePhaseHero(game.CurrentEventData.EventSource);
-				bool phaseChanged = source != beforeTargetTriggers || target != game.CurrentEventData.EventTarget;
 				game.CurrentEventData.EventTarget = target;
-				if (defending != target)
+				if (!IsCombatParticipant(source) || !IsCombatParticipant(target)
+					|| !IsCombatParticipant(source.Controller.Hero) || !IsCombatParticipant(source.Controller.Opponent.Hero))
+				{
+					source.IsAttacking = false;
+					if (publishedDefender != defending) defending.NativeTags[GameTag.DEFENDING] = 0;
+					publishedDefender.IsDefending = false;
+					return false;
+				}
+				if ((game.CurrentEventData.ForgetfulRedirected || targetPhaseSwapped) && defending != target)
 				{
 					defending.NativeTags[GameTag.DEFENDING] = 0;
 					target.NativeTags[GameTag.DEFENDING] = 1;
@@ -322,12 +347,6 @@ namespace SabberStoneCore.Actions
 					game.ProposedDefender = target.Id;
 					if (game.History)
 						game.PowerHistory.Add(PowerHistoryBuilder.TagChange(target.Id, GameTag.DEFENDING, 1));
-				}
-				if (phaseChanged && CannotContinueAttack(source, target))
-				{
-					source.IsAttacking = false;
-					target.IsDefending = false;
-					return false;
 				}
 				var minion = source as Minion;
                 game.Facts.BeginCombat(source, target);
