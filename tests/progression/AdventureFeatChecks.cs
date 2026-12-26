@@ -929,6 +929,127 @@ internal static class AdventureFeatChecks
                 && snap.TombsOfTerrorFeatUnlocks.Any(r => r.Id == TombsOfTerrorAchievements.ExplorerFeat("DRUID")),
                 "Multi-class win sum exceeding int.MaxValue upgrades cleanly without OverflowException");
         }
+
+        // 13) Corrupt negative pack count must be rejected by ValidateV14 rather than masked by legacy backfill.
+        string corruptPackPath = Path.Combine(root, "v30-corrupt-negative-pack.xml");
+        LocalProfileData corruptPack;
+        using (var profile = new LocalProfile(corruptPackPath))
+            corruptPack = profile.FeatsSnapshot();
+        corruptPack.Version = 30;
+        corruptPack.UnopenedPacks.Add(new LocalPackCount { PackType = "LOOTAPALOOZA", Count = -1 });
+        corruptPack.DungeonRunFeatUnlocks = new() {
+            new LocalDungeonRunFeatUnlock { Id = "dungeon-run-clear-mage", UnlockedUtc = utc, Shown = true }
+        };
+        Write(corruptPackPath, corruptPack);
+        bool rejected = false;
+        try { using var _ = new LocalProfile(corruptPackPath); }
+        catch (InvalidOperationException) { rejected = true; }
+        Check(rejected, "V30 negative pack count is still rejected instead of masked to 0 by legacy backfill");
+
+        // 14) 3 clean + 7 debug Reno clears on 1 chapter (latest run debug, no Finale) preserve 3 clean clears.
+        string mixedRenoPath = Path.Combine(root, "v30-tombs-mixed-reno.xml");
+        LocalProfileData mixedReno;
+        using (var profile = new LocalProfile(mixedRenoPath))
+            mixedReno = profile.FeatsSnapshot();
+        mixedReno.Version = 30;
+        mixedReno.Runs.Add(new LocalRunSlot {
+            Definition = TombsOfTerrorAchievements.Mode,
+            Difficulty = RunDifficulty.Normal,
+            Wins = new() { new LocalRunClassWins { Class = "MAGE", Runs = 10, DebugRuns = 7, Bosses = 80 } },
+            Counters = new() { new LocalRunCounter { HeroId = "ULDA_Reno", CounterId = "chapter-clears", Value = 10 } },
+            ChapterProgress = new() {
+                new LocalRunChapterProgress {
+                    ChapterId = "lost-city", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Reno", HeroPowerId = "ULDA_Reno_HP1" } }
+                }
+            },
+            Run = new LocalRunRecord {
+                DefinitionVersion = 1, Status = "Won",
+                Class = "MAGE", Hero = "ULDA_Reno", ChapterId = "lost-city", DebugRun = true,
+                BossesDefeated = 1, BossesFought = new() { "ulda-boss-39h" }, Defeated = new() { "ulda-boss-39h" }
+            }
+        });
+        Write(mixedRenoPath, mixedReno);
+        using (var upgraded = new LocalProfile(mixedRenoPath))
+        {
+            var snap = upgraded.FeatsSnapshot();
+            var earned = snap.TombsOfTerrorFeatUnlocks.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            var tombsNormal = snap.Runs.Single(s => s.Definition == TombsOfTerrorAchievements.Mode);
+            Check(LocalProfile.TombsExplorerClears(tombsNormal, null, "ULDA_Reno") == 3
+                && earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("MAGE"))
+                && earned.Contains(TombsOfTerrorAchievements.ThreeClears),
+                "3 clean + 7 debug Reno clears on 1 chapter preserve 3 clean clears, Reno, and ThreeClears");
+        }
+
+        // 15) Clean Finale + 1 retained debug Reno win preserves Tekahn while keeping Reno and lord-vesh blocked.
+        string cleanFinaleDebugRenoPath = Path.Combine(root, "v30-tombs-clean-finale-debug-reno.xml");
+        LocalProfileData cleanFinaleDebugReno;
+        using (var profile = new LocalProfile(cleanFinaleDebugRenoPath))
+            cleanFinaleDebugReno = profile.FeatsSnapshot();
+        cleanFinaleDebugReno.Version = 30;
+        cleanFinaleDebugReno.Runs.Add(new LocalRunSlot {
+            Definition = TombsOfTerrorAchievements.Mode,
+            Difficulty = RunDifficulty.Normal,
+            Wins = new() { new LocalRunClassWins { Class = "MAGE", Runs = 2, DebugRuns = 1, Bosses = 9 } },
+            Counters = new() { new LocalRunCounter { HeroId = "ULDA_Reno", CounterId = "chapter-clears", Value = 1 } },
+            ChapterProgress = new() {
+                new LocalRunChapterProgress {
+                    ChapterId = TombsOfTerrorAchievements.FinaleChapter, Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Explorers" } }
+                },
+                new LocalRunChapterProgress {
+                    ChapterId = "lost-city", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Reno", HeroPowerId = "ULDA_Reno_HP1" } }
+                }
+            },
+            Run = new LocalRunRecord {
+                DefinitionVersion = 1, Status = "Won",
+                Class = "MAGE", Hero = "ULDA_Reno", ChapterId = "lost-city", DebugRun = true,
+                BossesDefeated = 1, BossesFought = new() { "ulda-boss-39h" }, Defeated = new() { "ulda-boss-39h" }
+            }
+        });
+        Write(cleanFinaleDebugRenoPath, cleanFinaleDebugReno);
+        using (var upgraded = new LocalProfile(cleanFinaleDebugRenoPath))
+        {
+            var snap = upgraded.FeatsSnapshot();
+            var earned = snap.TombsOfTerrorFeatUnlocks.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            var tombsNormal = snap.Runs.Single(s => s.Definition == TombsOfTerrorAchievements.Mode);
+            Check(earned.Contains("tombs-of-terror-finale-tekahn") && upgraded.OwnsHeroSkin("ULDA_BOSS_67h"),
+                "Clean Finale + retained debug Reno win preserves Tekahn");
+            Check(!earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("MAGE"))
+                && !earned.Contains("tombs-of-terror-lord-vesh")
+                && LocalProfile.TombsExplorerClears(tombsNormal, null, "ULDA_Reno") == 0,
+                "Clean Finale + retained debug Reno win keeps Reno and lord-vesh blocked");
+        }
+
+        // 16) Dalaran cross-difficulty clears clamp instead of wrapping int.MaxValue + 1 negative.
+        string dalaranOverflowPath = Path.Combine(root, "v30-dalaran-cross-difficulty-overflow.xml");
+        LocalProfileData dalaranOverflow;
+        using (var profile = new LocalProfile(dalaranOverflowPath))
+            dalaranOverflow = profile.FeatsSnapshot();
+        dalaranOverflow.Version = 30;
+        dalaranOverflow.Runs.Add(new LocalRunSlot {
+            Definition = DalaranHeistAchievements.Mode,
+            Difficulty = RunDifficulty.Normal,
+            Wins = new() { new LocalRunClassWins { Class = "MAGE", Runs = int.MaxValue, DebugRuns = 0, Bosses = int.MaxValue } }
+        });
+        dalaranOverflow.Runs.Add(new LocalRunSlot {
+            Definition = DalaranHeistAchievements.Mode,
+            Difficulty = RunDifficulty.Heroic,
+            Wins = new() { new LocalRunClassWins { Class = "MAGE", Runs = 1, DebugRuns = 0, Bosses = 8 } }
+        });
+        Write(dalaranOverflowPath, dalaranOverflow);
+        using (var upgraded = new LocalProfile(dalaranOverflowPath))
+        {
+            var snap = upgraded.FeatsSnapshot();
+            var normal = snap.Runs.Single(s => s.Definition == DalaranHeistAchievements.Mode && s.Difficulty == RunDifficulty.Normal);
+            var heroic = snap.Runs.Single(s => s.Definition == DalaranHeistAchievements.Mode && s.Difficulty == RunDifficulty.Heroic);
+            var earned = snap.DalaranHeistFeatUnlocks.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            Check(DalaranHeistAchievements.Clears(normal, heroic, "MAGE") == int.MaxValue
+                && earned.Contains(DalaranHeistAchievements.HeroFeat("MAGE"))
+                && earned.Contains(DalaranHeistAchievements.ThreeClears),
+                "Dalaran cross-difficulty clears clamp at int.MaxValue and unlock Mage + ThreeClears");
+        }
     }
 
     private static void CoopChecks(string root)

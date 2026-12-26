@@ -189,7 +189,8 @@ internal static class SoloBrawlAchievements
         yield return (ThreeClears, "Solo Brawls: Back for More", "Clear the same Solo Brawl run three times.", 25);
     }
 
-    internal static int Clears(LocalRunSlot slot) => slot?.Wins.Sum(wins => wins.Runs - wins.DebugRuns) ?? 0;
+    internal static int Clears(LocalRunSlot slot) =>
+        (int)Math.Min(int.MaxValue, slot?.Wins?.Sum(wins => wins == null ? 0L : Math.Max(0L, (long)wins.Runs - Math.Max(0L, wins.DebugRuns))) ?? 0L);
 }
 
 internal static class DalaranHeistAchievements
@@ -267,7 +268,9 @@ internal static class DalaranHeistAchievements
     }
 
     internal static int Clears(LocalRunSlot normal, LocalRunSlot heroic, string cls) =>
-        DungeonRunAchievements.Clears(normal, cls) + DungeonRunAchievements.Clears(heroic, cls);
+        (int)Math.Min(int.MaxValue,
+            Math.Max(0L, (long)DungeonRunAchievements.Clears(normal, cls))
+            + Math.Max(0L, (long)DungeonRunAchievements.Clears(heroic, cls)));
 }
 
 internal static class TombsOfTerrorAchievements
