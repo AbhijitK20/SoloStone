@@ -519,31 +519,35 @@ internal static class NativeCoopMode
         if (OwnsEndScreen) showXPBar = false;
     }
 
+    private static bool TrySettleCoopWin(bool victory)
+    {
+        if (!victory || Current == null) return false;
+        string matchId = ClientBridge.CurrentMatch?.MatchId;
+        if (matchId == null || matchId == settledCoopMatchId) return false;
+        try
+        {
+            var profile = NativeUIProbe.RewardProfile;
+            if (profile == null) return false;
+            profile.RecordCoopWin(Current.Id, ClientBridge.CurrentMatch?.DebugScenario != null);
+            settledCoopMatchId = matchId;
+            NativeCrafting.RefreshProfileDust(profile);
+            NativeUIProbe.RefreshCosmetics(notifyPetXp: false);
+            return true;
+        }
+        catch (Exception error)
+        {
+            log?.LogWarning("COOP feat settlement failed: " + error.GetBaseException().Message);
+            return false;
+        }
+    }
+
     // The client's end screen never registers its continue offline: a click goes back to the home screen. It takes clicks
     // once the banner is up, as the client's own continue does (or after a while, should the banner never come).
     private static void EndScreenShown(EndGameScreen __instance)
     {
         if (!InCoopMatch || __instance?.m_hitbox == null) return;
         resultScreen = __instance;
-        if (__instance is VictoryScreen && Current != null)
-        {
-            string matchId = ClientBridge.CurrentMatch?.MatchId;
-            if (matchId != null && matchId != settledCoopMatchId)
-            {
-                try
-                {
-                    var profile = NativeUIProbe.RewardProfile;
-                    if (profile != null)
-                    {
-                        profile.RecordCoopWin(Current.Id, ClientBridge.CurrentMatch?.DebugScenario != null);
-                        settledCoopMatchId = matchId;
-                        NativeCrafting.RefreshProfileDust(profile);
-                        NativeUIProbe.RefreshCosmetics(notifyPetXp: false);
-                    }
-                }
-                catch (Exception error) { log?.LogWarning("COOP feat settlement failed: " + error.GetBaseException().Message); }
-            }
-        }
+        TrySettleCoopWin(__instance is VictoryScreen);
         float shownAt = UnityEngine.Time.realtimeSinceStartup;
         var bannerShown = AccessTools.Field(typeof(EndGameScreen), "m_haveShownTwoScoop");
         __instance.m_hitbox.AddEventListener(UIEventType.RELEASE, _ => {
@@ -560,6 +564,7 @@ internal static class NativeCoopMode
         if (ReferenceEquals(departingScreen, __instance)) return false;
         if (!InCoopMatch || !ReferenceEquals(resultScreen, __instance)) return true;
         departingScreen = __instance;
+        TrySettleCoopWin(__instance is VictoryScreen);
         ClientBridge.LeaveHotSeat(owner);
         log?.LogInfo("COOP end screen continued: modes");
         // No ladder result to present: the match is done (as a run fight's end, NativeRunModes). Back to the Modes

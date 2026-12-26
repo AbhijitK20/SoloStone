@@ -490,6 +490,159 @@ internal static class AdventureFeatChecks
                 && reloaded.PackInventory.Where(p => p.PackType == "WILD").Sum(p => p.Count) == 2,
                 "Reloading upgraded V31 save does not double-grant legacy consumables");
         }
+
+        // 3) V30 Tombs mixed-class save: 3 clean Elise clears + 1 debug Reno clear preserve Elise progress and block Reno.
+        string tombsMixedPath = Path.Combine(root, "v30-tombs-mixed-class.xml");
+        LocalProfileData tombsMixed;
+        using (var profile = new LocalProfile(tombsMixedPath))
+            tombsMixed = profile.FeatsSnapshot();
+        tombsMixed.Version = 30;
+        tombsMixed.Runs.Add(new LocalRunSlot {
+            Definition = TombsOfTerrorAchievements.Mode,
+            Difficulty = RunDifficulty.Normal,
+            Wins = new() {
+                new LocalRunClassWins { Class = "DRUID", Runs = 3, DebugRuns = 0, Bosses = 24 },
+                new LocalRunClassWins { Class = "MAGE", Runs = 1, DebugRuns = 1, Bosses = 8 }
+            },
+            Counters = new() {
+                new LocalRunCounter { HeroId = "ULDA_Elise", CounterId = "chapter-clears", Value = 3 },
+                new LocalRunCounter { HeroId = "ULDA_Reno", CounterId = "chapter-clears", Value = 1 }
+            },
+            ChapterProgress = new() {
+                new LocalRunChapterProgress {
+                    ChapterId = "lost-city", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Elise" } }
+                },
+                new LocalRunChapterProgress {
+                    ChapterId = "scorching-dunes", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Elise" } }
+                },
+                new LocalRunChapterProgress {
+                    ChapterId = "tomb-of-the-watcher", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Elise" } }
+                },
+                new LocalRunChapterProgress {
+                    ChapterId = "halls-of-origination", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Reno" } }
+                }
+            },
+            Run = new LocalRunRecord {
+                DefinitionVersion = 1, Status = "Won",
+                Class = "MAGE", Hero = "ULDA_Reno", ChapterId = "halls-of-origination", DebugRun = true,
+                BossesDefeated = 1, BossesFought = new() { "ulda-boss-40h" }, Defeated = new() { "ulda-boss-40h" }
+            }
+        });
+        Write(tombsMixedPath, tombsMixed);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            using var upgraded = new LocalProfile(tombsMixedPath);
+            var earned = upgraded.FeatsSnapshot().TombsOfTerrorFeatUnlocks.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            var tombsNormal = upgraded.FeatsSnapshot().Runs.Single(s => s.Definition == TombsOfTerrorAchievements.Mode);
+            Check(earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("DRUID"))
+                && earned.Contains(TombsOfTerrorAchievements.ThreeClears)
+                && earned.Contains("tombs-of-terror-lord-vesh")
+                && earned.Contains("tombs-of-terror-lord-kzrath")
+                && earned.Contains("tombs-of-terror-lord-xatma")
+                && LocalProfile.TombsExplorerClears(tombsNormal, null, "ULDA_Elise") == 3
+                && upgraded.OwnsHeroSkin("ULDA_Elise"),
+                "V30 Tombs mixed-class migration preserves clean Elise clears, ThreeClears, and Lords 1-3 (pass " + pass + ")");
+            Check(!earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("MAGE"))
+                && !earned.Contains("tombs-of-terror-lord-icarax")
+                && LocalProfile.TombsExplorerClears(tombsNormal, null, "ULDA_Reno") == 0
+                && !upgraded.OwnsHeroSkin("ULDA_Reno"),
+                "V30 Tombs mixed-class migration keeps debug Reno and Lord 4 blocked (pass " + pass + ")");
+        }
+
+        // 4) V30 Dalaran mixed-class save: clean Mage bank clear preserved while debug Warrior violet-hold clear blocked.
+        string dalaranMixedPath = Path.Combine(root, "v30-dalaran-mixed-class.xml");
+        LocalProfileData dalaranMixed;
+        using (var profile = new LocalProfile(dalaranMixedPath))
+            dalaranMixed = profile.FeatsSnapshot();
+        dalaranMixed.Version = 30;
+        dalaranMixed.Runs.Add(new LocalRunSlot {
+            Definition = DalaranHeistAchievements.Mode,
+            Difficulty = RunDifficulty.Normal,
+            Wins = new() {
+                new LocalRunClassWins { Class = "MAGE", Runs = 1, DebugRuns = 0, Bosses = 8 },
+                new LocalRunClassWins { Class = "WARRIOR", Runs = 1, DebugRuns = 1, Bosses = 8 }
+            },
+            ChapterProgress = new() {
+                new LocalRunChapterProgress {
+                    ChapterId = "dalaran-bank", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "DALA_Rakanishu" } }
+                },
+                new LocalRunChapterProgress {
+                    ChapterId = "violet-hold", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "DALA_Chu" } }
+                }
+            },
+            Run = new LocalRunRecord {
+                DefinitionVersion = 1, Status = "Won",
+                Class = "WARRIOR", Hero = "DALA_Chu", ChapterId = "violet-hold", DebugRun = true,
+                BossesDefeated = 1, BossesFought = new() { "dala-boss-1h" }, Defeated = new() { "dala-boss-1h" }
+            }
+        });
+        Write(dalaranMixedPath, dalaranMixed);
+        using (var upgraded = new LocalProfile(dalaranMixedPath))
+        {
+            var earned = upgraded.FeatsSnapshot().DalaranHeistFeatUnlocks.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            Check(earned.Contains(DalaranHeistAchievements.ChapterFeat("dalaran-bank"))
+                && earned.Contains(DalaranHeistAchievements.HeroFeat("MAGE"))
+                && upgraded.OwnsHeroSkin("DALA_Rakanishu"),
+                "V30 Dalaran mixed-class migration preserves clean Mage and dalaran-bank feats");
+            Check(!earned.Contains(DalaranHeistAchievements.ChapterFeat("violet-hold"))
+                && !earned.Contains(DalaranHeistAchievements.HeroFeat("WARRIOR"))
+                && !upgraded.OwnsHeroSkin("DALA_Chu"),
+                "V30 Dalaran mixed-class migration keeps debug Warrior and violet-hold feats blocked");
+        }
+
+        // 5) V30 boundary balances saturate cleanly without exceeding validation caps or overflowing.
+        string capPath = Path.Combine(root, "v30-boundary-cap.xml");
+        LocalProfileData atCap;
+        using (var profile = new LocalProfile(capPath))
+            atCap = profile.FeatsSnapshot();
+        atCap.Version = 30;
+        atCap.GoldBalance = int.MaxValue - 10;
+        atCap.DustBalance = long.MaxValue - 10;
+        atCap.UnopenedPacks.Clear();
+        atCap.UnopenedPacks.Add(new LocalPackCount { PackType = FairPackRules.Standard, Count = 1000000 });
+        atCap.DungeonRunFeatUnlocks = new() {
+            new LocalDungeonRunFeatUnlock { Id = "dungeon-run-clear-mage", UnlockedUtc = utc, Shown = true },
+            new LocalDungeonRunFeatUnlock { Id = "dungeon-run-boss-the-darkness", UnlockedUtc = utc, Shown = true }
+        };
+        atCap.MonsterHuntFeatUnlocks = new() {
+            new LocalMonsterHuntFeatUnlock { Id = "monster-hunt-all-heroes", UnlockedUtc = utc, Shown = true }
+        };
+        Write(capPath, atCap);
+        using (var upgraded = new LocalProfile(capPath))
+            Check(upgraded.StoredGoldBalance == int.MaxValue
+                && upgraded.DustBalance == long.MaxValue
+                && upgraded.PackInventory.Sum(p => (long)p.Count) == 1000000,
+                "V30 boundary upgrade at 1,000,000 packs saturates gold/dust/packs without failing validation");
+        using (var reloaded = new LocalProfile(capPath))
+            Check(reloaded.StoredGoldBalance == int.MaxValue
+                && reloaded.DustBalance == long.MaxValue
+                && reloaded.PackInventory.Sum(p => (long)p.Count) == 1000000,
+                "Reloading saturated V31 boundary save succeeds");
+
+        string nearCapPath = Path.Combine(root, "v30-boundary-near-cap.xml");
+        LocalProfileData nearCap;
+        using (var profile = new LocalProfile(nearCapPath))
+            nearCap = profile.FeatsSnapshot();
+        nearCap.Version = 30;
+        nearCap.UnopenedPacks.Clear();
+        nearCap.UnopenedPacks.Add(new LocalPackCount { PackType = FairPackRules.Standard, Count = 999999 });
+        nearCap.DungeonRunFeatUnlocks = new() {
+            new LocalDungeonRunFeatUnlock { Id = "dungeon-run-clear-mage", UnlockedUtc = utc, Shown = true }
+        };
+        nearCap.MonsterHuntFeatUnlocks = new() {
+            new LocalMonsterHuntFeatUnlock { Id = "monster-hunt-all-heroes", UnlockedUtc = utc, Shown = true }
+        };
+        Write(nearCapPath, nearCap);
+        using (var upgraded = new LocalProfile(nearCapPath))
+            Check(upgraded.PackInventory.Sum(p => (long)p.Count) == 1000000
+                && upgraded.PackInventory.Where(p => p.PackType == "LOOTAPALOOZA").Sum(p => p.Count) == 1,
+                "V30 upgrade at 999,999 packs grants exactly 1 pack to reach 1,000,000");
     }
 
     private static void CoopChecks(string root)
