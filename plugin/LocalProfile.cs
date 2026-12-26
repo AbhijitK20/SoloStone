@@ -735,6 +735,7 @@ public sealed partial class LocalProfile : IDisposable
     // V26 (#638): League Revival persists TB_LEAGUE_REVIVAL_Elise ownership and favourites, which V25 rejects.
     // V27: difficulty slots, typed chapter progress, deck slots, and tavern/checkpoint fields.
     private const int RunLayoutVersion = 27;
+    private const int AdventureFeatsVersion = 31;
     // V28: Wild expansion packs persist per-expansion unopened packs and counters, which a V27 build cannot read;
     // every V27 save upgrades with a .v27.bak backup.
     // V29: Monster Hunt clear/Final Challenge feats persist hunter/Hagatha hero skin ownership and favourites, which
@@ -1021,6 +1022,11 @@ public sealed partial class LocalProfile : IDisposable
                 bool adventureCosmeticsBackfilled = BackfillAdventureFeatCosmetics(loaded);
                 bool classicLegendBackRestored = RestoreClassicLegendCardBack(loaded);
                 if (fromVersion < RunLayoutVersion) MigrateRunLayout(loaded);
+                if (fromVersion < AdventureFeatsVersion)
+                {
+                    MigrateRunDebugProvenance(loaded);
+                    BackfillLegacyAdventureConsumables(loaded);
+                }
                 ValidateV14(loaded, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
                 if (upgrade && !snapshot) {
                     EnsureBackup(File.ReadAllBytes(this.path), fromVersion);

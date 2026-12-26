@@ -530,13 +530,13 @@ internal static class NativeCoopMode
             string matchId = ClientBridge.CurrentMatch?.MatchId;
             if (matchId != null && matchId != settledCoopMatchId)
             {
-                settledCoopMatchId = matchId;
                 try
                 {
                     var profile = NativeUIProbe.RewardProfile;
                     if (profile != null)
                     {
                         profile.RecordCoopWin(Current.Id, ClientBridge.CurrentMatch?.DebugScenario != null);
+                        settledCoopMatchId = matchId;
                         NativeCrafting.RefreshProfileDust(profile);
                         NativeUIProbe.RefreshCosmetics(notifyPetXp: false);
                     }

@@ -14,8 +14,9 @@ internal static class AdventureFeatChecks
         DalaranHeistLiveChecks(root);
         TombsOfTerrorChecks(root);
         TombsOfTerrorLiveChecks(root);
+        LegacyV30MigrationChecks(root);
         CoopChecks(root);
-        Console.WriteLine("PASS Adventure & Co-op feats: Dalaran Heist (20), Tombs of Terror (16), Couch Co-op (1), rewards, skins, backs, debug exclusions, tie/escape rules, toasts, and paused hiding");
+        Console.WriteLine("PASS Adventure & Co-op feats: Dalaran Heist (20), Tombs of Terror (16), Couch Co-op (1), V30 migration, rewards, skins, backs, debug exclusions, tie/escape rules, toasts, and paused hiding");
     }
 
     private static void RewardTextChecks()
@@ -401,6 +402,94 @@ internal static class AdventureFeatChecks
                 && profile.FeatsSnapshot().TombsOfTerrorFeatUnlocks.Count == 1,
                 "Paused Tombs of Terror hides feats while retaining saved rows");
         });
+    }
+
+    private static void LegacyV30MigrationChecks(string root)
+    {
+        var serializer = new XmlSerializer(typeof(LocalProfileData));
+        void Write(string path, LocalProfileData data) { using var stream = File.Create(path); serializer.Serialize(stream, data); }
+
+        // 1) V30 mixed debug + clean save lacks DebugCleared/DebugClear/DebugValue; V31 migration must not promote debug history.
+        string mixedPath = Path.Combine(root, "v30-mixed-migration.xml");
+        LocalProfileData mixed;
+        using (var profile = new LocalProfile(mixedPath))
+            mixed = profile.FeatsSnapshot();
+        mixed.Version = 30;
+        mixed.Runs.Add(new LocalRunSlot {
+            Definition = TombsOfTerrorAchievements.Mode,
+            Difficulty = RunDifficulty.Normal,
+            Wins = new() { new LocalRunClassWins { Class = "MAGE", Runs = 2, DebugRuns = 1, Bosses = 9 } },
+            Counters = new() { new LocalRunCounter { HeroId = "ULDA_Reno", CounterId = "chapter-clears", Value = 3 } },
+            ChapterProgress = new() {
+                new LocalRunChapterProgress {
+                    ChapterId = "lost-city", Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Reno" } }
+                },
+                new LocalRunChapterProgress {
+                    ChapterId = TombsOfTerrorAchievements.FinaleChapter, Cleared = true,
+                    ClearLoadouts = new() { new LocalRunClearLoadout { HeroId = "ULDA_Explorers" } }
+                }
+            },
+            Run = new LocalRunRecord {
+                DefinitionVersion = 1, Status = "Won",
+                Class = "MAGE", Hero = "ULDA_Explorers", ChapterId = TombsOfTerrorAchievements.FinaleChapter, DebugRun = false,
+                BossesDefeated = 1, BossesFought = new() { "ulda-boss-67h" }, Defeated = new() { "ulda-boss-67h" }
+            }
+        });
+        Write(mixedPath, mixed);
+        using (var upgraded = new LocalProfile(mixedPath))
+        {
+            var earned = upgraded.FeatsSnapshot().TombsOfTerrorFeatUnlocks.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            Check(earned.Contains("tombs-of-terror-finale-tekahn") && upgraded.OwnsHeroSkin("ULDA_BOSS_67h"),
+                "V30 mixed migration preserves proven clean Finale clear (Tekahn)");
+            Check(!earned.Contains("tombs-of-terror-lord-vesh")
+                && !earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("MAGE"))
+                && !earned.Contains(TombsOfTerrorAchievements.ThreeClears)
+                && !upgraded.OwnsHeroSkin("ULDA_Reno"),
+                "V30 mixed migration marks ambiguous historical chapter/loadout/counter progress as debug");
+            var tombsNormal = upgraded.FeatsSnapshot().Runs.Single(s => s.Definition == TombsOfTerrorAchievements.Mode);
+            Check(LocalProfile.TombsExplorerClears(tombsNormal, null, "ULDA_Reno") == 0,
+                "V30 mixed migration keeps ambiguous Reno chapter-clears at 0");
+        }
+
+        // 2) V30 pre-existing Dungeon Run / Monster Hunt / Solo Brawl unlocks receive consumable rewards exactly once on upgrade.
+        string legacyPath = Path.Combine(root, "v30-consumables-backfill.xml");
+        LocalProfileData legacy;
+        using (var profile = new LocalProfile(legacyPath))
+            legacy = profile.FeatsSnapshot();
+        legacy.Version = 30;
+        legacy.GoldBalance = 0;
+        legacy.DustBalance = 0;
+        legacy.UnopenedPacks.Clear();
+        string utc = "2026-12-20T00:00:00.0000000Z";
+        legacy.DungeonRunFeatUnlocks = new() {
+            new LocalDungeonRunFeatUnlock { Id = "dungeon-run-clear-mage", UnlockedUtc = utc, Shown = true },
+            new LocalDungeonRunFeatUnlock { Id = "dungeon-run-boss-the-darkness", UnlockedUtc = utc, Shown = true }
+        };
+        legacy.MonsterHuntFeatUnlocks = new() {
+            new LocalMonsterHuntFeatUnlock { Id = "monster-hunt-all-heroes", UnlockedUtc = utc, Shown = true }
+        };
+        legacy.SoloBrawlFeatUnlocks = new() {
+            new LocalSoloBrawlFeatUnlock { Id = "solo-brawls-three-clears", UnlockedUtc = utc, Shown = true }
+        };
+        Write(legacyPath, legacy);
+        using (var upgraded = new LocalProfile(legacyPath))
+        {
+            Check(upgraded.StoredGoldBalance == 350 && upgraded.DustBalance == 400
+                && upgraded.PackInventory.Where(p => p.PackType == "LOOTAPALOOZA").Sum(p => p.Count) == 2
+                && upgraded.PackInventory.Where(p => p.PackType == "GILNEAS").Sum(p => p.Count) == 4
+                && upgraded.PackInventory.Where(p => p.PackType == "WILD").Sum(p => p.Count) == 2
+                && upgraded.OwnsHeroSkin("LOOTA_BOSS_49h"),
+                "V30->V31 upgrade grants newly attached gold, dust, packs, and boss skin for existing unlocks");
+        }
+        using (var reloaded = new LocalProfile(legacyPath))
+        {
+            Check(reloaded.StoredGoldBalance == 350 && reloaded.DustBalance == 400
+                && reloaded.PackInventory.Where(p => p.PackType == "LOOTAPALOOZA").Sum(p => p.Count) == 2
+                && reloaded.PackInventory.Where(p => p.PackType == "GILNEAS").Sum(p => p.Count) == 4
+                && reloaded.PackInventory.Where(p => p.PackType == "WILD").Sum(p => p.Count) == 2,
+                "Reloading upgraded V31 save does not double-grant legacy consumables");
+        }
     }
 
     private static void CoopChecks(string root)

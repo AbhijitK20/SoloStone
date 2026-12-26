@@ -319,6 +319,74 @@ public sealed partial class LocalProfile
         if (reward.HeroSkinId != null) GrantHeroSkin(next, reward.HeroSkinId);
     }
 
+    // V27-V30 saves lack per-chapter, per-loadout, and per-counter debug markers; when a slot recorded any debug run,
+    // conservatively mark historical progress as debug unless proven by a clean retained won run.
+    private static void MigrateRunDebugProvenance(LocalProfileData profile)
+    {
+        if (profile?.Runs == null) return;
+        foreach (var slot in profile.Runs)
+        {
+            if (slot == null || (slot.Definition != DalaranHeistAchievements.Mode && slot.Definition != TombsOfTerrorAchievements.Mode))
+                continue;
+            int debugRuns = slot.Wins?.Sum(w => w == null ? 0 : Math.Max(0, w.DebugRuns)) ?? 0;
+            if (debugRuns == 0) continue;
+            var cleanRun = slot.Run != null && !slot.Run.DebugRun && slot.Run.Status == "Won" ? slot.Run : null;
+            bool cleanNonFinale = cleanRun != null
+                && (slot.Definition != TombsOfTerrorAchievements.Mode || cleanRun.ChapterId != TombsOfTerrorAchievements.FinaleChapter);
+            if (slot.ChapterProgress != null)
+            {
+                foreach (var row in slot.ChapterProgress)
+                {
+                    if (row == null || !row.Cleared) continue;
+                    bool provenChapter = cleanRun != null && string.Equals(row.ChapterId, cleanRun.ChapterId, StringComparison.Ordinal);
+                    if (!provenChapter) row.DebugCleared = true;
+                    if (row.ClearLoadouts == null) continue;
+                    foreach (var loadout in row.ClearLoadouts)
+                    {
+                        if (loadout == null) continue;
+                        bool provenLoadout = provenChapter
+                            && string.Equals(cleanRun.Hero, loadout.HeroId, StringComparison.Ordinal)
+                            && string.Equals(cleanRun.SelectedHeroPowerId, loadout.HeroPowerId, StringComparison.Ordinal)
+                            && string.Equals(cleanRun.StarterDeckId, loadout.StarterDeckId, StringComparison.Ordinal)
+                            && string.Equals(cleanRun.SignatureTreasureId, loadout.SignatureTreasureId, StringComparison.Ordinal);
+                        if (!provenLoadout) loadout.DebugClear = true;
+                    }
+                }
+            }
+            if (slot.Counters != null)
+            {
+                foreach (var counter in slot.Counters)
+                {
+                    if (counter == null || counter.Value <= 0 || !string.Equals(counter.CounterId, "chapter-clears", StringComparison.Ordinal))
+                        continue;
+                    long proven = cleanNonFinale && string.Equals(counter.HeroId, cleanRun.Hero, StringComparison.Ordinal) ? 1 : 0;
+                    counter.DebugValue = Math.Max(counter.DebugValue, Math.Max(0, counter.Value - proven));
+                }
+            }
+        }
+    }
+
+    // Grants newly attached consumable rewards (gold, dust, packs) once on V27-V30 -> V31 upgrade for feats that were
+    // already unlocked before V31. Cosmetics remain handled by BackfillAdventureFeatCosmetics so paused deferral holds.
+    private static void BackfillLegacyAdventureConsumables(LocalProfileData profile)
+    {
+        if (profile == null) return;
+        void Apply(string featId)
+        {
+            if (featId == null) return;
+            var reward = LocalAchievementCatalog.Get(featId)?.Reward;
+            if (reward == null) return;
+            profile.GoldBalance = checked(profile.GoldBalance + reward.Gold);
+            profile.DustBalance = checked(profile.DustBalance + reward.Dust);
+            if (reward.StandardPacks > 0) AddPacks(profile, FairPackRules.Standard, reward.StandardPacks);
+            if (reward.ExpansionPacks > 0 && !string.IsNullOrEmpty(reward.ExpansionPackType))
+                AddPacks(profile, reward.ExpansionPackType, reward.ExpansionPacks);
+        }
+        foreach (var row in profile.DungeonRunFeatUnlocks ?? Enumerable.Empty<LocalDungeonRunFeatUnlock>()) Apply(row?.Id);
+        foreach (var row in profile.MonsterHuntFeatUnlocks ?? Enumerable.Empty<LocalMonsterHuntFeatUnlock>()) Apply(row?.Id);
+        foreach (var row in profile.SoloBrawlFeatUnlocks ?? Enumerable.Empty<LocalSoloBrawlFeatUnlock>()) Apply(row?.Id);
+    }
+
     private static void GrantRunFeats(LocalProfileData next, LocalRunSlot slot)
     {
         if (slot == null) return;
