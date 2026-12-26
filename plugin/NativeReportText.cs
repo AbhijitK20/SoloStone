@@ -21,21 +21,21 @@ internal static class NativeReportText
         "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Highlight the zip in Explorer.\n\n" +
-        "Make a new post, say what went wrong, and attach the zip.\n" +
+        "Make a new post, describe the bug, and attach the zip.\n" +
         "Not on the server yet? Join at {0}.";
     internal const string BodyMacFormat =
         "Clicking <b>Export & Open Discord</b> will:\n" +
         "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Highlight the zip in Finder.\n\n" +
-        "Make a new post, say what went wrong, and attach the zip.\n" +
+        "Make a new post, describe the bug, and attach the zip.\n" +
         "Not on the server yet? Join at {0}.";
     internal const string BodyFallbackFormat =
         "Clicking <b>Export & Open Discord</b> will:\n" +
         "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
-        "2. Copy the zip path to your clipboard.\n" +
-        "3. Open #bug-reports on Discord.\n\n" +
-        "Make a new post, say what went wrong, and attach the zip.\n" +
+        "2. Open #bug-reports on Discord.\n" +
+        "3. Show the zip in your file manager (or copy its path).\n\n" +
+        "Make a new post, describe the bug, and attach the zip.\n" +
         "Not on the server yet? Join at {0}.";
 
     internal static string Body(bool isMacOs, bool isWine) =>
@@ -91,5 +91,27 @@ internal static class NativeReportText
         var lines = new System.Collections.Generic.List<string>();
         for (int start = 0; start < path.Length; start += 30) lines.Add(path.Substring(start, Math.Min(30, path.Length - start)));
         return string.Join("\n", lines);
+    }
+
+    internal static string EscapeArg(string value) =>
+        (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    internal static string UnixDirectory(string unixPath)
+    {
+        if (string.IsNullOrEmpty(unixPath) || !unixPath.StartsWith("/", StringComparison.Ordinal)) return null;
+        string trimmed = unixPath.Length > 1 ? unixPath.TrimEnd('/') : unixPath;
+        if (trimmed.Length <= 1) return "/";
+        int slash = trimmed.LastIndexOf('/');
+        return slash <= 0 ? "/" : trimmed.Substring(0, slash);
+    }
+
+    internal static string FileUri(string unixPath)
+    {
+        if (string.IsNullOrEmpty(unixPath) || !unixPath.StartsWith("/", StringComparison.Ordinal)) return null;
+        string[] parts = unixPath.Split('/');
+        var encoded = new string[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+            encoded[i] = i == 0 ? "" : Uri.EscapeDataString(parts[i]);
+        return "file://" + string.Join("/", encoded);
     }
 }

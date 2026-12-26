@@ -51,7 +51,8 @@ internal static class LocalUiTextChecks
             check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出并打开 Discord",
                 "Chinese report dialog header and button");
             check(NativeReportText.Body(false, false).Contains("资源管理器") && NativeReportText.Body(true, false).Contains("访达")
-                && NativeReportText.Body(false, true).Contains("剪贴板") && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
+                && NativeReportText.Body(false, true).Contains("在文件管理器中显示") && NativeReportText.Body(false, true).Contains("路径")
+                && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
                 "Chinese report bodies match platform and preserve invite");
             check(LocalUiText.Get("save.choose", "") == "选择存档" && LocalUiText.Get("save.create", "") == "创建存档", "Chinese save headers");
             check(LocalUiText.Get("save.cosmetics", "") == "解锁全部外观" && LocalUiText.Get("save.cards", "") == "解锁当前环境全部卡牌"
@@ -104,7 +105,8 @@ internal static class LocalUiTextChecks
                 check(LocalUiText.Get("menu.change-profile", "") == "Change Profile" && LocalUiText.Get("menu.report-issue", "") == "Report Bug",
                     "English game menu fallback");
                 check(NativeReportText.Body(false, false).Contains("Explorer") && NativeReportText.Body(true, false).Contains("Finder")
-                    && NativeReportText.Body(false, true).Contains("clipboard") && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
+                    && NativeReportText.Body(false, true).Contains("Show the zip in your file manager") && NativeReportText.Body(false, true).Contains("path")
+                    && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
                     "English report bodies match platform and preserve invite");
                 check(LocalUiText.Get("save.cosmetics", "") == "All cosmetics" && SaveMenuText.Level("medium") == "Medium"
                     && SaveMenuText.Estimate("2.6", "31") == "one meta deck ~2.6 h · half collection ~31 h", "English fallback");
@@ -160,6 +162,14 @@ internal static class LocalUiTextChecks
         check(NativeReportText.ExportedFallback("C:\\r.zip", true).Contains("copied")
             && NativeReportText.ExportedFallback("C:\\r.zip", false).Contains("could not copy"),
             "ExportedFallback distinguishes clipboard copy success vs failure");
+        check(NativeReportText.EscapeArg("a\\b\"c") == "a\\\\b\\\"c", "EscapeArg escapes backslash and quote");
+        check(NativeReportText.UnixDirectory("/home/deck/bug reports/a.zip") == "/home/deck/bug reports"
+            && NativeReportText.UnixDirectory("/a.zip") == "/"
+            && NativeReportText.UnixDirectory("relative/a.zip") == null
+            && NativeReportText.UnixDirectory("") == null, "UnixDirectory handles nested, root, and invalid paths");
+        check(NativeReportText.FileUri("/home/deck/my #1? 50%/r.zip") == "file:///home/deck/my%20%231%3F%2050%25/r.zip"
+            && NativeReportText.FileUri("C:\\a.zip") == null
+            && NativeReportText.FileUri(null) == null, "FileUri percent-encodes segments and rejects non-Unix paths");
         string id = NativeReportText.ReportId(new DateTime(2026, 12, 26, 19, 0, 0, DateTimeKind.Utc), "abc-123");
         check(Regex.IsMatch(id, @"^SR-20261226-190000-abc123-[a-f0-9]{4}$"), "ReportId format: " + id);
     }
