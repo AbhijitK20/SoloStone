@@ -11,9 +11,11 @@ internal static class AdventureFeatChecks
     {
         RewardTextChecks();
         DalaranHeistChecks(root);
+        DalaranHeistLiveChecks(root);
         TombsOfTerrorChecks(root);
+        TombsOfTerrorLiveChecks(root);
         CoopChecks(root);
-        Console.WriteLine("PASS Adventure & Co-op feats: Dalaran Heist (20), Tombs of Terror (16), Couch Co-op (2), rewards, skins, backs, debug exclusions, and paused hiding");
+        Console.WriteLine("PASS Adventure & Co-op feats: Dalaran Heist (20), Tombs of Terror (16), Couch Co-op (1), rewards, skins, backs, debug exclusions, tie/escape rules, toasts, and paused hiding");
     }
 
     private static void RewardTextChecks()
@@ -184,7 +186,7 @@ internal static class AdventureFeatChecks
                         : TombsOfTerrorAchievements.Explorers.Select(e => new LocalRunClearLoadout { HeroId = e.HeroId }).ToList()
                 }).ToList(),
                 Run = new LocalRunRecord {
-                    DefinitionVersion = 1, Status = "Won",
+                    DefinitionVersion = 1, Status = "Won", HadTie = true,
                     Class = "DRUID", Hero = "ULDA_Elise", ChapterId = "lost-city", DebugRun = false,
                     BossesDefeated = 8,
                     BossesFought = Enumerable.Range(1, 8).Select(i => "b" + i).Append("b8").ToList(),
@@ -217,6 +219,190 @@ internal static class AdventureFeatChecks
         }
     }
 
+    private static RunState PlayChapterToWin(LocalProfile profile, RunEngine engine, string chapterId, string cls, string hero,
+        long seed, bool debugFirstFight = false, bool tieFirstFight = false, bool escapeNonLord = false, bool tieFinalBoss = false)
+    {
+        var chapter = engine.Definition.Chapter(chapterId) ?? throw new Exception("Missing chapter: " + chapterId);
+        int scenario = chapter.Mission(engine.Difficulty);
+        RunLoadout loadout = null;
+        IReadOnlyList<string> starterDeck = null;
+        if (engine.Definition.Id == TombsOfTerrorAchievements.Mode && !TombsCampaign.IsFinale(chapter))
+        {
+            var explorer = TombsCampaign.Explorers.Single(e => e.Hero == hero && e.Class == cls);
+            starterDeck = new[] { explorer.RandomMarker };
+            loadout = TombsCampaign.BuildLoadout(hero, engine.Difficulty, explorer.FirstDeck, starterDeck,
+                explorer.Powers[0], explorer.Treasures[0]);
+        }
+        var state = profile.StartRun(engine, cls, hero, seed, scenario: scenario, loadout: loadout, starterDeck: starterDeck);
+        int totalRounds = engine.Definition.RoundsFor(chapterId).Count;
+        bool didEscape = false, didTieFinal = false;
+        while (state.Status == RunStatus.Active)
+        {
+            if (state.Offer != null)
+            {
+                state = profile.ChooseRunReward(engine, 0);
+                continue;
+            }
+            var fight = profile.BeginRunFight(engine);
+            if (state.PendingTavernId != null)
+            {
+                state = profile.ResolveRunFight(engine, fight.Id, RunFightResult.Won);
+                continue;
+            }
+            if (escapeNonLord && !didEscape && state.Round == 1 && state.Round < totalRounds)
+            {
+                didEscape = true;
+                state = profile.ResolveRunFight(engine, fight.Id, RunFightResult.Escaped);
+                continue;
+            }
+            if (tieFinalBoss && !didTieFinal && state.Round == totalRounds)
+            {
+                didTieFinal = true;
+                state = profile.ResolveRunFight(engine, fight.Id, RunFightResult.Tied);
+                continue;
+            }
+            bool tieNow = tieFirstFight && state.Round == 1 && state.BossesFought.Count == 1;
+            bool debugNow = debugFirstFight && state.Round == 1;
+            state = profile.ResolveRunFight(engine, fight.Id, tieNow ? RunFightResult.Tied : RunFightResult.Won,
+                out _, debugFight: debugNow);
+        }
+        Check(state.Status == RunStatus.Won, "Expected chapter clear for " + chapterId);
+        profile.MarkRunEndSeen(engine);
+        return state;
+    }
+
+    private static void DalaranHeistLiveChecks(string root)
+    {
+        var definition = ShippedRuns.Enabled(DalaranHeistAchievements.Mode);
+        var engine = new RunEngine(RunAdmission.Evaluate(definition, _ => true, _ => true));
+        string path = Path.Combine(root, "dalaran-heist-live.xml");
+        LocalAchievementFeats Feats(LocalProfile profile) => LocalAchievementFeats.Create(profile.Achievements, profile.FeatsSnapshot());
+        HashSet<string> Earned(LocalProfile profile) =>
+            profile.FeatsSnapshot().DalaranHeistFeatUnlocks.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
+
+        using var profile = new LocalProfile(path);
+        // Debug-clear Chapter 1 (dalaran-bank), then clean-clear Chapter 2 (violet-hold) with a tie.
+        PlayChapterToWin(profile, engine, "dalaran-bank", "MAGE", "DALA_Rakanishu", 101, debugFirstFight: true);
+        Check(Earned(profile).Count == 0 && !profile.OwnsHeroSkin("DALA_Rakanishu"),
+            "Live debug Dalaran Heist clear earns no feats or skins");
+
+        PlayChapterToWin(profile, engine, "violet-hold", "MAGE", "DALA_Rakanishu", 102, tieFirstFight: true);
+        var earned = Earned(profile);
+        Check(earned.Contains(DalaranHeistAchievements.ChapterFeat("violet-hold"))
+            && earned.Contains(DalaranHeistAchievements.HeroFeat("MAGE"))
+            && earned.Contains(DalaranHeistAchievements.AfterTie)
+            && earned.Contains("dalaran-heist-chapter-violet-hold"),
+            "Live clean Violet Hold clear after tie unlocks chapter, hero, and tie feats");
+        Check(!earned.Contains(DalaranHeistAchievements.ChapterFeat("dalaran-bank")),
+            "Mixed debug+clean Dalaran Heist clears must NOT leak debug-cleared dalaran-bank");
+        Check(profile.OwnsHeroSkin("DALA_Rakanishu") && profile.OwnsHeroSkin("TB_EVILBRM_LazulH"),
+            "Live clean Violet Hold clear grants Rakanishu and Madame Lazul skins");
+
+        var feats = Feats(profile);
+        Check(feats.Find(DalaranHeistAchievements.AllChapters).Progress == 1
+            && feats.Find(DalaranHeistAchievements.AllHeroes).Progress == 1
+            && feats.Find(DalaranHeistAchievements.HeroicAllChapters).Progress == 0
+            && feats.Find(DalaranHeistAchievements.ThreeClears).Progress == 1,
+            "Dalaran Heist RawProgress tracks clean chapter/hero/heroic/three-clear counts");
+
+        string firstNotice = profile.PendingNonMatchAchievementNoticeId;
+        Check(firstNotice != null && DalaranHeistAchievements.IsFeat(firstNotice)
+            && profile.AcknowledgeNonMatchAchievementNotice(firstNotice)
+            && profile.PendingNonMatchAchievementNoticeId != firstNotice,
+            "Dalaran Heist non-match toast queue acknowledges one feat at a time");
+    }
+
+    private static void TombsOfTerrorLiveChecks(string root)
+    {
+        var definition = ShippedRuns.Enabled(TombsOfTerrorAchievements.Mode);
+        var engine = new RunEngine(RunAdmission.Evaluate(definition, _ => true, _ => true));
+        LocalAchievementFeats Feats(LocalProfile profile) => LocalAchievementFeats.Create(profile.Achievements, profile.FeatsSnapshot());
+        HashSet<string> Earned(LocalProfile profile) =>
+            profile.FeatsSnapshot().TombsOfTerrorFeatUnlocks.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
+
+        // 1) Escape tavern replaces boss (BossesFought.Count > Defeated.Count) without a tie: must NOT unlock AfterTie.
+        string escapePath = Path.Combine(root, "tombs-escape-live.xml");
+        using (var profile = new LocalProfile(escapePath))
+        {
+            var run = PlayChapterToWin(profile, engine, "lost-city", "MAGE", "ULDA_Reno", 201, escapeNonLord: true);
+            Check(run.BossesFought.Count > run.Defeated.Count && !run.HadTie,
+                "Escape run appended a replacement boss without setting HadTie");
+            var earned = Earned(profile);
+            Check(earned.Contains("tombs-of-terror-lord-vesh")
+                && earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("MAGE")),
+                "Clean Lost City clear unlocks Vesh and Reno feats");
+            Check(!earned.Contains(TombsOfTerrorAchievements.AfterTie),
+                "Hearthstone escape in Tombs of Terror must NOT falsely unlock Second Chance");
+            string firstNotice = profile.PendingNonMatchAchievementNoticeId;
+            Check(firstNotice != null && TombsOfTerrorAchievements.IsFeat(firstNotice)
+                && profile.AcknowledgeNonMatchAchievementNotice(firstNotice)
+                && profile.PendingNonMatchAchievementNoticeId != firstNotice,
+                "Tombs of Terror non-match toast queue acknowledges one feat at a time");
+        }
+
+        // 2) Tie against checkpointed Plague Lord keeps the same boss (BossesFought.Count == Defeated.Count): MUST unlock AfterTie.
+        string lordTiePath = Path.Combine(root, "tombs-lord-tie-live.xml");
+        using (var profile = new LocalProfile(lordTiePath))
+        {
+            var run = PlayChapterToWin(profile, engine, "lost-city", "PALADIN", "ULDA_Finley", 202, tieFinalBoss: true);
+            Check(run.BossesFought.Count == run.Defeated.Count && run.HadTie,
+                "Plague Lord tie kept the same boss and set HadTie");
+            var earned = Earned(profile);
+            Check(earned.Contains(TombsOfTerrorAchievements.AfterTie)
+                && earned.Contains("tombs-of-terror-lord-vesh")
+                && earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("PALADIN")),
+                "Tying a checkpointed Plague Lord and winning MUST unlock Second Chance");
+        }
+
+        // 3) Mixed debug clears (4 prerequisite chapters with Reno on lost-city, 3x on lost-city) + clean Finale clear
+        //    (ULDA_Explorers, FixedClass=MAGE): must unlock Tekahn only, NEVER any debug-cleared Plague Lord, Reno, or ThreeClears,
+        //    and TombsExplorerClears for Reno must stay 0.
+        string mixedPath = Path.Combine(root, "tombs-mixed-live.xml");
+        using (var profile = new LocalProfile(mixedPath))
+        {
+            for (int i = 0; i < 3; i++)
+                PlayChapterToWin(profile, engine, "lost-city", "MAGE", "ULDA_Reno", 300 + i, debugFirstFight: true);
+            foreach (string chapter in new[] { "scorching-dunes", "tomb-of-the-watcher", "halls-of-origination" })
+                PlayChapterToWin(profile, engine, chapter, "MAGE", "ULDA_Reno", 305, debugFirstFight: true);
+            Check(Earned(profile).Count == 0, "Debug Tombs clears earn no feats");
+
+            PlayChapterToWin(profile, engine, TombsOfTerrorAchievements.FinaleChapter, "MAGE", "ULDA_Explorers", 310);
+            var earned = Earned(profile);
+            Check(earned.Contains("tombs-of-terror-finale-tekahn") && profile.OwnsHeroSkin("ULDA_BOSS_67h"),
+                "Clean Finale clear unlocks Tekahn feat and skin");
+            Check(!earned.Contains("tombs-of-terror-lord-vesh")
+                && !earned.Contains("tombs-of-terror-lord-kzrath")
+                && !earned.Contains("tombs-of-terror-lord-xatma")
+                && !earned.Contains("tombs-of-terror-lord-icarax")
+                && !earned.Contains(TombsOfTerrorAchievements.AllChapters)
+                && !earned.Contains(TombsOfTerrorAchievements.ExplorerFeat("MAGE"))
+                && !earned.Contains(TombsOfTerrorAchievements.ThreeClears)
+                && !profile.OwnsHeroSkin("ULDA_Reno"),
+                "Debug Reno clears must NOT leak into Plague Lords, AllChapters, Reno, or ThreeClears after a clean Finale win");
+            var snap = profile.FeatsSnapshot();
+            var tombsNormal = snap.Runs.FirstOrDefault(s => s.Definition == TombsOfTerrorAchievements.Mode && s.Difficulty == RunDifficulty.Normal);
+            var tombsHeroic = snap.Runs.FirstOrDefault(s => s.Definition == TombsOfTerrorAchievements.Mode && s.Difficulty == RunDifficulty.Heroic);
+            Check(LocalProfile.TombsExplorerClears(tombsNormal, tombsHeroic, "ULDA_Reno") == 0,
+                "Debug Reno chapter-clears must NOT count in TombsExplorerClears");
+            var feats = Feats(profile);
+            Check(feats.Find(TombsOfTerrorAchievements.AllChapters).Progress == 1
+                && feats.Find(TombsOfTerrorAchievements.AllHeroes).Progress == 0
+                && feats.Find(TombsOfTerrorAchievements.HeroicAllChapters).Progress == 0
+                && feats.Find(TombsOfTerrorAchievements.ThreeClears).Progress == 0,
+                "Tombs RawProgress excludes debug chapter, Explorer, and clear counts");
+        }
+
+        // 4) Paused Tombs of Terror hides its feats while keeping saved rows.
+        DungeonRunFeatChecks.WhilePaused(TombsOfTerrorAchievements.Mode, () =>
+        {
+            using var profile = new LocalProfile(mixedPath);
+            var feats = Feats(profile);
+            Check(feats.All.All(f => !TombsOfTerrorAchievements.IsFeat(f.Id))
+                && profile.FeatsSnapshot().TombsOfTerrorFeatUnlocks.Count == 1,
+                "Paused Tombs of Terror hides feats while retaining saved rows");
+        });
+    }
+
     private static void CoopChecks(string root)
     {
         string path = Path.Combine(root, "coop-feats.xml");
@@ -230,6 +416,10 @@ internal static class AdventureFeatChecks
                 && profile.OwnsHeroSkin(CoopAchievements.NefarianHeroSkin)
                 && profile.PackInventory.Where(p => p.PackType == "WILD").Sum(p => p.Count) == 2,
                 "First clean Nefarian Rises win grants feat, Nefarian skin, and 2 Wild packs");
+            Check(profile.PendingNonMatchAchievementNoticeId == CoopAchievements.NefarianRises
+                && profile.AcknowledgeNonMatchAchievementNotice(CoopAchievements.NefarianRises)
+                && profile.PendingNonMatchAchievementNoticeId == null,
+                "Co-op feat queues and acknowledges its non-match toast notice");
             profile.RecordCoopWin(CoopAchievements.NefarianMode);
             Check(profile.FeatsSnapshot().CoopFeatUnlocks.Count == 1
                 && profile.PackInventory.Where(p => p.PackType == "WILD").Sum(p => p.Count) == 2,

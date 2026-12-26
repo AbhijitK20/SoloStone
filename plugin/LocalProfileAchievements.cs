@@ -486,9 +486,12 @@ public sealed partial class LocalProfile
 
     private static int NonDebugSlotClears(LocalRunSlot slot) => slot?.Wins.Sum(w => Math.Max(0, w.Runs - w.DebugRuns)) ?? 0;
 
-    private static bool WonWithTie(LocalRunRecord run)
+    private static bool WonWithTie(LocalRunRecord run, bool allowEscape = false)
     {
-        if (run == null || run.DebugRun || run.Status != "Won" || run.Defeated == null || run.Defeated.Count == 0 || run.BossesFought == null)
+        if (run == null || run.DebugRun || run.Status != "Won") return false;
+        if (run.HadTie) return true;
+        if (allowEscape) return false;
+        if (run.Defeated == null || run.Defeated.Count == 0 || run.BossesFought == null)
             return false;
         int wins = 0;
         foreach (string fought in run.BossesFought)
@@ -496,11 +499,11 @@ public sealed partial class LocalProfile
         return wins == run.Defeated.Count && run.BossesFought.Count > wins;
     }
 
-    private static bool ChapterClearedNonDebug(LocalRunSlot slot, string chapterId)
+    internal static bool ChapterClearedNonDebug(LocalRunSlot slot, string chapterId)
     {
         if (slot == null) return false;
         if (slot.Run != null && !slot.Run.DebugRun && slot.Run.Status == "Won" && slot.Run.ChapterId == chapterId) return true;
-        return NonDebugSlotClears(slot) > 0 && slot.ChapterProgress.Any(p => p.ChapterId == chapterId && p.Cleared);
+        return NonDebugSlotClears(slot) > 0 && slot.ChapterProgress.Any(p => p.ChapterId == chapterId && p.Cleared && !p.DebugCleared);
     }
 
     private static List<string> UnclaimedDalaranHeistFeats(LocalProfileData profile, LocalRunSlot normal, LocalRunSlot heroic)
@@ -555,9 +558,9 @@ public sealed partial class LocalProfile
         if (slot == null) return false;
         if (slot.Run != null && !slot.Run.DebugRun && slot.Run.Status == "Won"
             && slot.Run.ChapterId != TombsOfTerrorAchievements.FinaleChapter && slot.Run.Hero == heroId) return true;
-        return NonDebugSlotClears(slot) > 0 && slot.ChapterProgress.Any(p => p.Cleared
+        return NonDebugSlotClears(slot) > 0 && slot.ChapterProgress.Any(p => p.Cleared && !p.DebugCleared
             && p.ChapterId != TombsOfTerrorAchievements.FinaleChapter
-            && p.ClearLoadouts != null && p.ClearLoadouts.Any(loadout => loadout.HeroId == heroId));
+            && p.ClearLoadouts != null && p.ClearLoadouts.Any(loadout => loadout.HeroId == heroId && !loadout.DebugClear));
     }
 
     internal static int TombsExplorerClears(LocalRunSlot normal, LocalRunSlot heroic, string heroId)
@@ -567,8 +570,9 @@ public sealed partial class LocalProfile
             if (slot == null) return 0;
             int nonDebugTotal = NonDebugSlotClears(slot);
             if (nonDebugTotal <= 0) return 0;
-            long counter = slot.Counters?.FirstOrDefault(row => row.HeroId == heroId && row.CounterId == "chapter-clears")?.Value ?? 0;
-            return (int)Math.Min(nonDebugTotal, Math.Max(0, counter));
+            var row = slot.Counters?.FirstOrDefault(c => c.HeroId == heroId && c.CounterId == "chapter-clears");
+            long clean = row == null ? 0 : Math.Max(0, row.Value - row.DebugValue);
+            return (int)Math.Min(nonDebugTotal, clean);
         }
         return Count(normal) + Count(heroic);
     }
@@ -607,7 +611,7 @@ public sealed partial class LocalProfile
         }
         if (clearedChapters == TombsOfTerrorAchievements.PlagueLords.Length) Add(TombsOfTerrorAchievements.AllChapters);
         if (heroicChapters == TombsOfTerrorAchievements.PlagueLords.Length) Add(TombsOfTerrorAchievements.HeroicAllChapters);
-        if (WonWithTie(normal?.Run) || WonWithTie(heroic?.Run)) Add(TombsOfTerrorAchievements.AfterTie);
+        if (WonWithTie(normal?.Run, allowEscape: true) || WonWithTie(heroic?.Run, allowEscape: true)) Add(TombsOfTerrorAchievements.AfterTie);
         return ids;
     }
 

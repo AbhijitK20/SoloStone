@@ -586,9 +586,7 @@ internal sealed class LocalAchievementFeats
             case DalaranHeistAchievements.AllHeroes:
                 return DalaranHeistAchievements.Heroes.Count(hero => DalaranHeistAchievements.Clears(dalaranNormal, dalaranHeroic, hero.Class) > 0);
             case DalaranHeistAchievements.HeroicAllChapters:
-                return dalaranHeroic == null ? 0 : DalaranHeistAchievements.Chapters.Count(chapter =>
-                    dalaranHeroic.Wins.Sum(w => Math.Max(0, w.Runs - w.DebugRuns)) > 0
-                    && dalaranHeroic.ChapterProgress.Any(p => p.ChapterId == chapter.Id && p.Cleared));
+                return DalaranHeistAchievements.Chapters.Count(chapter => LocalProfile.ChapterClearedNonDebug(dalaranHeroic, chapter.Id));
             case DalaranHeistAchievements.ThreeClears:
                 return DalaranHeistAchievements.Heroes.Max(hero => DalaranHeistAchievements.Clears(dalaranNormal, dalaranHeroic, hero.Class));
             case TombsOfTerrorAchievements.AllChapters:
@@ -596,9 +594,7 @@ internal sealed class LocalAchievementFeats
             case TombsOfTerrorAchievements.AllHeroes:
                 return TombsOfTerrorAchievements.Explorers.Count(explorer => unlocks.ContainsKey(TombsOfTerrorAchievements.ExplorerFeat(explorer.Class)));
             case TombsOfTerrorAchievements.HeroicAllChapters:
-                return tombsHeroic == null ? 0 : TombsOfTerrorAchievements.PlagueLords.Count(lord =>
-                    tombsHeroic.Wins.Sum(w => Math.Max(0, w.Runs - w.DebugRuns)) > 0
-                    && tombsHeroic.ChapterProgress.Any(p => p.ChapterId == lord.ChapterId && p.Cleared));
+                return TombsOfTerrorAchievements.PlagueLords.Count(lord => LocalProfile.ChapterClearedNonDebug(tombsHeroic, lord.ChapterId));
             case TombsOfTerrorAchievements.ThreeClears:
                 return TombsOfTerrorAchievements.Explorers.Max(explorer => LocalProfile.TombsExplorerClears(tombsNormal, tombsHeroic, explorer.HeroId));
             // made-to-measure is a per-match condition (ten crafted cards in the winning deck): a 0/1 bar, not an owned count.

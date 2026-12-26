@@ -486,6 +486,11 @@ public sealed class LocalProfileData
     // Starter loaners this save hid (owner 2026-10-28: deleting a Core starter in the tray hides it for this save only;
     // cards and class progress are untouched). Optional, no version bump: absent means every starter shows.
     public List<string> HiddenLoaners = new List<string>();
+    // Optional per-profile choices, independent of temporary hides and the lifetime of the editable copy.
+    // Like RivalGold, these optional fields are lost if a pre-claim build rewrites the save
+    // after a downgrade. Deleting the copy or restoring hidden starters never clears them.
+    public string ClaimedStandardStarter;
+    public string ClaimedClassicStarter;
     public bool ShouldSerializeHiddenLoaners() => HiddenLoaners != null && HiddenLoaners.Count != 0;
     public bool SeenMassPackTooltip;
     public bool ShouldSerializeSeenMassPackTooltip() => SeenMassPackTooltip;
@@ -616,7 +621,9 @@ public sealed class LocalRunRecord
     public LocalRunOffer Offer;
     public bool RunEndSeen;
     public bool DebugRun;
+    public bool HadTie;
     public bool ShouldSerializeDebugRun() => DebugRun;
+    public bool ShouldSerializeHadTie() => HadTie;
 }
 
 public sealed class LocalRunOffer
@@ -732,7 +739,11 @@ public sealed partial class LocalProfile : IDisposable
     // every V27 save upgrades with a .v27.bak backup.
     // V29: Monster Hunt clear/Final Challenge feats persist hunter/Hagatha hero skin ownership and favourites, which
     // a V28 build rejects during purchase/favourite validation; every V28 save upgrades with a .v28.bak backup.
-    private const int CurrentVersion = 30;
+    // V30 (#721): updates 20 Arena legendary packages which a V29 build's ArenaRun.Validate() rejects on load;
+    // every V29 save upgrades with a .v29.bak backup.
+    // V31: Dalaran Heist, Tombs of Terror, Dungeon Run boss, and Co-op feats/skins/card backs and run tie/debug
+    // markers; a V30 build rejects those hero skin IDs and ledgers. Every V30 save upgrades with a .v30.bak backup.
+    private const int CurrentVersion = 31;
     internal const int SaveVersion = CurrentVersion;
     internal const string ClassicFormat = "Classic";
     internal const string StandardFormat = "Standard";
@@ -757,8 +768,15 @@ public sealed partial class LocalProfile : IDisposable
         && (key.StartsWith(StarterLoanerPrefix, StringComparison.Ordinal)
             || key.StartsWith(ClassicStarterLoanerPrefix, StringComparison.Ordinal))
         && key.Length <= 64 && ValidName(key, 64);
+    private static bool ValidClaim(string key, string prefix) => key == null
+        || (IsStarterLoanerShape(key) && key.StartsWith(prefix, StringComparison.Ordinal) && key.Length > prefix.Length);
     public IReadOnlyList<string> HiddenLoaners => data.HiddenLoaners.ToArray();
-    public bool IsLoanerHidden(string key) => key != null && data.HiddenLoaners.Contains(key);
+    internal bool StarterGroupClaimed(bool classic) =>
+        (classic ? data.ClaimedClassicStarter : data.ClaimedStandardStarter) != null;
+    internal bool RetiredStarter(string key) => key != null &&
+        ((StarterGroupClaimed(false) && key.StartsWith(StarterLoanerPrefix, StringComparison.Ordinal))
+        || (StarterGroupClaimed(true) && key.StartsWith(ClassicStarterLoanerPrefix, StringComparison.Ordinal)));
+    public bool IsLoanerHidden(string key) => key != null && (data.HiddenLoaners.Contains(key) || RetiredStarter(key));
     // Match-derived XP always reads the receipt, including replay and history reconciliation.
     internal static int MatchClassXp(LocalMatchRecord match) => GrindTiers.Find(match.GrindTier).ClassXp(LocalCoreProgression.Xp(match.Result, match.Conceded));
 
@@ -787,11 +805,27 @@ public sealed partial class LocalProfile : IDisposable
         return true;
     }
 
+    // The choice, missing copies and editable deck share one atomic save. Count owned premiums
+    // and free Classic copies before filling gaps with Normal cards.
+    private void ApplyStarterChoice(LocalProfileData next, LocalDeck starter)
+    {
+        var owned = OwnedAnyVersion(next, profileOptions.AllCosmetics);
+        foreach (var row in starter.CardIds.GroupBy(id => id))
+        {
+            int missing = row.Count() - (owned.TryGetValue(row.Key, out int count) ? count : 0);
+            if (missing > 0) AddDeckCopies(next, row.Key, missing, LocalCardCatalog.IsCore(row.Key));
+        }
+        ReconcileCollectionAchievement(next);
+        if (starter.IsClassic) next.ClaimedClassicStarter = starter.Id;
+        else next.ClaimedStandardStarter = starter.Id;
+        next.HiddenLoaners.RemoveAll(key => key.StartsWith(starter.IsClassic ? ClassicStarterLoanerPrefix : StarterLoanerPrefix, StringComparison.Ordinal));
+    }
+
     // Native tray delete of a starter: hide it for this save. Idempotent; refuses anything but a Core or Classic starter.
     public bool HideLoaner(string key)
     {
         if (!IsHideableLoaner(key)) throw new InvalidOperationException("Only starter decks can be hidden.");
-        if (data.HiddenLoaners.Contains(key)) return false;
+        if (IsLoanerHidden(key)) return false;
         var next = Snapshot(); next.HiddenLoaners.Add(key); Commit(next);
         return true;
     }
@@ -926,7 +960,7 @@ public sealed partial class LocalProfile : IDisposable
 
     // Versions the constructor loads (older ones are upgraded in place). The startup preflight shares this so the two cannot drift.
     internal static bool IsSupportedVersion(int version) =>
-        version == 13 || version == 14 || version == 15 || version == ClassicMigrationVersion || version == 17 || version == 18 || version == 19 || version == 20 || version == 21 || version == 22 || version == 23 || version == 24 || version == 25 || version == 26 || version == 27 || version == 28 || version == 29 || version == CurrentVersion;
+        version == 13 || version == 14 || version == 15 || version == ClassicMigrationVersion || version == 17 || version == 18 || version == 19 || version == 20 || version == 21 || version == 22 || version == 23 || version == 24 || version == 25 || version == 26 || version == 27 || version == 28 || version == 29 || version == 30 || version == CurrentVersion;
 
     public LocalProfile(string path) : this(path, false) { }
 
@@ -2465,6 +2499,7 @@ public sealed partial class LocalProfile : IDisposable
         CardTokens = Copy(data.CardTokens), DeckKits = data.DeckKits.Select(Copy).ToList(), Trophies = data.Trophies.Select(Copy).ToList(),
         LegendDeck = Copy(data.LegendDeck), MilestoneCatchUp = Copy(data.MilestoneCatchUp), Welcome = Copy(data.Welcome),
         HiddenLoaners = (data.HiddenLoaners ?? new List<string>()).ToList(),
+        ClaimedStandardStarter = data.ClaimedStandardStarter, ClaimedClassicStarter = data.ClaimedClassicStarter,
         SeenMassPackTooltip = data.SeenMassPackTooltip,
         SeenDeathKnightTips = data.SeenDeathKnightTips,
         SeenRemoveCardTip = data.SeenRemoveCardTip,
@@ -2645,6 +2680,9 @@ public sealed partial class LocalProfile : IDisposable
         if (profile.HiddenLoaners == null || profile.HiddenLoaners.Any(key => !IsStarterLoanerShape(key))
             || profile.HiddenLoaners.Distinct(StringComparer.Ordinal).Count() != profile.HiddenLoaners.Count)
             throw new InvalidOperationException("Invalid hidden starter decks.");
+        if (!ValidClaim(profile.ClaimedStandardStarter, StarterLoanerPrefix)
+            || !ValidClaim(profile.ClaimedClassicStarter, ClassicStarterLoanerPrefix))
+            throw new InvalidOperationException("Invalid claimed starter deck.");
         ValidateRuns(profile);
         // A format this build does not know (a later Wild mode) keeps the deck saved and unplayable here (IsDeckComplete).
         if (profile.Version >= 16 && profile.CustomDecks.Any(deck => deck != null && deck.Format != null && !ValidName(deck.Format, 32)))
@@ -2707,6 +2745,7 @@ public sealed partial class LocalProfile : IDisposable
             Require(slot.ChapterProgress != null && slot.ChapterProgress.All(row => row != null && ValidName(row.ChapterId, 64)
                     && OptionalId(row.CheckpointBossId) && (row.CheckpointBossId == null) == !row.RemainingBossHealth.HasValue
                     && (!row.RemainingBossHealth.HasValue || row.RemainingBossHealth > 0)
+                    && (!row.DebugCleared || row.Cleared)
                     && row.ClearLoadouts != null && (row.Cleared || row.ClearLoadouts.Count == 0)
                     && row.ClearLoadouts.All(loadout => loadout != null && ValidName(loadout.HeroId, 64) && OptionalId(loadout.HeroPowerId)
                         && OptionalId(loadout.StarterDeckId) && OptionalId(loadout.SignatureTreasureId))
@@ -2714,7 +2753,7 @@ public sealed partial class LocalProfile : IDisposable
                 && slot.ChapterProgress.Select(row => row.ChapterId).Distinct(StringComparer.Ordinal).Count() == slot.ChapterProgress.Count,
                 slot.Definition + " chapter progress");
             Require(slot.Counters != null && slot.Counters.All(row => row != null && ValidName(row.HeroId, 64)
-                    && ValidName(row.CounterId, 64) && row.Value >= 0)
+                    && ValidName(row.CounterId, 64) && row.Value >= 0 && row.DebugValue >= 0 && row.DebugValue <= row.Value)
                 && slot.Counters.Select(row => (row.HeroId, row.CounterId)).Distinct().Count() == slot.Counters.Count,
                 slot.Definition + " counters");
             Require(slot.BonusFightId == null || ValidName(slot.BonusFightId, 64), slot.Definition + " bonus fight marker");
@@ -3345,7 +3384,7 @@ public sealed partial class LocalProfile : IDisposable
         Offer = run.Offer == null ? null : new LocalRunOffer { Kind = run.Offer.Kind,
             Options = run.Offer.Options?.Select(o => o == null ? null
                 : new LocalRunOption { BucketId = o.BucketId, Title = o.Title, Cards = o.Cards?.ToList() }).ToList() },
-        RunEndSeen = run.RunEndSeen, DebugRun = run.DebugRun
+        RunEndSeen = run.RunEndSeen, DebugRun = run.DebugRun, HadTie = run.HadTie
     };
     private static LocalWelcome Copy(LocalWelcome welcome) => welcome == null ? null : new LocalWelcome {
         Version = welcome.Version, PackType = welcome.PackType, Packs = welcome.Packs, Gold = welcome.Gold, Dust = welcome.Dust,
