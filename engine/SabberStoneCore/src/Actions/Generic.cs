@@ -38,6 +38,7 @@ namespace SabberStoneCore.Actions
 
         internal static int DamageCharacter(IPlayable source, ICharacter target, int amount, bool applySpellDmg, int? waveArtificers)
         {
+            target = HeroSwapRules.ResolvePhaseHero(target);
             // Hero powers keep their own bonuses even when a legacy task requests spell scaling.
             if (applySpellDmg && source is Spell)
                 amount = SpellDamageRules.Amount(source, amount);
@@ -424,6 +425,7 @@ namespace SabberStoneCore.Actions
 		{
             // A taught spell can be cast with no legal target, so there is nothing to enchant.
             if (target == null) return;
+			target = HeroSwapRules.ResolvePhaseHero(target);
 			var enchantmentCard = Loader.ClassicMatchCatalog.Resolve(g, definition);
 			Power power = enchantmentCard.Power;
             using var statGain = StatGainRules.Begin(target, creator, enchantmentCard);
