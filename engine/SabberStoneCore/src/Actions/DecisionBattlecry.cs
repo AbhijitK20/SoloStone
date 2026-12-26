@@ -140,7 +140,7 @@ namespace SabberStoneCore.Actions
             if (!HasDecisionPlay(c)) return;
             OutcastRules.Clear(c.Game.IdEntityDic[c[DecisionSource]]);
             PayloadRules.ClearGeneratedDecision(c);
-            c[DecisionSource] = c[DecisionTarget] = c[DecisionRemaining] = c[DecisionDefinition] = c[DecisionEcho] = 0;
+            c[DecisionSource] = c[DecisionTarget] = c[DecisionRemaining] = c[DecisionDefinition] = c[DecisionEcho] = c[MiniaturizeRules.PendingFormsTag] = 0;
         }
     }
 }

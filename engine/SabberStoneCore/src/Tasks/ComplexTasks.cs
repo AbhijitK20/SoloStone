@@ -485,8 +485,10 @@ namespace SabberStoneCore.Tasks
 			Create(new ConditionTask(EntityType.SOURCE, SelfCondition.IsHandFull),
 				new FlagTask(false, Secret(tasks)));
 
-        internal static ISimpleTask SecretResolution(ISimpleTask effect) =>
-            new CustomTask((game, controller, source, target, stack) =>
+        internal static ISimpleTask SecretResolution(ISimpleTask effect)
+        {
+            effect = Actions.SecretRules.Unwrap(effect);
+            return new CustomTask((game, controller, source, target, stack) =>
             {
                 var firing = game.FiringSecrets ??= new System.Collections.Generic.HashSet<int>();
                 if (!firing.Add(source.Id)) return;
@@ -512,6 +514,7 @@ namespace SabberStoneCore.Tasks
                 }
                 finally { firing.Remove(source.Id); }
             });
+        }
 
 		public static ISimpleTask Secret(params ISimpleTask[] list)
 		{

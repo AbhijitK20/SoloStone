@@ -348,6 +348,23 @@ internal static class WildFoundationsProof
         rhyssaTask.Process(g3, g3.Player1, s3, null);
         Check(rhyssaHits == 2 && !SecretRules.Firing(s3) && rhyssa != null,
             "Commander Rhyssa still triggers a Secret twice while Firing guard stays active");
+
+        // SecretRules.Once wrapped in SecretResolution unwraps cleanly and still executes without self-suppression.
+        int onceHits = 0;
+        var onceInner = SecretRules.Once(new CustomTask((g, c, src, t, st) => onceHits++));
+        ComplexTask.SecretResolution(onceInner).Process(g2, g2.Player1, s2, null);
+        Check(onceHits == 1 && !SecretRules.Firing(s2), "SecretResolution unwraps SecretRules.Once cleanly");
+
+        // Standalone SecretRules.Once suppresses recursive re-entry.
+        int standaloneHits = 0;
+        ISimpleTask standalone = null;
+        standalone = SecretRules.Once(new CustomTask((g, c, src, t, st) =>
+        {
+            standaloneHits++;
+            if (standaloneHits == 1) standalone.Process(g, c, src, t, st);
+        }));
+        standalone.Process(g2, g2.Player1, s2, null);
+        Check(standaloneHits == 1 && !SecretRules.Firing(s2), "Standalone SecretRules.Once suppresses recursion");
     }
 
     private static void TestHistoryDiscardVsBurnAndOwnerTurns()

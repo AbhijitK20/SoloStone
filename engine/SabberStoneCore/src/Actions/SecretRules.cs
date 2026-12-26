@@ -39,8 +39,7 @@ namespace SabberStoneCore.Actions
                 in TaskStack stack = null)
             {
                 var firing = game.FiringSecrets ??= new HashSet<int>();
-                // Idempotent when SecretResolution already holds the guard for this Secret entity.
-                if (!firing.Add(source.Id)) return _effect.Process(in game, in controller, in source, in target, in stack);
+                if (!firing.Add(source.Id)) return TaskState.COMPLETE;
                 try { return _effect.Process(in game, in controller, in source, in target, in stack); }
                 finally { firing.Remove(source.Id); }
             }

@@ -48,7 +48,7 @@ internal static class WildLatestWaveAdmissionProof
             [10] = (2332, "a649569829b30d13d163f36533b12dcc3d01178b6e561ad8bff87d114d54300f"),
             [11] = (2479, "c563489e58a76d256082685f1dbf7e521b723fd5a99ce3164354c10c040d7e4a"),
         };
-        for (int v = 1; v < latestVersion; v++)
+        for (int v = 1; v <= latestVersion; v++)
         {
             var actual = FairPackRules.Eligible(FairPackRules.Wild, FairPackRules.RuleVersion, v)
                 .Select(card => card.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray();
