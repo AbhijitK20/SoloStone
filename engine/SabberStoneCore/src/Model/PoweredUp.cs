@@ -24,6 +24,21 @@ namespace SabberStoneCore.Model
             Conditions.Add(card.Id, condition);
         }
 
+        internal static IDisposable RegisterScopedForTest(Card card, Func<IPlayable, bool> condition)
+        {
+            string id = card.Id;
+            bool had = Conditions.TryGetValue(id, out var prev);
+            Conditions[id] = condition;
+            return new RestoreScope(() => { if (had) Conditions[id] = prev; else Conditions.Remove(id); });
+        }
+
+        private sealed class RestoreScope : IDisposable
+        {
+            private Action _restore;
+            internal RestoreScope(Action restore) => _restore = restore;
+            public void Dispose() { _restore?.Invoke(); _restore = null; }
+        }
+
         internal static void CopyFrom(Card original, Card copy)
         {
             if (Conditions.TryGetValue(original.Id, out var condition))

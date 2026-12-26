@@ -170,5 +170,27 @@ namespace SabberStoneCore.Model
             bool first=index.First.ControllerId==controllerId;
             return first?entity.Lotus1-(excludeOwnPlay?entity.OwnLotus1:0):entity.Lotus2-(excludeOwnPlay?entity.OwnLotus2:0);
         }
+        /// <summary>Owner-relative turn window (0 = most recent turn started by controllerId, 1 = prior turn of controllerId).</summary>
+        public HistoryWindow OwnerTurnWindow(int controllerId, int turnsAgo = 0)
+        {
+            if (turnsAgo < 0) throw new ArgumentOutOfRangeException(nameof(turnsAgo));
+            var ownTurns = Events<TurnStartedFact>().Where(f => f.ControllerId == controllerId).ToArray();
+            int idx = ownTurns.Length - 1 - turnsAgo;
+            return idx >= 0 ? new HistoryWindow(ownTurns[idx].Turn) : new HistoryWindow(-1);
+        }
+        /// <summary>Owner turns completed since the card entered its current hand residence (-1 if not in hand).</summary>
+        public int OwnerTurnsSinceHandEntry(int entityId, int controllerId)
+        {
+            var current = Residence(entityId, Zone.HAND);
+            if (current.WindowEmpty) return -1;
+            int count = 0;
+            foreach (var turn in Events<TurnStartedFact>())
+                if (turn.ControllerId == controllerId && turn.Sequence > current.FromSequence)
+                    count++;
+            return count;
+        }
+        /// <summary>Actual discards by owner only (never includes overdraw/full-hand burns).</summary>
+        public IEnumerable<CardDiscardedFact> DiscardsByOwner(int controllerId, HistoryWindow? window = null)
+            => Discards(window).Where(f => f.ControllerId == controllerId);
     }
 }

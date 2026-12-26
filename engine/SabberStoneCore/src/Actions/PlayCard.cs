@@ -94,6 +94,7 @@ namespace SabberStoneCore.Actions
 				// remove from hand zone
 				PayloadRules.CapturePlay(source);
                 OutcastRules.Capture(source);
+                StayInHandRules.Capture(source);
                 CardSets.Client.Sets.DragonSoulShattered.Capture(source);
 				if (!RemoveFromZone.Invoke(c, source))
                 {
@@ -161,6 +162,9 @@ namespace SabberStoneCore.Actions
 						break;
 				}
 
+                if (playedFromHand && (source is Minion || source is Weapon) && game.State != State.COMPLETE)
+                    MiniaturizeRules.OnPlayedFromHand(source);
+
                 if (source is Spell && source.Power?.PowerTask is DecisionSpellTask) c[DecisionEcho] = 0;
                 if (HasDecisionPlay(c) || HasDecisionSpell(c))
                 {
@@ -177,6 +181,7 @@ namespace SabberStoneCore.Actions
         {
             PayloadRules.FinishPlay(c, source);
             OutcastRules.EndPrimary(source);
+            StayInHandRules.Finish(source);
             source[RepeatRules.PlayedCost] = 0;
             var game = c.Game;
             bool history = game.History;

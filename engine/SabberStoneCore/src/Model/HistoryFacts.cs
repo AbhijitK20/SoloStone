@@ -212,6 +212,8 @@ namespace SabberStoneCore.Model
 		internal readonly int? Turn;
         private readonly long _from,_until;
         internal readonly long ExcludedPlayId;
+        internal long FromSequence => _from;
+        internal bool WindowEmpty => !Turn.HasValue && _from >= _until;
         internal HistoryWindow(int turn) { Turn=turn;_from=0;_until=long.MaxValue;ExcludedPlayId=0; }
         internal HistoryWindow(long from,long until,long excludePlay=0) { Turn=null;_from=from;_until=until;ExcludedPlayId=excludePlay; }
         private HistoryWindow(int? turn,long from,long until,long excludePlay) { Turn=turn;_from=from;_until=until;ExcludedPlayId=excludePlay; }
