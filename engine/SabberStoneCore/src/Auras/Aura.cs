@@ -694,7 +694,7 @@ namespace SabberStoneCore.Auras
 			}
 			
 
-			if (EnchantmentCard != null && ((Game.History /*&& _tempList == null*/) || EnchantmentCard.Power.Trigger != null))
+			if (EnchantmentCard != null && ((Game.History /*&& _tempList == null*/) || EnchantmentCard.Power.Trigger != null || EnchantmentCard.Power.RetainEnchantmentActor))
 			{
 				Enchantment instance = Enchantment.GetInstance(entity.Controller, Owner, entity, in EnchantmentCard);
 				EnchantmentCard.Power.Trigger?.Activate(instance);

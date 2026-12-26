@@ -330,6 +330,10 @@ namespace SabberStoneCore.Actions
                 foreach (var actor in source.Controller.AppliedEnchantments)
                     if (CardCostDivisors.TryGetValue(actor.Card.AssetId, out int divisor))
                         amount /= divisor;
+            if (source.Zone == source.Controller.HandZone && source is Minion && amount > 1 && source.Controller.AppliedEnchantments != null)
+                foreach (var actor in source.Controller.AppliedEnchantments)
+                    if (actor.Card.Id == "AV_119e" && amount > 1)
+                        amount = Math.Max(1, amount - 2);
             return amount;
         }
 

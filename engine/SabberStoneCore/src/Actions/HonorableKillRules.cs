@@ -15,6 +15,9 @@ namespace SabberStoneCore.Actions
     public static class HonorableKillRules
     {
         public const GameTag HonorableKillTag = (GameTag)1920;
+        public const GameTag HonorablyKilledTag = (GameTag)32950;
+
+        public static bool IsInternalTag(GameTag tag) => tag == HonorablyKilledTag;
 
         private static readonly ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>> Effects =
             new ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>>(StringComparer.Ordinal);
@@ -67,6 +70,8 @@ namespace SabberStoneCore.Actions
             if (fatigue || corpseHit || source == null || target == null) return;
             if (!IsExactLethal(healthBefore, target.Health, healthDamage, healthReplaced, poisonFatal)) return;
 
+            target[HonorablyKilledTag] = 1;
+
             var game = target.Game;
             IPlayable keywordSource = combat ? HeroSwapRules.ResolvePhaseHero(source) : source;
             if (combat && keywordSource is Hero hero && hero.Weapon != null && hero.Weapon[HonorableKillTag] == 1)
@@ -74,10 +79,25 @@ namespace SabberStoneCore.Actions
 
             if (keywordSource == null || keywordSource.Controller != game.CurrentPlayer) return;
             if (keywordSource is Minion m && m.IsSilenced) return;
-            if (keywordSource[HonorableKillTag] != 1) return;
-            if (!Effects.TryGetValue(keywordSource.Card.Id, out var effect)) return;
 
             var controller = keywordSource.Controller;
+            if (keywordSource[HonorableKillTag] == 1 && Effects.TryGetValue(keywordSource.Card.Id, out var effect))
+                Fire(game, controller, keywordSource, target, effect);
+
+            var enchants = keywordSource.AppliedEnchantments;
+            if (enchants != null && enchants.Count > 0)
+            {
+                foreach (var ench in enchants.ToArray())
+                {
+                    if (ench.Power?.Enchant != null && Effects.TryGetValue(ench.Card.Id, out var enchEffect))
+                        Fire(game, controller, keywordSource, target, enchEffect);
+                }
+            }
+        }
+
+        private static void Fire(Game game, Controller controller, IPlayable keywordSource, ICharacter target,
+            Action<Game, Controller, IPlayable, ICharacter> effect)
+        {
             bool opened = game.History && game.PowerHistory?.Enabled == true;
             if (opened)
                 game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.TRIGGER, keywordSource.Id, "", 0, target.Id));
