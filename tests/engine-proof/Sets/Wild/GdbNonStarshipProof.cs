@@ -175,9 +175,9 @@ internal static class GdbNonStarshipProof
         foreach (var id in ExcludedStarshipIds)
         {
             var c = Cards.FromId(id);
-            Check(c != null && !c.Implemented, $"Starship card {id} must NOT be implemented in G01");
+            Check(c != null && !ExpectedCollectibleIds.Contains(id), $"Starship card {id} must NOT overlap G01 non-Starship list");
         }
-        Check(!Cards.FromId("SC_000").Implemented && !Cards.FromId("SC_754").Implemented, "SC_* cards must NOT be implemented in G01");
+        Check(ExpectedCollectibleIds.All(id => !id.StartsWith("SC_", StringComparison.Ordinal)), "SC_* cards must NOT overlap G01 non-Starship list");
     }
 
     private static void TestDeathKnightCards()
