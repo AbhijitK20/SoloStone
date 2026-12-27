@@ -37,7 +37,7 @@ public sealed class LocalDeck
     internal LocalDeck WithSideboards(IEnumerable<LocalSideboard> selections, bool complete = false, bool allowInactive = false)
     {
         var rows = (selections ?? Enumerable.Empty<LocalSideboard>()).ToArray();
-        LocalDecks.ValidateNativeSave(cards, rows, complete);
+        LocalDecks.ValidateNativeSave(cards, rows, complete, LocalDecks.TryHeroClass(Hero));
         var next = rows.ToDictionary(row => row.Source, row => row.Cards.ToArray());
         if (Id == "custom" && !allowInactive && !IsWild && next.SelectMany(row => row.Value).Any(id => !LocalCardCatalog.InActiveMeta(Cards.FromId(id))))
             throw new InvalidOperationException("Sideboard card is outside the active meta.");
@@ -75,7 +75,8 @@ public sealed class LocalDeck
         if (!IsClassic && result.Any(c => Cards.IsFormatLegal(c, SabberStoneCore.Enums.FormatType.FT_CLASSIC)))
             throw new InvalidOperationException("Mixed Classic deck: " + Id);
         SabberStoneCore.Actions.DeckbuildingRules.Validate(cards, sideboards,
-            IsClassic ? SabberStoneCore.Enums.FormatType.FT_CLASSIC : SabberStoneCore.Enums.FormatType.FT_WILD, drafted: Drafted);
+            IsClassic ? SabberStoneCore.Enums.FormatType.FT_CLASSIC : SabberStoneCore.Enums.FormatType.FT_WILD,
+            complete: true, drafted: Drafted, heroClass: LocalDecks.TryHeroClass(Hero));
 #endif
         return result;
     }
@@ -252,9 +253,12 @@ public static class LocalDecks
             }
             return new LocalDeck(name, hero, ids, classic: false, wild: true).WithSideboards(rows, complete, allowInactive: true);
         }
-        if (allIds.Any(id => !IsLegalWildCard(id)))
+        if (ids.Any(id => !IsLegalWildCard(id)))
             throw new InvalidOperationException("Card is not admitted for Wild play.");
-        var allowed = allIds.Distinct(StringComparer.Ordinal).ToArray();
+        foreach (var row in rows)
+            if (row?.Cards != null && row.Cards.Any(id => !IsVirtualSideboardCard(row.Source, id) && !IsLegalWildCard(id)))
+                throw new InvalidOperationException("Card is not admitted for Wild play.");
+        var allowed = ids.Distinct(StringComparer.Ordinal).ToArray();
         var deck = CreateCustom(name, hero, ids, PlayerHeroes, allowed, complete, classic: false, wild: true);
         return deck.WithSideboards(rows, complete, allowInactive: true);
     }
@@ -1506,6 +1510,13 @@ public static class LocalDecks
         : (SabberStoneCore.Enums.CardClass)Enum.Parse(typeof(SabberStoneCore.Enums.CardClass),
             LocalCoreProgression.ClassName(hero).Replace(" ", "").ToUpperInvariant());
 
+    internal static SabberStoneCore.Enums.CardClass TryHeroClass(string hero)
+    {
+        if (string.IsNullOrEmpty(hero) || !LocalCoreProgression.Heroes.Contains(hero))
+            return SabberStoneCore.Enums.CardClass.INVALID;
+        return HeroClass(hero);
+    }
+
     internal static bool IsAllowedInDeck(EngineCard card, SabberStoneCore.Enums.CardClass heroClass)
     {
 #if ENGINE_SOURCE
@@ -1546,7 +1557,16 @@ public static class LocalDecks
 #endif
     }
 
-    // A card the client treats as a sideboard owner that SoloStone does not model (E.T.C. Band Manager, Zilliax Deluxe 3000):
+    internal static bool IsVirtualSideboardCard(string owner, string cardId)
+    {
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.DeckbuildingRules.IsVirtualSideboardCard(owner, cardId);
+#else
+        return false;
+#endif
+    }
+
+    // A card the client treats as a sideboard owner that SoloStone does not model:
     // ValidateNativeSave refuses it in a main deck, so deck-code import drops it before saving.
     internal static bool IsUnsupportedSideboardOwner(string id)
     {
@@ -1559,7 +1579,8 @@ public static class LocalDecks
     }
 
     // Shared by recipe validation and native editor save; incomplete ownership never rejects a draft.
-    internal static void ValidateNativeSave(IEnumerable<string> main, IEnumerable<LocalSideboard> sideboards, bool complete = false)
+    internal static void ValidateNativeSave(IEnumerable<string> main, IEnumerable<LocalSideboard> sideboards, bool complete = false,
+        SabberStoneCore.Enums.CardClass heroClass = SabberStoneCore.Enums.CardClass.INVALID)
     {
         var ids = main.ToArray();
         var rows = (sideboards ?? Enumerable.Empty<LocalSideboard>()).ToArray();
@@ -1577,7 +1598,7 @@ public static class LocalDecks
                 && !SabberStoneCore.Actions.DeckbuildingRules.HasSideboard(id))
                 throw new InvalidOperationException("Unsupported native sideboard owner: " + id);
         SabberStoneCore.Actions.DeckbuildingRules.Validate(ids, rows.ToDictionary(row => row.Source, row => row.Cards.ToArray()),
-            SabberStoneCore.Enums.FormatType.FT_WILD, complete);
+            SabberStoneCore.Enums.FormatType.FT_WILD, complete, drafted: false, heroClass: heroClass);
 #else
         if (rows.Length != 0) throw new InvalidOperationException("Sideboards require the source engine.");
 #endif
@@ -1594,17 +1615,23 @@ public static class LocalDecks
 #endif
     }
 
-    // Engine deckbuilding legality of one sideboard selection (owner modelled by DeckbuildingRules, active meta). Native
-    // uses it for an owner whose server-delivered sideboard subset is empty offline (King of the Underbelly, 19499).
-    internal static bool SideboardEligible(string owner, string cardId)
+    // Engine deckbuilding legality of one sideboard selection (owner modelled by DeckbuildingRules). Native
+    // uses it for an owner whose server-delivered sideboard subset is empty offline (King of the Underbelly 19499, Zilliax 18465).
+    internal static bool SideboardEligible(string owner, string cardId) =>
+        SideboardEligible(owner, cardId, SabberStoneCore.Enums.CardClass.INVALID);
+
+    internal static bool SideboardEligible(string owner, string cardId, SabberStoneCore.Enums.CardClass heroClass)
     {
 #if ENGINE_SOURCE
         if (!SabberStoneCore.Actions.DeckbuildingRules.HasSideboard(owner) || cardId == null) return false;
         EngineCard card;
         try { card = Cards.FromId(cardId); } catch (KeyNotFoundException) { return false; }
+        if (card == null || !SabberStoneCore.Actions.DeckbuildingRules.Eligible(owner, card, SabberStoneCore.Enums.FormatType.FT_WILD, heroClass))
+            return false;
+        if (owner == SabberStoneCore.Actions.DeckbuildingRules.Zilliax) return true;
+        if (owner == SabberStoneCore.Actions.DeckbuildingRules.EtcBandManager) return IsLegalWildCard(cardId);
         // Eligible rejects most cards in a few field reads; the meta check scans policies, so it runs last.
-        return card != null && SabberStoneCore.Actions.DeckbuildingRules.Eligible(owner, card, SabberStoneCore.Enums.FormatType.FT_WILD)
-            && LocalCardCatalog.InActiveMeta(card);
+        return LocalCardCatalog.InActiveMeta(card);
 #else
         return false;
 #endif

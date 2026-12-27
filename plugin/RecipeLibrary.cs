@@ -250,10 +250,13 @@ public sealed class RecipeLibrary
             || boards.Any(board => board.Cards.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != board.Cards.Count))
             error("Duplicate card/sideboard records.");
         bool known = true;
-        foreach (var row in rows.Concat(boards.SelectMany(board => board.Cards)))
+        foreach (var item in rows.Select(row => (Owner: (string)null, Row: row))
+            .Concat(boards.SelectMany(board => board.Cards.Select(row => (Owner: board.Owner, Row: row)))))
         {
+            var row = item.Row;
             var card = FindCard(row.Id);
-            bool inPool = classic ? LocalDecks.StoredClassicCard(row.Id) : wild ? (poolIds.Contains(row.Id) || LocalDecks.IsAdmittedWildCard(row.Id)) : poolIds.Contains(row.Id);
+            bool virtualModule = item.Owner != null && LocalDecks.IsVirtualSideboardCard(item.Owner, row.Id);
+            bool inPool = virtualModule || (classic ? LocalDecks.StoredClassicCard(row.Id) : wild ? (poolIds.Contains(row.Id) || LocalDecks.IsAdmittedWildCard(row.Id)) : poolIds.Contains(row.Id));
             bool implemented = classic && LocalDecks.ClassicCards.Value.Length == 0 ? true : card != null && card.Implemented;
             if (card == null || !implemented || !inPool)
             { error((classic ? "Unregistered card or outside Classic pool: " : wild ? "Unregistered card or outside offline Wild pool: " : "Unregistered card or outside offline Standard pool: ") + row.Id); known = false; }
@@ -317,9 +320,13 @@ public sealed class RecipeLibrary
         if (errors.Count != 0) throw new InvalidOperationException(string.Join("\n", errors));
         var needed = recipe.Cards.Concat(recipe.Sideboards.SelectMany(board => board.Cards))
             .GroupBy(row => row.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Sum(row => row.Count));
-        // Every sideboard selection (Beatrix and Underbelly contraband) needs owned copies on top of the main deck's, as
-        // LocalProfile.IsDeckComplete checks. Fabled companions are never sold or granted: owning the primary owns them.
-        var exempt = new HashSet<string>(needed.Keys.Where(LocalDecks.IsFabledCompanion), StringComparer.Ordinal);
+        // Every collectible sideboard selection needs owned copies on top of the main deck's, as LocalProfile.IsDeckComplete
+        // checks. Fabled companions and virtual sideboard modules (Zilliax) are owned through their primary/owner.
+        var exempt = new HashSet<string>(needed.Keys.Where(LocalDecks.IsFabledCompanion)
+            .Concat(recipe.Sideboards.SelectMany(board => board.Cards
+                .Where(row => LocalDecks.IsVirtualSideboardCard(board.Owner, row.Id)
+                    && recipe.Cards.Any(main => main.Id == board.Owner) && ownedCount(board.Owner) > 0)
+                .Select(row => row.Id))), StringComparer.Ordinal);
         var copies = needed.Select(row => new RecipeCardCopies {
             Id = row.Key, Rarity = FindCard(row.Key).Rarity, Needed = row.Value,
             Owned = Math.Max(exempt.Contains(row.Key) ? row.Value : 0, ownedCount(row.Key))

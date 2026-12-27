@@ -8546,6 +8546,16 @@ public sealed class NativeMatch
                     new NativeTag { Name = (int)GameTag.COST, Value = beast.Cost },
                     new NativeTag { Name = (int)GameTag.ATK, Value = beast.Attack },
                     new NativeTag { Name = (int)GameTag.HEALTH, Value = beast.Health } }
+                // Zilliax Deluxe 3000 (and its cosmetic portraits TOY_330t5..t12) store 0/0/0 and hidden-number flags in DBF.
+                : !hidden && SabberStoneCore.Actions.DeckbuildingRules.IsZilliaxCard(name)
+                    && SabberStoneCore.Actions.GeneratedDefinitionRules.ZombeastStats(entity.Tags) is { } zilliax
+                ? new List<NativeTag> {
+                    new NativeTag { Name = (int)GameTag.COST, Value = zilliax.Cost },
+                    new NativeTag { Name = (int)GameTag.ATK, Value = zilliax.Attack },
+                    new NativeTag { Name = (int)GameTag.HEALTH, Value = zilliax.Health },
+                    new NativeTag { Name = (int)GameTag.HIDE_COST, Value = 0 },
+                    new NativeTag { Name = 3471, Value = 0 },
+                    new NativeTag { Name = 3472, Value = 0 } }
                 // A guess shows the printed cost of each printing. The client may have a different
                 // baseline for legacy cards, which would otherwise color an unmodified offer red or green.
                 : handGuessOffer

@@ -123,6 +123,7 @@ internal static partial class Program
         if (args.Contains("--dec20-classic-only")) { Dec20ClassicProfile(); return; }
         if (args.Contains("--classic-profile-only")) { ClassicProfileProof(); return; }
         if (args.Contains("--wild-profile-only")) { WildProfileProof(); return; }
+        if (args.Contains("--wild-sideboards-only")) { NativeMatch.ClockFreeBot = true; SideboardWildNativeProof(); return; }
         if (args.Contains("--uldum-fx")) { NativeMatch.ClockFreeBot = true; UldumFxHistory(); return; }
         if (args.Contains("--dragons-fx-only")) { NativeMatch.ClockFreeBot = true; DragonsFxHistory(); return; }
         if (args.Length >= 2 && args[0] == "--wild-candidate-sweep")
@@ -240,6 +241,7 @@ internal static partial class Program
         DebugScenarioTests();
         SandboxStageNative();
         WildProfileProof();
+        SideboardWildNativeProof();
         TrackerFacts();
         RunTreasureAdmission();
         HeistChapterAdmission();

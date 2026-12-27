@@ -63,7 +63,9 @@ internal static partial class NativeUIProbe
         try
         {
             if (!LocalSubsetOwner(sideboardDeck, out string owner, out bool ignores)) return true;
-            __result = LocalDecks.SideboardEligible(owner, cardId);
+            var heroClass = sideboardDeck?.MainDeck != null ? LocalDecks.TryHeroClass(NativeBaseHero(sideboardDeck.MainDeck))
+                : SabberStoneCore.Enums.CardClass.INVALID;
+            __result = LocalDecks.SideboardEligible(owner, cardId, heroClass);
             ignoresClassRule = __result && ignores;
             return false;
         }
@@ -81,7 +83,9 @@ internal static partial class NativeUIProbe
                 ignoreRules.Add(DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL);
                 ignoreRules.Add(DeckRule.RuleType.IS_DUAL_CLASS_CARD_OR_NEUTRAL);
             }
-            int outside = deck.GetCardsWithCardID().Count(id => !LocalDecks.SideboardEligible(owner, id));
+            var heroClass = side.MainDeck != null ? LocalDecks.TryHeroClass(NativeBaseHero(side.MainDeck))
+                : SabberStoneCore.Enums.CardClass.INVALID;
+            int outside = deck.GetCardsWithCardID().Count(id => !LocalDecks.SideboardEligible(owner, id, heroClass));
             reason = outside > 0 ? new RuleInvalidReason(GameStrings.Format("GLUE_COLLECTION_DECK_RULE_OUTSIDE_SIDEBOARD_SUBSET", outside), outside) : null;
             __result = outside == 0;
             return false;
@@ -467,7 +471,12 @@ internal static partial class NativeUIProbe
         deck.ClearSideboards();
         foreach (var row in rows)
         {
-            var sideboard = deck.GetOrCreateSideboard(row.Source, TAG_PREMIUM.NORMAL);
+            var ownerSlot = deck.GetSlots().FirstOrDefault(slot => slot.CardID == row.Source);
+            var ownerPremium = TAG_PREMIUM.NORMAL;
+            if (ownerSlot != null)
+                foreach (var candidate in new[] { TAG_PREMIUM.DIAMOND, TAG_PREMIUM.SIGNATURE, TAG_PREMIUM.GOLDEN })
+                    if (ownerSlot.SlotCount(candidate) > 0) { ownerPremium = candidate; break; }
+            var sideboard = deck.GetOrCreateSideboard(row.Source, ownerPremium);
             foreach (var card in row.CardEntries)
             {
                 // Native add sets Owned and splits blue ghosts exactly as it does in the main deck;
@@ -482,7 +491,7 @@ internal static partial class NativeUIProbe
     private static bool SupportedSideboards(CollectionDeck deck)
     {
         if (deck.GetAllSideboards().Any(row => row.Value == null || row.Value.GetSlots().Any(slot => slot == null))) return false;
-        try { LocalDecks.ValidateNativeSave(deck.GetCardsWithCardID(), ReadSideboards(deck)); return true; }
+        try { LocalDecks.ValidateNativeSave(deck.GetCardsWithCardID(), ReadSideboards(deck), heroClass: LocalDecks.TryHeroClass(NativeBaseHero(deck))); return true; }
         catch (InvalidOperationException) { return false; }
         catch (ArgumentException) { return false; }
     }

@@ -304,6 +304,26 @@ internal static class DeckCodeChecks
             Check(invalidBoard.SideboardCardsDropped == 1 && invalidBoard.Sideboards.Count == 0,
                 "Classic printing cannot enter a Wild sideboard");
 
+            if (LocalDecks.IsAdmittedWildCard("ETC_080") && LocalDecks.IsAdmittedWildCard("TOY_330"))
+            {
+                var wildEtcZilliax = NativeDeckCodeImport.Plan(Mage, "Wild ETC Zilliax", null,
+                    Main(("ETC_080", 1), ("TOY_330", 1), (neutral[0], 2)),
+                    new[] {
+                        ("ETC_080", "CS2_029", 1), ("ETC_080", "CS2_032", 1), ("ETC_080", "EX1_012", 1),
+                        ("ETC_080", "CS2_029", 1), ("ETC_080", "CS2_012", 1),
+                        ("TOY_330", "TOY_330t98", 1), ("TOY_330", "TOY_330t99", 1), ("TOY_330", "TOY_330t11", 1),
+                        ("TOY_330", "TOY_330t97", 1)
+                    }, wild: true);
+                Check(wildEtcZilliax.IsWild && wildEtcZilliax.Cards.Contains("ETC_080") && wildEtcZilliax.Cards.Contains("TOY_330")
+                    && wildEtcZilliax.Sideboards.Count == 2
+                    && wildEtcZilliax.Sideboards.Single(b => b.Source == "ETC_080").Cards.SequenceEqual(new[] { "CS2_029", "CS2_032", "EX1_012" })
+                    && wildEtcZilliax.Sideboards.Single(b => b.Source == "TOY_330").Cards.SequenceEqual(new[] { "TOY_330t98", "TOY_330t99", "TOY_330t11" })
+                    && wildEtcZilliax.SideboardCardsDropped == 3,
+                    "Wild deck code imports ETC band and non-collectible Zilliax modules while dropping duplicate/off-class/extra picks");
+                var savedWildBoards = profile.CreateDraftFromCode(wildEtcZilliax.Name, Mage, wildEtcZilliax.Cards, wildEtcZilliax.Sideboards, LocalProfile.WildFormat);
+                Check(savedWildBoards.Sideboards.Count == 2, "Wild ETC + Zilliax sideboards save through CreateDraftFromCode");
+            }
+
             var legacy = new[] { "CS2_171", "CS2_173", "EX1_116", "EX1_016", "EX1_298" };
             foreach (var (hero, spell) in new[] { (Mage, "CS2_029"), ("HERO_04", "CS2_093"), ("HERO_09", "CS1_112"), (Warrior, "EX1_407") })
             {

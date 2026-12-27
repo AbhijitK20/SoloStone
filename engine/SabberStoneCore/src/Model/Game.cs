@@ -130,9 +130,15 @@ namespace SabberStoneCore.Model
 
         private static bool IsMonsterHuntHero(Card card) => card?.Id.StartsWith("GILA_", StringComparison.Ordinal) == true;
 
-        public Card MatchCard(Card card) =>
-            _gameConfig.Coop ? CardSets.Client.Adventures.NefarianRises.NefarianBoss.Printing(card)
+        public Card MatchCard(Card card)
+        {
+            var resolved = _gameConfig.Coop ? CardSets.Client.Adventures.NefarianRises.NefarianBoss.Printing(card)
                 : Loader.ClassicMatchCatalog.Resolve(this, card);
+            if (resolved != null && resolved.Id == DeckbuildingRules.Zilliax
+                && resolved[GameTag.MODULAR_ENTITY_PART_1] == 0 && State == State.RUNNING)
+                return GeneratedDefinitionRules.RandomZilliax(this);
+            return resolved;
+        }
 
 		/// <summary>The match's random pool policy (see <see cref="GameConfig.PoolFormat"/>).</summary>
 		public GenerationFormat PoolFormat => _gameConfig.EffectivePoolFormat;
@@ -397,16 +403,18 @@ namespace SabberStoneCore.Model
             if (reverseDecks) gameConfig.Player2Deck?.Reverse();
 
             // Keep the configured player deck aligned with its slots across restarts.
+            var p1Zilliax = DeckbuildingRules.ResolveZilliax(gameConfig.Player1Deck, gameConfig.Player1Sideboards, gameConfig.FormatType);
+            var p2Zilliax = DeckbuildingRules.ResolveZilliax(gameConfig.Player2Deck, gameConfig.Player2Sideboards, gameConfig.FormatType);
             if (gameConfig.Player1Deck != null)
                 foreach (var card in reverseDecks ? gameConfig.Player1Deck.AsEnumerable().Reverse() : gameConfig.Player1Deck)
                 {
                     Player1.DeckCards.Add(card);
-                    FromCard(Player1, card, null, Player1.DeckZone);
+                    FromCard(Player1, card.Id == DeckbuildingRules.Zilliax && p1Zilliax != null ? p1Zilliax : card, null, Player1.DeckZone);
                 }
 			gameConfig.Player2Deck?.ForEach(p =>
 			{
 				Player2.DeckCards.Add(p);
-				FromCard(Player2, p, null, Player2.DeckZone);
+				FromCard(Player2, p.Id == DeckbuildingRules.Zilliax && p2Zilliax != null ? p2Zilliax : p, null, Player2.DeckZone);
 			});
             DeckbuildingRules.Bind(Player1, gameConfig.Player1Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
             DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);

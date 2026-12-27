@@ -794,6 +794,7 @@ namespace SabberStoneCore.Actions
 						adjacency.Activate(p);
 					hand.Auras.ForEach(a => a.EntityAdded(p));
                     CostRules.RefreshHandAuras(c.Game);
+                    GeneratedDefinitionRules.ActivateHandAuras(p);
                     if (TemporaryRules.IsTemporary(p)) TemporaryRules.OnHandEntry(p);
 				}
 				else if (deck != null)

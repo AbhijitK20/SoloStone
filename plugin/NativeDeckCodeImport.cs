@@ -144,7 +144,7 @@ internal static class NativeDeckCodeImport
         catch (InvalidOperationException error) { throw new DeckCodeRefusal(DeckCodeRefusalReason.Malformed, error.Message); }
         plan.Cards = ids;
 
-        // 4. Sideboards: an owner SoloStone models, in the deck, with eligible cards that fit; anything else is dropped whole.
+        // 4. Sideboards: an owner SoloStone models, in the deck, with eligible cards that fit; anything else is dropped.
         foreach (var owner in sideRows.GroupBy(row => row.owner ?? "", StringComparer.Ordinal))
         {
             var wanted = owner.SelectMany(row => Enumerable.Repeat(row.id, row.qty)).ToList();
@@ -152,9 +152,12 @@ internal static class NativeDeckCodeImport
             if (!classic && owner.Key.Length > 0 && ids.Contains(owner.Key) && LocalDecks.HasModelledSideboard(owner.Key))
                 foreach (string id in wanted)
                     // Drop unsupported picks here so one invalid sideboard cannot prevent saving the main deck.
-                    if (id != null && LocalDecks.SideboardEligible(owner.Key, id) && (!wild || WildUsable(id))
-                        && board.Count < LocalDecks.SideboardSlotCount(owner.Key)) board.Add(id);
-            bool accepted = board.Count > 0 && FitsSideboard(ids, owner.Key, board);
+                    if (id != null && LocalDecks.SideboardEligible(owner.Key, id, heroClass)
+                        && (LocalDecks.IsVirtualSideboardCard(owner.Key, id) || !wild || WildUsable(id))
+                        && board.Count < LocalDecks.SideboardSlotCount(owner.Key)
+                        && FitsSideboard(ids, owner.Key, board.Concat(new[] { id }).ToList(), heroClass))
+                        board.Add(id);
+            bool accepted = board.Count > 0 && FitsSideboard(ids, owner.Key, board, heroClass);
             if (accepted) plan.Sideboards.Add(new LocalSideboard { Source = owner.Key, Cards = board });
             plan.SideboardCardsDropped += wanted.Count - (accepted ? board.Count : 0);
         }
@@ -170,9 +173,9 @@ internal static class NativeDeckCodeImport
         catch (InvalidOperationException) { return false; }
     }
 
-    private static bool FitsSideboard(IEnumerable<string> main, string owner, List<string> board)
+    private static bool FitsSideboard(IEnumerable<string> main, string owner, List<string> board, SabberStoneCore.Enums.CardClass heroClass)
     {
-        try { LocalDecks.ValidateNativeSave(main, new[] { new LocalSideboard { Source = owner, Cards = board } }); return true; }
+        try { LocalDecks.ValidateNativeSave(main, new[] { new LocalSideboard { Source = owner, Cards = board } }, heroClass: heroClass); return true; }
         catch (InvalidOperationException) { return false; }
     }
 
