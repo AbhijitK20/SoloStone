@@ -83,6 +83,7 @@ internal static class FestivalProof
         TestWarrior();
         TestNeutral();
         TestCloneAndSnapshotRoundTrip();
+        TestAstraRegressions();
         UntouchableBoardSourceCheck.Run();
         CheckFestivalCoreZeroCardLiterals();
         Console.WriteLine($"PASS wild-festival: {AllImplementedCollectibles.Length}/176 collectibles + Finale + Overheal + Harmonic/Remixed + Clone/Snapshot");
@@ -121,6 +122,7 @@ internal static class FestivalProof
             History = true,
             EnableCorpses = corpses,
             FormatType = FormatType.FT_WILD,
+            PoolFormat = GenerationFormat.Wild,
             Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 15).ToList(),
             Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 15).ToList(),
         });
@@ -1504,16 +1506,34 @@ internal static class FestivalProof
 
     private static void TestCloneAndSnapshotRoundTrip()
     {
-        // Suspended Finale Discover + Harmonic + Remixed + Fizzle Snapshot + Upgraded CNE + Arcanite Ripper
-        var g = NewGame(CardClass.DEATHKNIGHT, CardClass.MAGE, mana: 5, corpses: true);
+        // Active Finale Discover + Harmonic + Remixed + Fizzle Snapshot payload + Upgraded CNE + Upgraded Arcanite Ripper
+        var g = NewGame(CardClass.DEATHKNIGHT, CardClass.MAGE, mana: 10, corpses: true);
         CorpseRules.Gain(g.Player1, 2);
         var cne = Hand(g.Player1, "ETC_210");
         CorpseRules.TrySpend(g.Player1, 2);
         int cneSum = cne[GameTag.TAG_SCRIPT_DATA_NUM_1] + cne[GameTag.TAG_SCRIPT_DATA_NUM_2] + cne[(GameTag)2889] + cne[(GameTag)2919];
+
+        // Equip & upgrade Arcanite Ripper to 2/2 Blighthead before snapshot
+        var rip = Hand(g.Player1, "ETC_423"); // 3 mana
+        Check(Play(g.Player1, rip), "Arcanite Ripper equips before snapshot");
+        g.Player1.Hero.TakeDamage(g.Player2.Hero, 2);
+        Check(g.Player1.Hero.Weapon[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2, "Arcanite Ripper upgraded to 2 before snapshot");
+
+        // Buff a card in hand and take Fizzle Snapshot before snapshot round-trip
+        var buffedHand = (Minion)Hand(g.Player1, "CS2_231");
+        Generic.AddEnchantmentBlock(g, Cards.FromId("ETC_427e"), g.Player1.Hero, buffedHand); // +2/+2 -> 3/3
+        var fizzle = Hand(g.Player1, "ETC_113"); // 3 mana
+        Check(Play(g.Player1, fizzle), "Fizzle takes Snapshot before snapshot round-trip");
+        var snapCard = g.Player1.DeckZone.First(c => c.Card.Id == "ETC_113t");
+        Generic.Draw(g.Player1, snapCard);
+
         var hm = Hand(g.Player1, "ETC_427");
         var rm = Hand(g.Player1, "JAM_033");
         string rmForm = rm.Card.Id;
-        var gw = Hand(g.Player1, "ETC_088"); // 5-mana Finale: Discover 2 spells
+
+        // Play Ghost Writer (5 mana) with exact 5 remaining mana -> active Finale suspended on first Discover
+        g.Player1.BaseMana = 5; g.Player1.UsedMana = 0;
+        var gw = Hand(g.Player1, "ETC_088");
         Check(Play(g.Player1, gw), "Ghost Writer Finale suspends on first Discover");
         Check(g.Player1.Choice != null, "Choice open before clone/snapshot");
 
@@ -1525,16 +1545,325 @@ internal static class FestivalProof
         PickFirst(cloned.Player1);
         Check(cloned.Player1.Choice == null, "Clone finishes both Finale Discovers");
 
-        // Snapshot round-trip
+        // Snapshot round-trip (active Finale + Fizzle payload + Arcanite Ripper + CNE)
         byte[] bytes = g.SaveSnapshot();
         var loaded = Game.LoadSnapshot(bytes);
         var loadedCne = loaded.IdEntityDic[cne.Id];
         int loadedSum = loadedCne[GameTag.TAG_SCRIPT_DATA_NUM_1] + loadedCne[GameTag.TAG_SCRIPT_DATA_NUM_2] + loadedCne[(GameTag)2889] + loadedCne[(GameTag)2919];
         Check(loadedSum == cneSum, "Snapshot preserves upgraded CNE script data");
         Check(loaded.IdEntityDic[hm.Id].Card.Id == "ETC_427" && loaded.IdEntityDic[rm.Id].Card.Id == rmForm, "Snapshot preserves Harmonic/Remixed");
+        // Even if mana is artificially restored before resuming, captured active Finale still triggers second Discover
+        loaded.Player1.UsedMana = 0;
         PickFirst(loaded.Player1);
-        Check(loaded.Player1.Choice != null, "Snapshot preserves captured Finale state for second Discover");
+        Check(loaded.Player1.Choice != null, "Snapshot preserves active Finale state across mana change");
         PickFirst(loaded.Player1);
         Check(loaded.Player1.Choice == null, "Snapshot finishes both Finale Discovers");
+        // Play loaded Fizzle Snapshot and verify buffed 3/3 card state survived snapshot round-trip
+        while (loaded.Player1.HandZone.Count > 1)
+            loaded.Player1.HandZone.Remove(loaded.Player1.HandZone.First(c => c.Id != snapCard.Id));
+        loaded.Player1.BaseMana = 10; loaded.Player1.UsedMana = 0;
+        Check(Play(loaded.Player1, loaded.IdEntityDic[snapCard.Id]), "Loaded Fizzle Snapshot plays");
+        var restoredWisp = loaded.Player1.HandZone.OfType<Minion>().FirstOrDefault(m => m.Card.Id == "CS2_231");
+        Check(restoredWisp != null && restoredWisp.AttackDamage == 3 && restoredWisp.Health == 3,
+            "Snapshot preserves Fizzle payload entity state (3/3 Wisp)");
+        // Break loaded Arcanite Ripper and verify Deathrattle summons 2/2 Blighthead
+        loaded.Player1.Hero.RemoveWeapon();
+        loaded.ProcessTasks();
+        var loadedGhoul = loaded.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "ETC_423t");
+        Check(loadedGhoul != null && loadedGhoul.AttackDamage == 2 && loadedGhoul.Health == 2,
+            "Snapshot preserves upgraded Arcanite Ripper Deathrattle (2/2 Blighthead)");
+
+        // Inactive Finale across snapshot + mana drained to 0: MUST NOT trigger second Discover!
+        var gi = NewGame(CardClass.MAGE, CardClass.WARRIOR, mana: 8);
+        var gwi = Hand(gi.Player1, "ETC_088"); // 5 mana with 8 available -> inactive Finale (3 mana left)
+        Check(Play(gi.Player1, gwi), "Ghost Writer non-Finale suspends on first Discover");
+        byte[] inactiveBytes = gi.SaveSnapshot();
+        var loadedInactive = Game.LoadSnapshot(inactiveBytes);
+        loadedInactive.Player1.UsedMana = loadedInactive.Player1.BaseMana; // drain live mana to 0 before answering!
+        PickFirst(loadedInactive.Player1);
+        Check(loadedInactive.Player1.Choice == null, "Inactive Finale marker survives snapshot and resists live-mana=0 fallback");
+    }
+
+    private static void TestAstraRegressions()
+    {
+        // 1. Mish-Mash Mosher vs Immune 0-Attack defender terminates cleanly (bounded iterative chain, no recursion)
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE);
+            var mosh = Board(g.Player1, "ETC_419");
+            mosh.IsExhausted = false;
+            var imm = Board(g.Player2, "CS2_231"); // 1/1
+            imm.AttackDamage = 0;
+            imm.IsImmune = true;
+            Generic.AttackBlock(g.Player1, mosh, imm, true, false);
+            Check(mosh.AttackDamage == 3 + 14 && !mosh.IsDead, "ETC_419 bounded at 14 extra attacks vs Immune 0-Atk defender");
+        }
+
+        // 4. Custom Discover records DiscoverCompletedFact in HistoryFacts
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, mana: 1);
+            var enemy = Board(g.Player2, "CS2_182");
+            int discoversBefore = g.HistoryFacts.Query.Events<DiscoverCompletedFact>().Count();
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_394"), enemy), "ETC_394 Finale plays");
+            PickFirst(g.Player1);
+            Check(g.HistoryFacts.Query.Events<DiscoverCompletedFact>().Count() == discoversBefore + 1,
+                "Custom Discover records DiscoverCompletedFact");
+        }
+
+        // 5. Counterspelled Riff is NOT replayed by next Riff Finale
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE, mana: 10);
+            var cs = (Spell)Entity.FromCard(g.Player2, Cards.FromId("EX1_287"), null, g.Player2.SecretZone);
+            cs.Card.Power?.Trigger?.Activate(cs);
+            cs.IsExhausted = false;
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_363")), "Verse Riff played into Counterspell");
+            Check(g.Player1.Hero.Armor == 0, "Counterspell countered Verse Riff");
+            g.Player1.BaseMana = 3; g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_364")), "Chorus Riff Finale plays");
+            Check(g.Player1.Hero.Armor == 0 && g.Player1.Hero.AttackDamage == 0,
+                "Chorus Riff Finale did NOT replay Counterspelled Verse Riff");
+        }
+
+        // 6. Symphony of Sins resolves selected Movement BEFORE shuffling the remaining 6 into deck
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+            while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
+            Deck(g.Player1, "CS2_182");
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_085")), "Symphony of Sins plays");
+            PickFirst(g.Player1);
+            Check(g.Player1.HandZone.All(c => !c.Card.Id.StartsWith("ETC_085t")),
+                "Selected Movement resolved before shuffling remaining 6 Movements into deck");
+            Check(g.Player1.DeckZone.Count(c => c.Card.Id.StartsWith("ETC_085t")) == 6,
+                "All 6 remaining Movements shuffled into deck after resolution");
+        }
+
+        // 7. Fizzle Snapshot once-per-game guard blocks copied second Snapshot
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE);
+            Hand(g.Player1, "CS2_029");
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_113")), "Fizzle plays");
+            var snap = g.Player1.DeckZone.First(c => c.Card.Id == "ETC_113t");
+            Generic.Draw(g.Player1, snap);
+            var snapCopy = Generic.Copy(g.Player1, g.Player1.Hero, snap, Zone.HAND);
+            Check(Play(g.Player1, snap), "First Snapshot plays");
+            int handAfterFirst = g.Player1.HandZone.Count;
+            Check(Play(g.Player1, snapCopy), "Copied second Snapshot plays");
+            Check(g.Player1.HandZone.Count == handAfterFirst - 1, "Second Snapshot did not restore cards (once-per-game guard)");
+        }
+
+        // 8. Death Growl skips printed Deathrattle on silenced donor; Boneshredder skips silenced dead minion & captures granted Deathrattle
+        {
+            var g = NewGame(CardClass.DEATHKNIGHT, CardClass.MAGE);
+            var left = Board(g.Player1, "CS2_231");
+            var mid = Board(g.Player1, "ETC_086"); // printed Deathrattle
+            mid.Silence();
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_424"), mid), "Death Growl on silenced donor plays");
+            Check(!left.HasDeathrattle, "Death Growl did NOT copy printed Deathrattle from silenced donor");
+
+            // Boneshredder in starting deck opts into PayloadRules death capture
+            var g2 = new Game(new GameConfig
+            {
+                RandomSeed = 1809,
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.DEATHKNIGHT,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                Shuffle = false,
+                SkipMulligan = true,
+                History = true,
+                EnableCorpses = true,
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                Player1Deck = new List<Card> { Cards.FromId("ETC_428"), Cards.FromId("CS2_182"), Cards.FromId("CS2_182") },
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 5).ToList(),
+            });
+            g2.StartGame();
+            g2.Player1.Choice = null; g2.Player2.Choice = null;
+            g2.State = State.RUNNING; g2.Step = Step.MAIN_ACTION; g2.CurrentPlayer = g2.Player1;
+            g2.Player1.BaseMana = 10; g2.Player1.UsedMana = 0;
+            while (g2.Player1.HandZone.Count > 0) g2.Player1.HandZone.Remove(0);
+            var sil = Board(g2.Player1, "ETC_086");
+            sil.Silence();
+            sil.Destroy();
+            g2.DeathProcessingAndAuraUpdate();
+            CorpseRules.Gain(g2.Player1, 5);
+            var bs = Hand(g2.Player1, "ETC_428");
+            Check(!PoweredUp.IsMet(bs), "Boneshredder ignores silenced dead Deathrattle minion");
+        }
+
+        // 9. Cosmic Keyboard breaking on last Durability with Instrument Smasher does NOT double-remove replacement weapon
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            Board(g.Player1, "ETC_400"); // Instrument Smasher
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_521")), "Cosmic Keyboard equips");
+            g.Player1.Hero.Weapon.Damage = 2; // 1 durability left
+            Check(Play(g.Player1, Hand(g.Player1, "CS2_024"), g.Player2.Hero), "Spell breaks Cosmic Keyboard");
+            g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.Hero.Weapon != null && CardClassRules.IsClassCard(g.Player1.Hero.Weapon.Card, CardClass.DEMONHUNTER),
+                "Instrument Smasher replacement weapon survives death processing without double-removal");
+        }
+
+        // 10. Felstring Harp + Auchenai commits durability before healing and does NOT re-enter replacement infinitely
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_084")), "Felstring Harp equips");
+            Board(g.Player1, "EX1_591"); // Auchenai Soulpriest: healing deals damage
+            g.DeathProcessingAndAuraUpdate();
+            int hpBefore = g.Player1.Hero.Health;
+            g.Player1.Hero.TakeDamage(g.Player2.Hero, 3);
+            Check(g.Player1.Hero.Weapon.Durability == 2, "Felstring Harp lost exactly 1 Durability under Auchenai");
+            Check(g.Player1.Hero.Health == hpBefore - 2, "Auchenai converted Harp's 2 heal into 2 damage without re-entering Harp");
+        }
+
+        // 11. Remixed card drawn during BEGIN_DRAW (State == RUNNING) stays base form until Turn 1 MainStartTriggers
+        {
+            var g = new Game(new GameConfig
+            {
+                RandomSeed = 1809,
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.MAGE,
+                Player2HeroClass = CardClass.WARRIOR,
+                FillDecks = false,
+                Shuffle = false,
+                SkipMulligan = false,
+                History = true,
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("JAM_000"), 10).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+            });
+            g.StartGame();
+            Check(g.Step == Step.BEGIN_MULLIGAN, "Game paused in BEGIN_MULLIGAN");
+            Check(g.Player1.HandZone.All(c => c.Card.Id == "JAM_000"),
+                "Remixed cards stay in base form during BEGIN_DRAW/BEGIN_MULLIGAN even when State == RUNNING");
+        }
+
+        // 12. Cosmic Keyboard with 0-cost spell summons 0/0 Elemental (dies, not 1/1)
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_521")), "Cosmic Keyboard equips");
+            Check(Play(g.Player1, Hand(g.Player1, "GAME_005")), "0-cost Coin cast");
+            Check(g.Player1.BoardZone.CountInteractable() == 0, "Cosmic Keyboard on 0-cost spell does not leave a 1/1 Elemental");
+        }
+
+        // 13. Audio Splitter, Plagiarizarrr, Tony preserve buffs & Tony preserves exact deck order
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            var sp = Hand(g.Player1, "CS2_029"); // 4-cost Fireball
+            CostRules.AddModifier((Playable)sp, SabberStoneCore.Enchants.EffectOperator.SUB, 2); // discounted to 2
+            var split = Board(g.Player1, "ETC_536");
+            split.Destroy(); g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.HandZone.Count == 2 && g.Player1.HandZone.All(c => c.Cost == 2),
+                "Audio Splitter preserved cost discount on copied spell");
+
+            var g2 = NewGame(CardClass.WARRIOR, CardClass.MAGE, mana: 10);
+            while (g2.Player2.DeckZone.Count > 0) g2.Player2.DeckZone.Remove(0);
+            var bot = Deck(g2.Player2, "CS2_231");
+            var top = (Minion)Deck(g2.Player2, "CS2_200");
+            Generic.AddEnchantmentBlock(g2, Cards.FromId("ETC_427e"), g2.Player2.Hero, top); // buffed 8/9 on top
+            Check(Play(g2.Player1, Hand(g2.Player1, "ETC_541")), "Tony plays (non-Finale)");
+            Check(g2.Player1.DeckZone.TopCard.Card.Id == "CS2_200" && ((Minion)g2.Player1.DeckZone.TopCard).AttackDamage == 8
+                && g2.Player1.DeckZone[0].Card.Id == "CS2_231",
+                "Tony preserved exact opponent deck order and card buffs without shuffling");
+        }
+
+        // 14. Reverberations preserves board minion state (damage/buffs)
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+            var foe = Board(g.Player2, "CS2_200"); // 6/7
+            foe.Damage = 3;
+            Check(Play(g.Player1, Hand(g.Player1, "JAM_031"), foe), "Reverberations plays");
+            var copy = g.Player1.BoardZone.Interactable.First(m => m.Card.Id == "CS2_200");
+            Check(copy.Damage == 3, "Reverberations preserved damaged minion state");
+        }
+
+        // 15. Flowrider draws exact bound buffed spell entity from deck & records DiscoverCompletedFact
+        {
+            var g = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+            g.Player1.OverloadLocked = 1;
+            while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
+            var sp1 = Deck(g.Player1, "CS2_029");
+            CostRules.AddModifier((Playable)sp1, SabberStoneCore.Enchants.EffectOperator.SUB, 2); // 2-cost Fireball
+            int discBefore = g.HistoryFacts.Query.Events<DiscoverCompletedFact>().Count();
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_359")), "Flowrider plays while Overloaded");
+            PickFirst(g.Player1);
+            Check(g.Player1.HandZone.Count == 1 && g.Player1.HandZone[0].Id == sp1.Id && g.Player1.HandZone[0].Cost == 2,
+                "Flowrider drew the exact bound deck spell entity with its discount");
+            Check(g.HistoryFacts.Query.Events<DiscoverCompletedFact>().Count() == discBefore + 1,
+                "Flowrider recorded DiscoverCompletedFact");
+        }
+
+        // 17. Screaming Banshee triggers on committed positive Hero Health delta (max Health gain, not only Heal)
+        {
+            var g = NewGame(CardClass.DEATHKNIGHT, CardClass.MAGE);
+            Board(g.Player1, "ETC_522");
+            g.Player1.Hero.BaseHealth += 5; // +5 Health delta (e.g. Vampiric Blood)
+            var soul = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "ETC_522t");
+            Check(soul != null && soul.AttackDamage == 5 && soul.Health == 5,
+                "Screaming Banshee summoned 5/5 Soul on positive Hero Health delta");
+        }
+
+        // 18. Free Spirit + Razorfen Rockstar fires ONE single Armor gain event (1 + 1 = 2, plus Rockstar +2 = 4, NOT 6)
+        {
+            var g = NewGame(CardClass.DRUID, CardClass.MAGE);
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_382")), "Free Spirit plays (+1 Hero Power Armor)");
+            Board(g.Player1, "ETC_355"); // Razorfen Rockstar (+2 per Armor gain event)
+            Check(g.Process(HeroPowerTask.Any(g.Player1)), "Druid Hero Power activates");
+            Check(g.Player1.Hero.Armor == 4, "Free Spirit modified Hero Power Armor at source (1+1)+2 = 4 (single event)");
+        }
+
+        // 19. Dreamboat counts only direct Overheals, NOT nested Overheals triggered during resolution
+        {
+            var g = NewGame(CardClass.PRIEST, CardClass.MAGE);
+            var ally = Board(g.Player1, "CS2_182"); // full health -> direct Overheal #1
+            var dummy = Board(g.Player1, "CS2_231");
+            dummy.Damage = 0;
+            // Register a temporary Overheal on ally that heals dummy (causing a nested Overheal)
+            using (OverhealRules.RegisterScopedForTest(Cards.FromId("CS2_182"), (game, ctrl, m, ex) =>
+                HealingRules.Heal(m, new ICharacter[] { dummy }, 2)))
+            {
+                // Damage dummy slightly? No, leave dummy NOT in others by damaging ally's nested target on opponent side!
+                var oppMinion = Board(g.Player2, "CS2_182");
+                using (OverhealRules.RegisterScopedForTest(Cards.FromId("CS2_182"), (game, ctrl, m, ex) =>
+                {
+                    if (m.Id == ally.Id) HealingRules.Heal(m, new ICharacter[] { oppMinion }, 2);
+                }))
+                {
+                    // Remove dummy so only `ally` is healed directly by Dreamboat
+                    dummy.Destroy(); g.DeathProcessingAndAuraUpdate();
+                    var db = (Minion)Hand(g.Player1, "ETC_332");
+                    Check(Play(g.Player1, db), "Dreamboat plays");
+                    Check(db.AttackDamage == 2 && db.Health == 3,
+                        "Dreamboat gained +1/+1 for 1 direct Overheal (ignored nested Overheal)");
+                }
+            }
+        }
+
+        // 21. Bounced & replayed Freebird counts its own prior play event
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE);
+            var fb = (Minion)Hand(g.Player1, "ETC_336");
+            Check(Play(g.Player1, fb), "Freebird played first time (2/2)");
+            Check(fb.AttackDamage == 2, "First Freebird is 2/2");
+            Generic.ReturnToHandBlock(g.Player1, fb);
+            Check(Play(g.Player1, fb), "Same Freebird entity replayed after bounce");
+            Check(fb.AttackDamage == 3 && fb.Health == 3, "Bounced/replayed Freebird counted its own prior play (+1/+1 -> 3/3)");
+        }
+
+        // 22. Two Annoying Fans stack continuous CANT_ATTACK aura independently; silencing target keeps aura
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE);
+            var tgt = Board(g.Player1, "CS2_182");
+            var f1 = (Minion)Hand(g.Player1, "ETC_109");
+            var f2 = (Minion)Hand(g.Player1, "ETC_109");
+            Check(Play(g.Player1, f1, tgt), "First Annoying Fan plays");
+            Check(Play(g.Player1, f2, tgt), "Second Annoying Fan plays");
+            tgt.Silence();
+            g.AuraUpdate();
+            Check(tgt.CantAttack, "Target keeps Fan CANT_ATTACK aura even after target is Silenced");
+            f1.Destroy(); g.DeathProcessingAndAuraUpdate();
+            Check(tgt.CantAttack, "Target still cannot attack while second Annoying Fan is alive");
+            f2.Destroy(); g.DeathProcessingAndAuraUpdate();
+            Check(!tgt.CantAttack, "Target can attack once both Annoying Fans die");
+        }
     }
 }

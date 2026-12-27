@@ -23,7 +23,7 @@ namespace SabberStoneCore.Model
             if(entity is Hero && ReferenceEquals(entity.Controller.Hero,entity) && oldHealth!=entity.Health)
             {
                 Store.Append(new HeroHealthChangedFact(Seq,Turn,entity.Controller.Id,Active,entity.Id,oldHealth,entity.Health,reason));
-                Actions.FestivalHandRules.OnHeroHealthChanged(entity.Controller);
+                Actions.FestivalHandRules.OnHeroHealthChanged(entity.Controller, entity.Health - oldHealth);
             }
             if (entity is Hero hero) hero.ResolveFullHealthGrants();
         }

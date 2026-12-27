@@ -514,7 +514,14 @@ namespace SabberStoneCore.Auras
 					foreach (var power in Owner.Controller.Opponent.HeroPowers) Apply(power);
 					break;
                 case AuraType.ATTACHED:
-                    Apply((IPlayable)((Enchantment)Owner).Target);
+                    int boundTarget = Owner[Actions.FestivalHandRules.FanTargetEntity];
+                    if (boundTarget > 0)
+                    {
+                        if (Game.IdEntityDic.TryGetValue(boundTarget, out var bound) && bound is Minion bm && bm.Zone?.Type == Zone.PLAY && !bm.IsDead)
+                            Apply(bm);
+                    }
+                    else
+                        Apply((IPlayable)((Enchantment)Owner).Target);
                     break;
 				case AuraType.SELF:
 					Apply(Owner);

@@ -12,8 +12,9 @@ namespace SabberStoneCore.Actions
     /// <summary>
     /// Native Festival of Legends &amp; Audiopocalypse shared rules:
     /// Harmonic/Dissonant hand swaps (MAIN_NEXT, owner turn end), Remixed hand transforms
-    /// (on hand entry / turn 1 start, and MAIN_CLEANUP, owner turn end), Hero Power Armor/Attack bonuses,
-    /// Corpse-spent hand/deck upgrades, and hero health-change / damage-replacement weapon hooks.
+    /// (on hand entry after opening steps / Turn 1 start, and MAIN_CLEANUP, owner turn end),
+    /// Hero Power Armor/Attack bonuses, Corpse-spent hand/deck upgrades,
+    /// hero health-change / health-gain / damage-replacement hooks, and source-bound Fan aura targeting.
     /// Zero card-ID literals live here; card scripts register by definition/ID at load time.
     /// </summary>
     public static class FestivalHandRules
@@ -27,11 +28,16 @@ namespace SabberStoneCore.Actions
         public const GameTag ManastormGroup = (GameTag)33355;
         public const GameTag RiffStopperDepth = (GameTag)33356;
         public const GameTag BonusArmorGaining = (GameTag)33357;
-        public const GameTag HeroHealedTurn = (GameTag)33358;
+        public const GameTag FizzleSnapshotPlayed = (GameTag)33358;
         public const GameTag RockDuelUnplayable = (GameTag)33359;
         public const GameTag ReplacedWeapon = (GameTag)33360;
+        // 33361 is FinaleRules.CapturedFinale.
+        public const GameTag MosherDepth = (GameTag)33362;
+        public const GameTag ReplacingDamage = (GameTag)33363;
+        public const GameTag FanTargetEntity = (GameTag)33364;
 
-        public static bool IsInternalTag(GameTag tag) => (int)tag >= 33349 && (int)tag <= 33360;
+        public static bool IsInternalTag(GameTag tag) =>
+            (int)tag >= 33349 && (int)tag <= 33364 && tag != FinaleRules.CapturedFinale;
 
         private static readonly ConcurrentDictionary<string, string> HarmonicPartners =
             new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
@@ -47,6 +53,9 @@ namespace SabberStoneCore.Actions
 
         private static readonly ConcurrentDictionary<string, Action<Game, Controller, Weapon>> HeroHealthChangeWeapons =
             new ConcurrentDictionary<string, Action<Game, Controller, Weapon>>(StringComparer.Ordinal);
+
+        private static readonly ConcurrentDictionary<string, Action<Game, Controller, Minion, int>> HeroHealthGainMinions =
+            new ConcurrentDictionary<string, Action<Game, Controller, Minion, int>>(StringComparer.Ordinal);
 
         private static readonly ConcurrentDictionary<string, Func<Hero, Weapon, int, bool>> HeroDamageReplacementWeapons =
             new ConcurrentDictionary<string, Func<Hero, Weapon, int, bool>>(StringComparer.Ordinal);
@@ -75,6 +84,11 @@ namespace SabberStoneCore.Actions
             if (card != null && onChange != null) HeroHealthChangeWeapons[card.Id] = onChange;
         }
 
+        public static void RegisterHeroHealthGainMinion(Card card, Action<Game, Controller, Minion, int> onGain)
+        {
+            if (card != null && onGain != null) HeroHealthGainMinions[card.Id] = onGain;
+        }
+
         public static void RegisterHeroDamageReplacementWeapon(Card card, Func<Hero, Weapon, int, bool> replace)
         {
             if (card != null && replace != null) HeroDamageReplacementWeapons[card.Id] = replace;
@@ -87,11 +101,13 @@ namespace SabberStoneCore.Actions
 
         public static int WeaponsEquippedCount(Controller owner) =>
             owner == null ? 0
-            : (owner.Hero?.Weapon != null ? 1 : 0)
-                + owner.GraveyardZone.Count(e => e is Weapon w && w.OrderOfPlay > 0);
+            : Math.Max(owner[WeaponsEquippedThisGame],
+                (owner.Hero?.Weapon != null ? 1 : 0)
+                + owner.GraveyardZone.Count(e => e is Weapon w && w.OrderOfPlay > 0));
 
         private static bool IsBeforeFirstTurn(Game g) =>
-            g.State != State.RUNNING && g.Step is Step.INVALID or Step.BEGIN_FIRST or Step.BEGIN_SHUFFLE or Step.BEGIN_DRAW or Step.BEGIN_MULLIGAN;
+            g.State != State.RUNNING
+            || g.Step is Step.INVALID or Step.BEGIN_FIRST or Step.BEGIN_SHUFFLE or Step.BEGIN_DRAW or Step.BEGIN_MULLIGAN;
 
         /// <summary>Transforms a base Remixed card into one of its random variants when it enters hand after mulligan.</summary>
         internal static void OnHandEntry(IPlayable card)
@@ -189,23 +205,40 @@ namespace SabberStoneCore.Actions
                         upgrade(g, owner, card);
         }
 
-        internal static void OnHeroHealthChanged(Controller owner)
+        internal static void OnHeroHealthChanged(Controller owner, int delta)
         {
-            if (owner == null || HeroHealthChangeWeapons.IsEmpty) return;
-            var weapon = owner.Hero?.Weapon;
-            if (weapon == null || weapon.ToBeDestroyed || weapon[GameTag.SILENCED] != 0) return;
-            if (HeroHealthChangeWeapons.TryGetValue(weapon.Card.Id, out var onChange))
-                onChange(owner.Game, owner, weapon);
+            if (owner == null || delta == 0) return;
+            var g = owner.Game;
+            if (!HeroHealthChangeWeapons.IsEmpty)
+            {
+                var weapon = owner.Hero?.Weapon;
+                if (weapon != null && !weapon.ToBeDestroyed && weapon[GameTag.SILENCED] == 0
+                    && HeroHealthChangeWeapons.TryGetValue(weapon.Card.Id, out var onChange))
+                    onChange(g, owner, weapon);
+            }
+            if (delta > 0 && !HeroHealthGainMinions.IsEmpty && g.State != State.COMPLETE)
+            {
+                foreach (var m in owner.BoardZone.Interactable.ToArray())
+                {
+                    if (m.IsDead || m.ToBeDestroyed || m.IsSilenced || m.Zone != owner.BoardZone) continue;
+                    if (HeroHealthGainMinions.TryGetValue(m.Card.Id, out var onGain))
+                        onGain(g, owner, m, delta);
+                }
+            }
         }
 
         internal static bool TryReplaceHeroDamage(Hero hero, int damage)
         {
             if (hero == null || damage <= 0 || HeroDamageReplacementWeapons.IsEmpty) return false;
             var weapon = hero.Weapon;
-            if (weapon == null || weapon.Durability <= 0 || weapon.ToBeDestroyed || weapon[GameTag.SILENCED] != 0)
+            if (weapon == null || weapon.Durability <= 0 || weapon.ToBeDestroyed || weapon[GameTag.SILENCED] != 0
+                || weapon[ReplacingDamage] != 0)
                 return false;
-            return HeroDamageReplacementWeapons.TryGetValue(weapon.Card.Id, out var replace)
-                && replace(hero, weapon, damage);
+            if (!HeroDamageReplacementWeapons.TryGetValue(weapon.Card.Id, out var replace))
+                return false;
+            weapon[ReplacingDamage] = 1;
+            try { return replace(hero, weapon, damage); }
+            finally { weapon.NativeTags.Remove(ReplacingDamage); }
         }
     }
 }

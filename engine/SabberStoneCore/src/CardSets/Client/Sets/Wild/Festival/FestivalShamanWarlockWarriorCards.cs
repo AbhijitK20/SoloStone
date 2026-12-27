@@ -60,15 +60,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionBattlecryTask("client/ETC_359/v1",
-                        new DiscoverThenContinueTask(FlowriderOffers),
-                        new CustomTask((g, c, s, t, k) =>
-                        {
-                            if (k?.Playables == null || k.Playables.Count == 0) return;
-                            var picked = k.Playables[k.Playables.Count - 1];
-                            k.Playables = Array.Empty<IPlayable>();
-                            var inDeck = c.DeckZone.FirstOrDefault(p => p.Card.Id == picked.Card.Id);
-                            if (inDeck != null) Generic.Draw(c, inDeck);
-                        }))
+                        new CustomTask((g, c, s, t, k) => k.Playables = Overloaded(c) ? new[] { (IPlayable)s } : Array.Empty<IPlayable>()),
+                        new ConditionTask(EntityType.STACK, new SelfCondition(_ => true)),
+                        new DiscoverThenContinueTask(DiscoverEntitySource.DeckSpells, DiscoverEntityAction.Draw, markDiscover: true))
                 };
             });
 
@@ -245,9 +239,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionSpellTask("client/ETC_083/v1",
-                        new DiscoverThenContinueTask(DemonOffers),
+                        DiscoverOf(DemonOffers),
                         new CustomTask(DeliverDemonWithFinaleBuff),
-                        new DiscoverThenContinueTask(DemonOffers),
+                        DiscoverOf(DemonOffers),
                         new CustomTask(DeliverDemonWithFinaleBuff))
                 };
             });
@@ -257,8 +251,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(90996, "ETC_084", card => FestivalHandRules.RegisterHeroDamageReplacementWeapon(card, (hero, weapon, damage) =>
             {
                 if (hero.Game.CurrentPlayer != hero.Controller) return false;
-                HealingRules.Heal(weapon, new[] { hero }, 2);
                 LoseDurability(weapon);
+                HealingRules.Heal(weapon, new[] { hero }, 2);
                 return true;
             }));
 
@@ -266,7 +260,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(91001, "ETC_085", card => card.Power = new Power
             {
                 PowerTask = new DecisionSpellTask("client/ETC_085/v1",
-                    new DiscoverThenContinueTask(MovementOffers),
+                    DiscoverOf(MovementOffers),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         string pickedId = null;
@@ -277,15 +271,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                             pickedId = picked.Card.Id;
                             k.Playables = Array.Empty<IPlayable>();
                         }
+                        if (picked is Spell mov)
+                        {
+                            if (mov.Zone == c.SetasideZone) c.SetasideZone.Remove(mov);
+                            AutoPlayRules.Play(mov, s);
+                        }
                         foreach (string id in Movements)
                             if (!string.Equals(id, pickedId, StringComparison.Ordinal))
                                 Generic.ShuffleIntoDeck(c, s, Entity.FromCard(c, Cards.FromId(id)));
-                        if (picked is Spell mov)
-                        {
-                            using var castScope = g.Facts.Cast(mov, HistoryCastKind.Effect);
-                            mov.Power?.PowerTask?.Process(g, c, mov, null);
-                            castScope.Complete();
-                        }
                     }))
             });
             R(91002, "ETC_085e", card => Enchant(card, Effects.ReduceCost(6)));
@@ -331,7 +324,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 SetPower(card, (g, c, s, t, k) =>
                 {
                     if (t is not Minion m || !Alive(m)) return;
-                    Minion copy = !c.BoardZone.IsFull ? Generic.Copy(c, s, m, Zone.PLAY) as Minion : null;
+                    Minion copy = !c.BoardZone.IsFull ? Generic.Copy(c, s, m, Zone.PLAY, preserveBoardMinionState: true) as Minion : null;
                     Buff(g, s, m, "JAM_031e");
                     if (copy != null && Alive(copy))
                         Buff(g, s, copy, "JAM_031e");
@@ -403,6 +396,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             // ETC_363 Verse Riff (1): Give your hero +2 Attack this turn. Gain 2 Armor. Finale: Play your last Riff.
             R(92266, "ETC_363", card =>
             {
+                card.ConsumesHistory = true;
                 card.PoweredUpWhen(FinaleRules.IsReady);
                 SetPower(card, (g, c, s, t, k) =>
                 {
@@ -417,6 +411,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             // ETC_364 Chorus Riff (3): Draw a minion. Give it +3/+3. Finale: Play your last Riff.
             R(92267, "ETC_364", card =>
             {
+                card.ConsumesHistory = true;
                 card.PoweredUpWhen(FinaleRules.IsReady);
                 SetPower(card, (g, c, s, t, k) =>
                 {
@@ -429,6 +424,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             // ETC_365 Bridge Riff (5): Summon a 3/4 Rocker with Taunt and a 4/3 with Rush. Finale: Play your last Riff.
             R(92268, "ETC_365", card =>
             {
+                card.ConsumesHistory = true;
                 card.PoweredUpWhen(FinaleRules.IsReady);
                 SetPower(card, (g, c, s, t, k) =>
                 {
@@ -448,11 +444,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             }));
 
             // ETC_408 Power Slider (3, 2/3): Rush. Battlecry: Gain +1/+1 for each minion of a different type you've played this game.
-            R(90541, "ETC_408", card => SetPower(card, (g, c, s, t, k) =>
+            R(90541, "ETC_408", card =>
             {
-                int n = DifferentTypesPlayed(g, c, s);
-                for (int i = 0; i < n; i++) Buff(g, s, (IPlayable)s, "ETC_408e");
-            }));
+                card.ConsumesHistory = true;
+                SetPower(card, (g, c, s, t, k) =>
+                {
+                    int n = DifferentTypesPlayed(g, c, s);
+                    for (int i = 0; i < n; i++) Buff(g, s, (IPlayable)s, "ETC_408e");
+                });
+            });
             R(98435, "ETC_408e", card => Enchant(card, Effects.AttackHealth_N(1)));
 
             // ETC_417 Blackrock 'n' Roll (5): Give all minions in your deck Attack and Health equal to their Cost.
@@ -511,7 +511,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(95412, "JAM_015t4", card => card.Power = new Power
             {
                 PowerTask = new DecisionBattlecryTask("client/JAM_015t4/v1",
-                    new DiscoverThenContinueTask(TauntMinionOffers),
+                    DiscoverOf(TauntMinionOffers),
                     new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
             });
             FestivalHandRules.RegisterRemixed("JAM_015", "JAM_015t", "JAM_015t2", "JAM_015t3", "JAM_015t4");
@@ -530,11 +530,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             });
             R(98426, "JAM_017e", card => Enchant(card, Effects.AttackHealth_N(1)));
         }
-
-        private static Card[] FlowriderOffers(Game g, Controller c, IEntity s, TaskStack k) =>
-            Overloaded(c)
-                ? Sample(g, c.DeckZone.Where(p => p is Spell).Select(p => p.Card), 3)
-                : Array.Empty<Card>();
 
         private static Card[] DemonOffers(Game g, Controller c, IEntity s, TaskStack k) =>
             DiscoverPoolOffers(g, c, s, x => x.Type == CardType.MINION && x.IsRace(Race.DEMON));

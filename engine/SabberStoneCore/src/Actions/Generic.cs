@@ -488,6 +488,13 @@ namespace SabberStoneCore.Actions
                 BonusEffects.ActivateKeywordGrant(enchantmentCard, target);
             else
                 power.Enchant?.ActivateBoundTo(target, num1, num2, costEnchantmentId, enchantmentCard[GameTag.TAG_ONE_TURN_EFFECT] == 1);
+            if (creator is HeroPower && target is Hero attackedHero && ReferenceEquals(attackedHero.Controller.Hero, attackedHero)
+                && power.Enchant != null && Array.Exists(power.Enchant.Effects, e => e.Tag == GameTag.ATK && e.Operator == EffectOperator.ADD && e.Value > 0))
+            {
+                int extraHeroPowerAttack = attackedHero.Controller[FestivalHandRules.HeroPowerExtraAttack];
+                if (extraHeroPowerAttack > 0)
+                    Effects.Attack_N(extraHeroPowerAttack).ApplyTo(attackedHero, power.Enchant.IsOneTurnEffect || enchantmentCard[GameTag.TAG_ONE_TURN_EFFECT] == 1);
+            }
             if (spellPower && g.History && previousSpellPower != target[GameTag.SPELLPOWER])
                 g.PowerHistory.Add(PowerHistoryBuilder.TagChange(target.Id, GameTag.SPELLPOWER, target[GameTag.SPELLPOWER]));
 		}

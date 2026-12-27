@@ -30,7 +30,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionBattlecryTask("client/ETC_028/v1",
-                        new DiscoverThenContinueTask(SecretOffersIfSoloist),
+                        DiscoverOf(SecretOffersIfSoloist),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             if (k?.Playables == null || k.Playables.Count == 0) return;
@@ -219,14 +219,26 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                     PowerTask = new DecisionSpellTask("client/ETC_205/v1",
                         new CustomTask((g, c, s, t, k) =>
                         {
-                            var drawnList = new List<IPlayable>();
                             for (int i = 0; i < 3; i++)
                                 if (DrawWhere(g, c, p => p is Spell) is IPlayable drawn)
-                                    drawnList.Add(drawn);
-                            k.Playables = drawnList;
+                                    PayloadRules.Store(s, 1, drawn);
                         }),
-                        new DiscoverThenContinueTask(VolumeUpOffersIfFinale),
-                        new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
+                        DiscoverOf(VolumeUpOffersIfFinale),
+                        new CustomTask((g, c, s, t, k) =>
+                        {
+                            if (k?.Playables != null && k.Playables.Count > 0 && !c.HandZone.IsFull)
+                            {
+                                var picked = k.Playables[k.Playables.Count - 1];
+                                k.Playables = Array.Empty<IPlayable>();
+                                var stored = PayloadRules.Entries(s, 1)
+                                    .FirstOrDefault(e => e.Card.Identity == picked.Card.Identity);
+                                if (stored != null)
+                                    Generic.Copy(c, s, stored, Zone.HAND, preserveCapturedState: true);
+                                else
+                                    DeliverPickedToHand(c, new TaskStack { Playables = new[] { picked } });
+                            }
+                            PayloadRules.Clear(s);
+                        }))
                 };
             });
 
@@ -237,7 +249,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionSpellTask("client/ETC_206/v1",
-                        new DiscoverThenContinueTask(MageDiscoverSpellOffers),
+                        DiscoverOf(MageDiscoverSpellOffers),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var picked = DeliverPickedToHand(c, k);
@@ -295,8 +307,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                     SingleTask = new CustomTask((g, c, s, t, k) =>
                     {
                         if (g.CurrentEventData?.EventSource is not IPlayable cast) return;
-                        int stat = Math.Max(1, PlayedCost(cast));
-                        SummonWithStats(g, c, Cards.FromId("ETC_521t"), stat, stat, s);
+                        int stat = PlayedCost(cast);
+                        SummonWithStats(g, c, Cards.FromId("ETC_521t"), stat, stat, s, allowZeroHealth: true);
                         LoseDurability(s);
                     })
                 }
@@ -328,7 +340,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionSpellTask("client/ETC_532/v1",
-                        new DiscoverThenContinueTask(RewindOffers),
+                        DiscoverOf(RewindOffers),
                         new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
                 };
             });
@@ -360,11 +372,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             // ETC_536 Audio Splitter (2, 3/2 Mech): Deathrattle: Copy the highest Cost spell in your hand.
             R(90856, "ETC_536", card => SetDeathrattle(card, (g, c, s, t, k) =>
             {
+                if (c.HandZone.IsFull) return;
                 var spells = c.HandZone.Where(p => p is Spell).ToArray();
                 if (spells.Length == 0) return;
                 int max = spells.Max(p => p.Cost);
                 var top = spells.Where(p => p.Cost == max).ToArray();
-                AddToHand(c, top[g.Random.Next(top.Length)].Card, s);
+                Generic.Copy(c, s, top[g.Random.Next(top.Length)], Zone.HAND);
             }));
 
             // JAM_000 Remixed Dispense-o-bot (3, 3/3 Mech) + t, t2, t3, t4
@@ -521,14 +534,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(88580, "ETC_506", card => card.Power = new Power
             {
                 PowerTask = new DecisionSpellTask("client/ETC_506/v1",
-                    new DiscoverThenContinueTask(Disco5Offers),
+                    DiscoverOf(Disco5Offers),
                     new CustomTask((g, c, s, t, k) => SummonPickedWithBuff(g, c, s, k, "ETC_506e")))
             });
             R(88557, "ETC_506e", card => Enchant(card, Effects.AttackHealth_N(1)));
             R(88555, "ETC_506t", card => card.Power = new Power
             {
                 PowerTask = new DecisionSpellTask("client/ETC_506t/v1",
-                    new DiscoverThenContinueTask(Disco1Offers),
+                    DiscoverOf(Disco1Offers),
                     new CustomTask((g, c, s, t, k) => SummonPickedWithBuff(g, c, s, k, "ETC_506te")))
             });
             R(88581, "ETC_506te", card => Enchant(card, Effects.AttackHealth_N(5)));
@@ -559,11 +572,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
 
         private static Card[] VolumeUpOffersIfFinale(Game g, Controller c, IEntity s, TaskStack k)
         {
-            if (!FinaleRules.IsActive(s) || k?.Playables == null || k.Playables.Count == 0)
+            if (!FinaleRules.IsActive(s))
                 return Array.Empty<Card>();
-            var cards = k.Playables.Select(p => p.Card).ToArray();
-            k.Playables = Array.Empty<IPlayable>();
-            return Sample(g, cards, 3);
+            var entries = PayloadRules.Entries(s, 1);
+            if (entries.Length == 0) return Array.Empty<Card>();
+            return Sample(g, entries.Select(e => e.Card), 3);
         }
 
         private static Card[] MageDiscoverSpellOffers(Game g, Controller c, IEntity s, TaskStack k) =>
@@ -572,9 +585,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
         private static Card[] RewindOffers(Game g, Controller c, IEntity s, TaskStack k)
         {
             var castSpells = g.HistoryFacts.Query.Casts()
-                .Where(f => f.ControllerId == c.Id && f.Outcome == HistoryCastOutcome.Completed && f.EntityId != s.Id)
+                .Where(f => f.ControllerId == c.Id
+                    && f.CasterKind == HistoryCastKind.Player
+                    && f.Outcome == HistoryCastOutcome.Completed
+                    && f.DefinitionKnown)
                 .Select(f => f.Definition.ReadDefinition())
-                .Where(d => d != null && d.Id != "ETC_532");
+                .Where(d => d != null && d.Type == CardType.SPELL && d.Identity != s.Card.Identity);
             return Sample(g, castSpells, 3);
         }
 

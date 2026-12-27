@@ -175,6 +175,8 @@ namespace SabberStoneCore.Model.Entities
 				UpdateAttackReadinessAfterAttackLimitChange(previousLimit);
 			}
 
+            if (Actions.PayloadRules.TracksWeaponEquips(Game))
+                Controller[Actions.FestivalHandRules.WeaponsEquippedThisGame]++;
             Game.Facts.HeistProgress(Controller, HeistProgressKind.WeaponEquipped);
 			Game.TriggerManager.OnEquipWeaponTrigger(weapon);
 		}

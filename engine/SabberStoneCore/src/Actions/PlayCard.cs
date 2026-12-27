@@ -83,7 +83,7 @@ namespace SabberStoneCore.Actions
 				// Pay Phase
 				if (!CostRules.CommitPayment(c, source, payment))
 					return false;
-                FinaleRules.CapturePlay(c, source);
+                FinaleRules.CapturePlay(source, payment);
                 KindredRules.CommitCostClause(source);
 
 				bool echo = Playable.RepeatsThisTurn(source);

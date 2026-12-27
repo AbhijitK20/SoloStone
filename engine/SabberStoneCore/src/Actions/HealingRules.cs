@@ -50,16 +50,25 @@ namespace SabberStoneCore.Actions
             + 2 * (owner.AppliedEnchantments?.Count(e => e.Card.Id == "CATA_216e") ?? 0);
 
         public static void Heal(IPlayable source, IEnumerable<ICharacter> targets, int amount, bool full = false,
+            Controller modifiers = null, bool alreadyScaled = false) =>
+            HealAndCountOverheals(source, targets, amount, full, modifiers, alreadyScaled);
+
+        /// <summary>
+        /// Heals <paramref name="targets"/> and returns how many direct minion recipients in this call were Overhealed,
+        /// excluding any nested Overheals caused by triggered effects.
+        /// </summary>
+        public static int HealAndCountOverheals(IPlayable source, IEnumerable<ICharacter> targets, int amount, bool full = false,
             Controller modifiers = null, bool alreadyScaled = false)
         {
             var recipients = targets.Where(t => t != null).ToArray();
-            if (recipients.Length == 0) return;
+            if (recipients.Length == 0) return 0;
             var owner = modifiers ?? source.Controller;
             var grants = owner.AppliedEnchantments?.Where(e => e.Card.Id == "CATA_301e" || e.Card.Id == "YOG_300e").ToArray()
                 ?? Array.Empty<Enchantment>();
             bool converted = owner.RestoreToDamage || grants.Length > 0;
             // Snapshot and consume before any recipient reactions; prevented/full-health attempts still consume.
             foreach (var grant in grants) grant.Remove();
+            int directOverhealed = 0;
             foreach (var target in recipients)
             {
                 int heal = alreadyScaled ? amount : Amount(source, full ? target.Damage : amount, owner);
@@ -90,8 +99,12 @@ namespace SabberStoneCore.Actions
                         || target is Minion m && m.Zone.Type != Zone.PLAY) continue;
                     if (wasFullHealth)
                     {
-                        if (heal > 0 && target is Minion overhealedFull && !SpellDamageRules.PreventsHealing(target))
+                        if (heal > 0 && target is Minion overhealedFull && !SpellDamageRules.PreventsHealing(target)
+                            && OverhealRules.EligibleTarget(overhealedFull, heal))
+                        {
+                            directOverhealed++;
                             OverhealRules.OnOverhealed(source, overhealedFull, heal);
+                        }
                         continue;
                     }
                 }
@@ -101,9 +114,14 @@ namespace SabberStoneCore.Actions
                 int excess = heal > damageBefore ? heal - damageBefore : 0;
                 RecordHealing(source, target, restored);
                 ((Character)target).ApplyHeal(source, heal);
-                if (excess > 0 && game.State != State.COMPLETE && target is Minion overhealed)
+                if (excess > 0 && game.State != State.COMPLETE && target is Minion overhealed
+                    && OverhealRules.EligibleTarget(overhealed, excess))
+                {
+                    directOverhealed++;
                     OverhealRules.OnOverhealed(source, overhealed, excess);
+                }
             }
+            return directOverhealed;
         }
 
         public static int Amount(IPlayable source, int amount, Controller modifiers = null)

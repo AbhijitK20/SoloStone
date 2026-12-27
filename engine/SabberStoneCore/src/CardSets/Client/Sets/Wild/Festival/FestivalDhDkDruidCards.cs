@@ -55,7 +55,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 {
                     PowerTask = new DecisionSpellTask("client/ETC_394/v1",
                         new DamageTask(2, EntityType.TARGET, true),
-                        new DiscoverThenContinueTask(FelSpellOffersIfFinale),
+                        DiscoverOf(FelSpellOffersIfFinale),
                         new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
                 };
             });
@@ -137,9 +137,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(100924, "ETC_413e2", card => OneTurn(card, Effects.Immune));
 
             // JAM_016 Abyssal Bassist (7, 4/7 Demon): Taunt, Lifesteal. Costs (2) less for each weapon you've equipped this game.
-            R(94819, "JAM_016", card => card.Power = new Power
+            R(94819, "JAM_016", card =>
             {
-                Aura = new AdaptiveCostEffect(p => 2 * FestivalHandRules.WeaponsEquippedCount(p.Controller))
+                PayloadRules.DeclareWeaponEquipTracking(card);
+                card.Power = new Power
+                {
+                    Aura = new AdaptiveCostEffect(p => 2 * FestivalHandRules.WeaponsEquippedCount(p.Controller))
+                };
             });
 
             // JAM_018 Remixed Rhapsody (5): Deal $3 damage to all minions. Gains an extra effect in your hand that changes each turn.
@@ -217,24 +221,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                     if (t is not Minion m) return;
                     var neighbors = m.GetAdjacentMinions().Where(Alive).ToArray();
                     if (neighbors.Length == 0) return;
-                    if (m.Card.Power?.DeathrattleTask != null)
-                        foreach (var adj in neighbors)
-                            Buff(g, s, adj, "ETC_424e", m.Card.AssetId);
-                    if (m.AppliedEnchantments != null)
-                        foreach (var e in m.AppliedEnchantments.Where(a => a.Power?.DeathrattleTask != null).ToArray())
-                            foreach (var adj in neighbors)
-                                Buff(g, s, adj, e.Card.Id, e.ScriptTag1, e.ScriptTag2);
+                    foreach (var adj in neighbors)
+                        PayloadRules.GainDeathrattles(adj, m, "ETC_424e");
                 });
             });
-            R(102959, "ETC_424e", card => card.Power = new Power
-            {
-                Enchant = new Enchant(new Effect(GameTag.DEATHRATTLE, EffectOperator.SET, 1)),
-                DeathrattleTask = new CustomTask((g, c, s, t, k) =>
-                {
-                    if (t is Enchantment e && e.ScriptTag1 > 0)
-                        Cards.FromAssetId(e.ScriptTag1)?.Power?.DeathrattleTask?.Process(g, c, s, null, k);
-                })
-            });
+            R(102959, "ETC_424e", card => card.Power = new Power());
 
             // ETC_427 Harmonic Metal / ETC_427t Dissonant Metal (3, 1B): Give 4 random minions in hand +2/+2 / 2 random +4/+4.
             R(91412, "ETC_427", card => SetPower(card, (g, c, s, t, k) =>
@@ -249,47 +240,28 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(91493, "ETC_428", card =>
             {
                 card.ConsumesHistory = true;
+                PayloadRules.DeclareDeathCapture(card);
                 card.PoweredUpWhen(BoneshredderReady);
                 SetPower(card, (g, c, s, t, k) =>
                 {
-                    var deadDr = g.HistoryFacts.Query.FriendlyDeaths(c.Id)
-                        .Select(f => f.Definition.ReadDefinition())
-                        .Where(d => d?.Power?.DeathrattleTask != null).ToArray();
-                    if (deadDr.Length == 0 || !CorpseRules.TrySpend(c, 5, s)) return;
-                    var copied = deadDr[g.Random.Next(deadDr.Length)];
-                    copied.Power.DeathrattleTask.Process(g, c, s, null, k);
-                    if (s is Minion me && Alive(me))
-                        Buff(g, me, me, "ETC_428e", copied.AssetId);
+                    if (s is not Minion me || !Alive(me)) return;
+                    PayloadRules.TriggerAndGainRandomDeathThisGame(me, "ETC_428e", () => CorpseRules.TrySpend(c, 5, s));
                 });
             });
-            R(91979, "ETC_428e", card => card.Power = new Power
-            {
-                Enchant = new Enchant(new Effect(GameTag.DEATHRATTLE, EffectOperator.SET, 1)),
-                DeathrattleTask = new CustomTask((g, c, s, t, k) =>
-                {
-                    if (t is Enchantment e && e.ScriptTag1 > 0)
-                        Cards.FromAssetId(e.ScriptTag1)?.Power?.DeathrattleTask?.Process(g, c, s, null, k);
-                })
-            });
+            R(91979, "ETC_428e", card => card.Power = new Power());
 
             // ETC_522 Screaming Banshee (5, 3/6 Undead, 1B): Lifesteal. After your hero gains Health, summon a Soul with that much Attack and Health.
-            R(90481, "ETC_522", card => card.Power = new Power
+            R(90481, "ETC_522", card =>
             {
-                Trigger = new Trigger(TriggerType.HEAL)
-                {
-                    TriggerSource = TriggerSource.HERO,
-                    SingleTask = new CustomTask((g, c, s, t, k) =>
-                    {
-                        int healed = g.CurrentEventData?.EventNumber ?? 0;
-                        if (healed > 0) SummonWithStats(g, c, Cards.FromId("ETC_522t"), healed, healed, s);
-                    })
-                }
+                FestivalHandRules.RegisterHeroHealthGainMinion(card, (g, c, me, delta) =>
+                    SummonWithStats(g, c, Cards.FromId("ETC_522t"), delta, delta, me));
             });
             R(90483, "ETC_522t");
 
             // ETC_523 Death Metal Knight (3, 3/4 Undead, 2B): Taunt. Costs Health instead of Mana if your hero was healed this turn.
             R(90484, "ETC_523", card =>
             {
+                card.ConsumesHistory = true;
                 card.HealthCostCondition = p => FestivalHandRules.HeroHealedThisTurn(p.Controller);
                 card.PoweredUpWhen(HeroHealedReady);
             });
@@ -467,8 +439,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
         private static bool BoneshredderReady(IPlayable card) =>
             card != null && card.Zone == card.Controller.HandZone
             && CorpseRules.Available(card.Controller) >= 5
-            && card.Game.HistoryFacts.Query.FriendlyDeaths(card.Controller.Id)
-                .Any(f => f.Definition.ReadDefinition()?.Power?.DeathrattleTask != null);
+            && PayloadRules.HasDeathrattleDeathThisGame(card.Controller);
 
         private static void StartRhythm(Controller c, IEntity source, int turns, int hiddenChoice)
         {

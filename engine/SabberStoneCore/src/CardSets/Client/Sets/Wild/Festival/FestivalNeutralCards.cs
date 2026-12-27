@@ -40,9 +40,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionBattlecryTask("client/ETC_088/v1",
-                        new DiscoverThenContinueTask(SpellOffers),
+                        DiscoverOf(SpellOffers),
                         new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)),
-                        new DiscoverThenContinueTask(SpellOffersIfFinale),
+                        DiscoverOf(SpellOffersIfFinale),
                         new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
                 };
             });
@@ -105,7 +105,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(91989, "ETC_103", card => card.Power = new Power
             {
                 PowerTask = new DecisionBattlecryTask("client/ETC_103/v1",
-                    new DiscoverThenContinueTask(HipsterOffers),
+                    DiscoverOf(HipsterOffers),
                     new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
             });
 
@@ -153,10 +153,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(103356, "ETC_107e2", card => Enchant(card));
 
             R(92252, "ETC_108", card => { Target(card, optional: true); SetPower(card, FanBattlecry("ETC_108e")); });
-            R(92253, "ETC_108e", card => FanEnchant(card, Effects.StealthEff));
+            R(92253, "ETC_108e", card => FanEnchant(card, Effects.StealthAuraEff));
 
             R(92254, "ETC_109", card => { Target(card, optional: true); SetPower(card, FanBattlecry("ETC_109e")); });
-            R(92255, "ETC_109e", card => FanEnchant(card, new Effect(GameTag.CANT_ATTACK, EffectOperator.SET, 1)));
+            R(92255, "ETC_109e", card => FanEnchant(card, new Effect(GameTag.CANT_ATTACK, EffectOperator.ADD, 1)));
 
             // ETC_110 Cover Artist (4, 3/3): Battlecry: Transform into a 3/3 copy of a minion.
             R(92256, "ETC_110", card =>
@@ -179,7 +179,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 {
                     SingleTask = new CustomTask((g, c, s, t, k) =>
                     {
-                        var spell = RandomPoolCard(g, c.Opponent, PoolDestination.Deck, s, x => x.Type == CardType.SPELL);
+                        var spell = RandomPoolCard(g, c, PoolDestination.Deck, s, x => x.Type == CardType.SPELL);
                         if (spell == null || c.Opponent.DeckZone.IsFull) return;
                         var entity = Entity.FromCard(c.Opponent, spell, new EntityData { [GameTag.CREATOR] = s.Id });
                         c.Opponent.DeckZone.Add(entity); // Top of deck
@@ -198,21 +198,22 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                     [GameTag.CREATOR] = s.Id,
                     [GameTag.TAG_SCRIPT_DATA_NUM_1] = hand.Length
                 });
+                snapshot[GameTag.TAG_SCRIPT_DATA_NUM_1] = hand.Length;
                 for (int i = 0; i < hand.Length; i++)
                 {
-                    var stored = PayloadRules.PrepareCard(c, hand[i].Card);
+                    var stored = PayloadRules.Store(snapshot, FizzleSnapshotKey, hand[i], PayloadPolicy.Copy);
                     stored[PayloadRules.Value] = i;
-                    PayloadRules.Bind(snapshot, FizzleSnapshotKey, stored, PayloadPolicy.Copy);
                 }
                 Generic.ShuffleIntoDeck(c, s, snapshot);
             }));
             R(104621, "ETC_113e", card => Enchant(card));
             R(92333, "ETC_113t", card => SetPower(card, (g, c, s, t, k) =>
             {
-                if (s is not IPlayable snapshot) return;
+                if (s is not IPlayable snapshot || c[FestivalHandRules.FizzleSnapshotPlayed] > 0) return;
+                c[FestivalHandRules.FizzleSnapshotPlayed] = 1;
                 var entries = PayloadRules.Entries(snapshot, FizzleSnapshotKey).OrderBy(e => e[PayloadRules.Value]).ToArray();
                 foreach (var entry in entries)
-                    AddToHand(c, entry.Card, snapshot);
+                    if (!c.HandZone.IsFull) Generic.Copy(c, snapshot, entry, Zone.HAND, preserveCapturedState: true);
             }));
 
             // ETC_325 Audio Medic (2, 2/3): Rush. Finale: Gain Lifesteal.
@@ -229,24 +230,31 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(90700, "ETC_326", card => card.Power = new Power
             {
                 PowerTask = new DecisionBattlecryTask("client/ETC_326/v1",
-                    new DiscoverThenContinueTask(LegendaryMinionOffers),
+                    DiscoverOf(LegendaryMinionOffers),
                     new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
             });
 
             // ETC_336 Freebird (4, 2/2 Beast): Charge. Battlecry: Gain +1/+1 for each other Freebird you've played this game.
-            R(90972, "ETC_336", card => SetPower(card, (g, c, s, t, k) =>
+            R(90972, "ETC_336", card =>
             {
-                if (s is not Minion me) return;
-                int count = c.PlayHistory.Count(h => h.SourceId != s.Id && h.SourceCard?.Name == me.Card.Name);
-                for (int i = 0; i < count; i++) Buff(g, me, me, "ETC_336e");
-            }));
+                card.ConsumesHistory = true;
+                SetPower(card, (g, c, s, t, k) =>
+                {
+                    if (s is not Minion me) return;
+                    int count = PriorPlays(g, c, me).Count(f => f.DefinitionKnown
+                        && f.Definition.ReadDefinition()?.Identity == me.Card.Identity);
+                    for (int i = 0; i < count; i++) Buff(g, me, me, "ETC_336e");
+                });
+            });
             R(98085, "ETC_336e", card => Enchant(card, Effects.AttackHealth_N(1)));
 
             // ETC_349 Unpopular Has-Been (6, 5/5 Undead): Deathrattle: Summon a random 5-Cost minion from the past.
             R(91872, "ETC_349", card => SetDeathrattle(card, (g, c, s, t, k) =>
             {
-                var pick = RandomPoolCard(g, c, PoolDestination.Summon, s, x => x.Type == CardType.MINION && x.Cost == 5 && x.Id != "ETC_349");
-                if (pick != null) Summon(g, c, pick, s);
+                var filter = OfflinePoolFilter.Random(type: CardType.MINION, minCost: 5, maxCost: 5, scope: PoolScope.Past);
+                var list = OfflineCardPools.Candidates(g, c.HeroClass, filter, s.Card.AssetId, PoolDestination.Summon, controller: c)
+                    .Where(x => x.Identity != s.Card.Identity).ToArray();
+                if (list.Length > 0) Summon(g, c, list[g.Random.Next(list.Length)], s);
             }));
 
             // ETC_350 Party Animal (2, 2/3 Beast): Battlecry: Give +1/+1 to each minion of a different type in your hand.
@@ -258,12 +266,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(95147, "ETC_350e", card => Enchant(card, Effects.AttackHealth_N(1)));
 
             // ETC_409 The One-Amalgam Band (7, 6/6 All): Battlecry: Gain a random Bonus Effect for each minion of a different type you've played this game.
-            R(90543, "ETC_409", card => SetPower(card, (g, c, s, t, k) =>
+            R(90543, "ETC_409", card =>
             {
-                if (s is not Minion me) return;
-                int count = DifferentTypesPlayed(g, c, me);
-                if (count > 0) BonusEffects.GiveRandom(me, me, count);
-            }));
+                card.ConsumesHistory = true;
+                SetPower(card, (g, c, s, t, k) =>
+                {
+                    if (s is not Minion me) return;
+                    int count = DifferentTypesPlayed(g, c, me);
+                    if (count > 0) BonusEffects.GiveRandom(me, me, count);
+                });
+            });
             R(91024, "ETC_409e", card => Enchant(card, Effects.AttackHealth_N(1)));
 
             // ETC_418 Instrument Tech (2, 1/2): Battlecry: Draw a weapon.
@@ -275,13 +287,24 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 Trigger = new Trigger(TriggerType.AFTER_ATTACK)
                 {
                     TriggerSource = TriggerSource.SELF,
+                    Condition = new SelfCondition(p => p[FestivalHandRules.MosherDepth] == 0),
                     SingleTask = new CustomTask((g, c, s, t, k) =>
                     {
-                        if (s is not Minion me || !Alive(me)) return;
-                        Buff(g, me, me, "ETC_419e");
-                        var enemies = c.Opponent.BoardZone.Interactable.Where(Alive).ToArray();
-                        if (enemies.Length > 0)
-                            ForcedAttack(c, me, enemies[g.Random.Next(enemies.Length)]);
+                        if (s is not Minion me || !Alive(me) || me[FestivalHandRules.MosherDepth] > 0) return;
+                        me[FestivalHandRules.MosherDepth] = 1;
+                        try
+                        {
+                            const int maxExtraAttacks = 14;
+                            for (int step = 0; step < maxExtraAttacks && Alive(me) && g.State != State.COMPLETE; step++)
+                            {
+                                Buff(g, me, me, "ETC_419e");
+                                var enemies = c.Opponent.BoardZone.Interactable.Where(Alive).ToArray();
+                                if (enemies.Length == 0 || me.AttackDamage <= 0) break;
+                                ForcedAttack(c, me, enemies[g.Random.Next(enemies.Length)]);
+                                g.DeathProcessingAndAuraUpdate();
+                            }
+                        }
+                        finally { me.NativeTags.Remove(FestivalHandRules.MosherDepth); }
                     })
                 }
             });
@@ -360,12 +383,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.PoweredUpWhen(FinaleRules.IsReady);
                 SetPower(card, (g, c, s, t, k) =>
                 {
-                    var theirs = c.Opponent.DeckZone.Select(p => p.Card).ToArray();
+                    var theirs = c.Opponent.DeckZone.ToArray();
                     foreach (var old in c.DeckZone.ToArray())
                         c.SetasideZone.Add(c.DeckZone.Remove(old));
-                    foreach (var copy in theirs)
-                        if (!c.DeckZone.IsFull) c.DeckZone.Add(Entity.FromCard(c, copy));
-                    c.DeckZone.Shuffle();
+                    foreach (var orig in theirs)
+                    {
+                        if (c.DeckZone.IsFull) break;
+                        var copy = Generic.Copy(c, s, orig, Zone.INVALID);
+                        if (copy != null) c.DeckZone.Add(copy);
+                    }
                     if (FinaleRules.IsActive(s)) Generic.Draw(c);
                 });
             });
@@ -405,7 +431,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.PoweredUpWhen(PlayedCostIs1Ready);
                 SetPower(card, (g, c, s, t, k) =>
                 {
-                    var prev = g.HistoryFacts.Query.Plays().LastOrDefault(f => f.ControllerId == c.Id && f.EntityId != s.Id);
+                    var prev = PriorPlays(g, c, s).LastOrDefault();
                     if (prev != null && prev.PaidCost == 1)
                         Buff(g, s, (IPlayable)s, "ETC_742e");
                 });
@@ -491,8 +517,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             R(98419, "JAM_037t", card => card.Power = new Power
             {
                 Trigger = new MultiTrigger(
-                    new Trigger(TriggerType.AFTER_PLAY_CARD) { TriggerActivation = TriggerActivation.HAND, TriggerSource = TriggerSource.FRIENDLY, SingleTask = passPick },
-                    new Trigger(TriggerType.INSPIRE) { TriggerActivation = TriggerActivation.HAND, TriggerSource = TriggerSource.FRIENDLY, SingleTask = passPick },
+                    new Trigger(TriggerType.LAST_MANA_SPENT) { TriggerActivation = TriggerActivation.HAND, TriggerSource = TriggerSource.FRIENDLY, SingleTask = passPick },
                     new Trigger(TriggerType.TURN_END)
                     {
                         TriggerActivation = TriggerActivation.HAND,
@@ -514,7 +539,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 ? Math.Max(8, Cards.FromId("JAM_037t")[GameTag.TAG_SCRIPT_DATA_NUM_1])
                 : Math.Max(8, oldPick[GameTag.TAG_SCRIPT_DATA_NUM_1]) + 2;
             if (oldPick != null && oldPick.Zone == oldPick.Controller.HandZone)
+            {
+                oldPick.ActivatedTrigger?.Remove();
                 oldPick.Controller.SetasideZone.Add(oldPick.Controller.HandZone.Remove(oldPick));
+            }
             if (recipient.HandZone.IsFull) return;
             var next = Entity.FromCard(recipient, Cards.FromId("JAM_037t"), new EntityData
             {
@@ -536,8 +564,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
 
         private static Card[] HipsterOffers(Game g, Controller c, IEntity s, TaskStack k)
         {
-            var inDeck = new HashSet<string>(c.Opponent.DeckZone.Select(p => p.Card.Id), StringComparer.Ordinal);
-            return DiscoverPoolOffers(g, c, s, x => x.Type == CardType.SPELL && CardClassRules.IsClassCard(x, c.Opponent.HeroClass) && !inDeck.Contains(x.Id), classOrNeutral: false);
+            var inDeck = new HashSet<int>(c.Opponent.DeckZone.Select(p => p.Card.Identity));
+            return DiscoverPoolOffers(g, c, s, x => x.Type == CardType.SPELL && CardClassRules.IsClassCard(x, c.Opponent.HeroClass) && !inDeck.Contains(x.Identity), classOrNeutral: false);
         }
 
         private static Card[] LegendaryMinionOffers(Game g, Controller c, IEntity s, TaskStack k) =>

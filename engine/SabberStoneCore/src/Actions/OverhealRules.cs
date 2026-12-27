@@ -52,29 +52,19 @@ namespace SabberStoneCore.Actions
             public void Dispose() { _restore?.Invoke(); _restore = null; }
         }
 
-        /// <summary>Counts how many minions were Overhealed by healing performed by <paramref name="owner"/> during <paramref name="action"/>.</summary>
-        public static int CountDuring(Controller owner, Action action)
-        {
-            if (owner == null || action == null) return 0;
-            int before = owner[OverhealCount];
-            action();
-            return Math.Max(0, owner[OverhealCount] - before);
-        }
+        /// <summary>True if a minion is currently eligible to receive an Overheal outcome.</summary>
+        internal static bool EligibleTarget(Minion target, int excess) =>
+            target != null && excess > 0 && target.Game.State != State.COMPLETE
+            && target.Zone == target.Controller.BoardZone && !target.IsDead && !target.Untouchable;
 
         /// <summary>Invoked by HealingRules after a minion receives healing exceeding its missing Health.</summary>
         internal static void OnOverhealed(IPlayable source, Minion target, int excess)
         {
-            if (target == null || excess <= 0) return;
-            var game = target.Game;
-            if (game.State == State.COMPLETE || target.Zone != target.Controller.BoardZone || target.IsDead || target.Untouchable)
-                return;
-
-            if (source?.Controller != null)
-                source.Controller[OverhealCount]++;
-
+            if (!EligibleTarget(target, excess)) return;
             if (target.IsSilenced || !Effects.TryGetValue(target.Card.Id, out var effect))
                 return;
 
+            var game = target.Game;
             var controller = target.Controller;
             bool opened = game.History && game.PowerHistory?.Enabled == true;
             if (opened)
@@ -90,8 +80,8 @@ namespace SabberStoneCore.Actions
             }
             finally
             {
-                game.TaskQueue.EndEvent();
                 game.CurrentEventData = previous;
+                game.TaskQueue.EndEvent();
                 if (opened)
                     game.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
             }

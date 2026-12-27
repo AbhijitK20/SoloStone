@@ -39,10 +39,6 @@ namespace SabberStoneCore.Actions
             var owner = power.Controller;
             var game = owner.Game;
             var blade = EquippedPoisonedBlade(owner);
-            int extraArmor = owner[FestivalHandRules.HeroPowerExtraArmor];
-            int extraAttack = owner[FestivalHandRules.HeroPowerExtraAttack];
-            long factsBefore = extraArmor > 0 ? game.HistoryFacts.Sequence : 0;
-            int attackBefore = extraAttack > 0 ? owner.Hero.AttackDamage : 0;
             if (activation == PowerActivation.COMBO)
                 SabberStoneCore.CardSets.Client.Adventures.TombsOfTerror.TombsRules.RecordExtraCombo(owner);
             if (power.ChooseOne && capturedChooseBoth == true)
@@ -53,14 +49,6 @@ namespace SabberStoneCore.Actions
             else
                 power.ActivateTask(activation, target, chooseOne);
             game.ProcessTasks();
-            if (extraArmor > 0 && game.State != State.COMPLETE
-                && game.HistoryFacts.Query.ArmorGains(new HistoryWindow(factsBefore, long.MaxValue)).Any(f => f.EntityId == owner.Hero.Id))
-            {
-                owner.Hero.GainArmor(power, extraArmor);
-                game.ProcessTasks();
-            }
-            if (extraAttack > 0 && game.State != State.COMPLETE && owner.Hero.AttackDamage > attackBefore)
-                Effects.Attack_N(extraAttack).ApplyTo(owner.Hero, true);
             ApplyPoisonedBlade(game, owner, power, blade);
         }
 

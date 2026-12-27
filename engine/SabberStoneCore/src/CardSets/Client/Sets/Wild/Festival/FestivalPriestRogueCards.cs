@@ -103,11 +103,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             // ETC_332 Dreamboat (2, 1/2 Naga): Battlecry: Restore #3 Health to all other friendly minions. Gain +1/+1 for each one Overhealed.
             R(90952, "ETC_332", card => SetPower(card, (g, c, s, t, k) =>
             {
-                int overhealed = OverhealRules.CountDuring(c, () =>
-                {
-                    var others = c.BoardZone.Interactable.Where(m => m.Id != s.Id && Alive(m)).Cast<ICharacter>().ToArray();
-                    HealingRules.Heal((IPlayable)s, others, 3);
-                });
+                var others = c.BoardZone.Interactable.Where(m => m.Id != s.Id && Alive(m)).Cast<ICharacter>().ToArray();
+                int overhealed = HealingRules.HealAndCountOverheals((IPlayable)s, others, 3);
                 for (int i = 0; i < overhealed; i++) Buff(g, s, (IPlayable)s, "ETC_332e");
             }));
             R(102181, "ETC_332e", card => Enchant(card, Effects.AttackHealth_N(1)));
@@ -186,7 +183,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             // JAM_023 Plagiarizarrr (3, 4/3 Pirate): Battlecry: Get a copy of the top card of your opponent's deck.
             R(95825, "JAM_023", card => SetPower(card, (g, c, s, t, k) =>
             {
-                if (c.Opponent.DeckZone.TopCard is IPlayable top) AddToHand(c, top.Card, s);
+                if (c.Opponent.DeckZone.TopCard is IPlayable top && !c.HandZone.IsFull)
+                    Generic.Copy(c, s, top, Zone.HAND);
             }));
 
             // JAM_024 Ambient Lightspawn (4, 3/4 Elemental): Finale and Overheal: Give another random friendly minion +2/+2.
@@ -211,7 +209,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                     if (t is not Minion m) return;
                     var targets = new List<ICharacter> { m };
                     targets.AddRange(m.GetAdjacentMinions().Where(Alive));
-                    int over = OverhealRules.CountDuring(c, () => HealingRules.Heal((IPlayable)s, targets, 3));
+                    int over = HealingRules.HealAndCountOverheals((IPlayable)s, targets, 3);
                     RefreshMana(c, over);
                 });
             });
@@ -241,13 +239,17 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             });
 
             // ETC_073 Rhyme Spinner (3, 1/3): Rush. Combo: Gain +1/+1 for each other Combo card you've played this game.
-            R(90572, "ETC_073", card => card.Power = new Power
+            R(90572, "ETC_073", card =>
             {
-                ComboTask = new CustomTask((g, c, s, t, k) =>
+                card.ConsumesHistory = true;
+                card.Power = new Power
                 {
-                    int n = c.PlayHistory.Count(h => h.SourceId != s.Id && h.SourceCard?[GameTag.COMBO] > 0);
-                    for (int i = 0; i < n; i++) Buff(g, s, (IPlayable)s, "ETC_073e");
-                })
+                    ComboTask = new CustomTask((g, c, s, t, k) =>
+                    {
+                        int n = PriorPlays(g, c, s).Count(f => f.DefinitionKnown && f.Definition.ReadDefinition()?[GameTag.COMBO] > 0);
+                        for (int i = 0; i < n; i++) Buff(g, s, (IPlayable)s, "ETC_073e");
+                    })
+                };
             });
             R(90576, "ETC_073e", card => Enchant(card, Effects.AttackHealth_N(1)));
 
@@ -258,7 +260,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 card.Power = new Power
                 {
                     PowerTask = new DecisionSpellTask("client/ETC_074/v1",
-                        new DiscoverThenContinueTask(MixtapeOffers),
+                        DiscoverOf(MixtapeOffers),
                         new CustomTask((g, c, s, t, k) => DeliverPickedToHand(c, k)))
                 };
             });
@@ -405,6 +407,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
         }
 
         private static Card[] MixtapeOffers(Game g, Controller c, IEntity s, TaskStack k) =>
-            Sample(g, c.Opponent.PlayHistory.Where(h => h.SourceCard != null).Select(h => h.SourceCard), 3);
+            Sample(g, g.HistoryFacts.Query.Plays()
+                .Where(f => f.ControllerId == c.Opponent.Id && f.DefinitionKnown)
+                .Select(f => f.Definition.ReadDefinition()), 3);
     }
 }

@@ -161,11 +161,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             return minion;
         }
 
-        internal static Minion SummonWithStats(Game g, Controller c, Card card, int atk, int hp, IEntity source)
+        internal static Minion SummonWithStats(Game g, Controller c, Card card, int atk, int hp, IEntity source, bool allowZeroHealth = false)
         {
             if (card == null || c.BoardZone.IsFull) return null;
             int a = Math.Max(0, atk);
-            int h = Math.Max(1, hp);
+            int h = allowZeroHealth ? Math.Max(0, hp) : Math.Max(1, hp);
             var tags = new EntityData
             {
                 [GameTag.ATK] = a,
@@ -192,7 +192,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
 
         internal static Card[] Sample(Game g, IEnumerable<Card> pool, int count = 3)
         {
-            var distinct = pool.Where(x => x != null).GroupBy(x => x.Id, StringComparer.Ordinal).Select(grp => grp.First()).ToList();
+            var distinct = pool.Where(x => x != null)
+                .GroupBy(x => x.Identity)
+                .Select(grp => grp.First()).ToList();
             var result = new List<Card>(Math.Min(count, distinct.Count));
             while (result.Count < count && distinct.Count > 0)
             {
@@ -216,13 +218,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             return result.ToArray();
         }
 
+        private static bool NotSelf(Card candidate, IEntity source) =>
+            source?.Card == null || candidate.Identity != source.Card.Identity;
+
         internal static Card RandomPoolCard(Game g, Controller c, PoolDestination dest, IEntity source, Func<Card, bool> predicate, bool classOrNeutral = false)
         {
             var pool = Cards.RandomPool(g, dest, source, c);
             var seq = classOrNeutral ? pool.ClassAndNeutral(c.HeroClass) : pool.All;
-            var list = seq.Where(predicate).ToArray();
-            if (list.Length == 0)
-                list = Cards.All.Where(x => x.Collectible && predicate(x) && (!classOrNeutral || CardClassRules.IsClassCard(x, c.HeroClass) || x.Class == CardClass.NEUTRAL)).ToArray();
+            var list = seq.Where(x => NotSelf(x, source) && predicate(x)).ToArray();
             return list.Length == 0 ? null : list[g.Random.Next(list.Length)];
         }
 
@@ -230,11 +233,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
         {
             var pool = Cards.RandomPool(g, dest, source, c);
             var seq = classOrNeutral ? pool.ClassAndNeutral(c.HeroClass) : pool.All;
-            var offers = Sample(g, seq.Where(predicate), 3);
-            if (offers.Length == 0)
-                offers = Sample(g, Cards.All.Where(x => x.Collectible && predicate(x) && (!classOrNeutral || CardClassRules.IsClassCard(x, c.HeroClass) || x.Class == CardClass.NEUTRAL)), 3);
-            return offers;
+            return Sample(g, seq.Where(x => NotSelf(x, source) && predicate(x)), 3);
         }
+
+        internal static DiscoverThenContinueTask DiscoverOf(Func<Game, Controller, IEntity, TaskStack, Card[]> offers) =>
+            new DiscoverThenContinueTask(offers, DiscoverRealRules.PrepareDiscover);
 
         internal static IPlayable DeliverPickedToHand(Controller c, TaskStack stack)
         {
@@ -291,8 +294,20 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             return owner.Values.Distinct().OrderBy(i => i).Select(i => list[i]).ToList();
         }
 
+        /// <summary>Returns all prior plays by <paramref name="c"/> excluding only the current play event of <paramref name="self"/>.</summary>
+        internal static IEnumerable<CardPlayedFact> PriorPlays(Game g, Controller c, IEntity self)
+        {
+            var plays = g.HistoryFacts.Query.Plays().Where(f => f.ControllerId == c.Id).ToArray();
+            long skipSeq = self != null && plays.Length > 0 && plays[plays.Length - 1].EntityId == self.Id
+                ? plays[plays.Length - 1].Sequence
+                : -1;
+            return plays.Where(f => f.Sequence != skipSeq);
+        }
+
         internal static int DifferentTypesPlayed(Game g, Controller c, IEntity self) =>
-            OfDifferentTypes(g, c.PlayHistory.Where(h => h.SourceCard?.Type == CardType.MINION && h.SourceId != (self?.Id ?? 0)), h => h.SourceCard).Count;
+            OfDifferentTypes(g,
+                PriorPlays(g, c, self).Where(f => f.DefinitionKnown && f.Definition.ReadDefinition()?.Type == CardType.MINION),
+                f => f.Definition.ReadDefinition()).Count;
 
         internal static void ImproveWeapon(IEntity weapon, int by = 1)
         {
@@ -313,10 +328,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
         internal static void LoseDurability(IEntity s)
         {
             if (s is Weapon w && w.Controller?.Hero?.Weapon?.Id == w.Id && !w.ToBeDestroyed)
-            {
                 w.Damage++;
-                if (w.Durability <= 0) w.Controller.Hero.RemoveWeapon();
-            }
         }
 
         internal static void RefreshMana(Controller c, int amount)
@@ -325,65 +337,57 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
             c.UsedMana = Math.Max(0, c.UsedMana - amount);
         }
 
-        internal static void ForcedAttack(Controller attackerOwner, ICharacter attacker, ICharacter defender)
-        {
-            var g = attackerOwner.Game;
-            var prev = g.CurrentEventData;
-            try { Generic.AttackBlock(attackerOwner, attacker, defender, true, true); }
-            finally { g.CurrentEventData = prev; }
-        }
+        internal static void ForcedAttack(Controller attackerOwner, ICharacter attacker, ICharacter defender) =>
+            Generic.ForcedAttack(attackerOwner, attacker, defender, skipDeathPhase: true);
 
-        internal static int PlayedCost(IPlayable card) =>
-            card == null ? 0 : (card[GameTag.TAG_LAST_KNOWN_COST_IN_HAND] > 0 || card.Cost == 0 ? card[GameTag.TAG_LAST_KNOWN_COST_IN_HAND] : card.Cost);
+        internal static int PlayedCost(IPlayable card)
+        {
+            if (card == null) return 0;
+            var play = card.Game.HistoryFacts.Query.Plays().LastOrDefault(f => f.EntityId == card.Id);
+            if (play != null) return play.PaidCost;
+            return card.Cost;
+        }
 
         internal static void FanEnchant(Card card, params IEffect[] effects)
         {
-            ISimpleTask check = new CustomTask((g, c, s, t, stack) =>
-            {
-                if (s is Enchantment e && (!(e.Creator is Minion fan) || !Alive(fan) || fan.IsSilenced))
-                {
-                    e.Power?.Enchant?.RemoveEffect(e.Target);
-                    e.Remove();
-                }
-            });
             card.Power = new Power
             {
-                Enchant = new Enchant(effects),
-                Trigger = new MultiTrigger(
-                    new Trigger(TriggerType.DEATH) { TriggerSource = TriggerSource.ALL, FastExecution = true, SingleTask = check },
-                    new Trigger(TriggerType.AFTER_PLAY_CARD) { TriggerSource = TriggerSource.ALL, SingleTask = check },
-                    new Trigger(TriggerType.AFTER_CAST) { TriggerSource = TriggerSource.ALL, SingleTask = check },
-                    new Trigger(TriggerType.TURN_START) { EitherTurn = true, SingleTask = check },
-                    new Trigger(TriggerType.TURN_END) { EitherTurn = true, SingleTask = check })
+                Aura = new Aura(AuraType.ATTACHED, effects)
             };
         }
 
         internal static Action<Game, Controller, IEntity, IPlayable, TaskStack> FanBattlecry(string enchantId) =>
             (g, c, s, t, stack) =>
             {
-                if (t is not Minion chosen || s is not Minion fan) return;
-                Buff(g, fan, chosen, enchantId);
-                Buff(g, fan, fan, "ETC_107e2");
+                if (t is not Minion chosen || s is not Minion fan || !Alive(fan) || !Alive(chosen)) return;
+                var enchDef = Cards.FromId(enchantId);
+                var actor = Enchantment.GetInstance(c, fan, fan, enchDef);
+                actor[FestivalHandRules.FanTargetEntity] = chosen.Id;
+                enchDef.Power?.Aura?.Activate(actor);
+                g.AuraUpdate();
             };
 
-        internal static Card LastRiff(Controller c, IEntity self) =>
-            c.PlayHistory.Where(h => h.SourceId != (self?.Id ?? 0) && h.SourceCard != null && h.SourceCard[FinaleRules.RiffTag] > 0)
-                .Select(h => h.SourceCard).LastOrDefault();
+        internal static Card LastRiff(Game g, Controller c) =>
+            g.HistoryFacts.Query.Casts()
+                .Where(f => f.ControllerId == c.Id && f.CasterKind == HistoryCastKind.Player
+                    && f.Outcome == HistoryCastOutcome.Completed && f.DefinitionKnown)
+                .Select(f => f.Definition.ReadDefinition())
+                .Where(def => def != null && def[FinaleRules.RiffTag] > 0)
+                .LastOrDefault();
 
         internal static void RunLastRiffIfFinale(Game g, Controller c, IEntity s)
         {
             if (c[FestivalHandRules.RiffStopperDepth] > 0) return;
             if (!FinaleRules.IsActive(s)) return;
-            var riff = LastRiff(c, s);
+            var riff = LastRiff(g, c);
             if (riff == null) return;
             c[FestivalHandRules.RiffStopperDepth]++;
             var stopper = Enchantment.GetInstance(c, s as IPlayable, c, Cards.FromId("ETC_363e2"));
             try
             {
                 var copy = (Spell)Entity.FromCard(c, riff, new EntityData { [GameTag.CREATOR] = s.Id });
-                using var castScope = g.Facts.Cast(copy, HistoryCastKind.Effect);
-                copy.Power?.PowerTask?.Process(g, c, copy, null);
-                castScope.Complete();
+                copy[FinaleRules.CapturedFinale] = 1; // Replayed Riff never chains Finale again.
+                AutoPlayRules.Play(copy, s);
             }
             finally
             {

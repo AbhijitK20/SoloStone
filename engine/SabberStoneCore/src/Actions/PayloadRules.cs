@@ -80,6 +80,13 @@ namespace SabberStoneCore.Actions
         {
             if ((copy.Game[Tracking] & 2) != 0) copy[CopySourceController] = sourceController.PlayerId;
         }
+        private static readonly CardDefinitionSet DeathCaptureCards = new CardDefinitionSet();
+        private static readonly CardDefinitionSet WeaponEquipTrackingCards = new CardDefinitionSet();
+
+        public static void DeclareDeathCapture(Card card) => DeathCaptureCards.Add(card);
+        public static void DeclareWeaponEquipTracking(Card card) => WeaponEquipTrackingCards.Add(card);
+        internal static bool TracksWeaponEquips(Game game) => (game[Tracking] & 4) != 0;
+
         internal static void CaptureTracking(Game game)
         {
             // Decide before any copy/death: a later generated consumer needs the earlier events too.
@@ -90,9 +97,10 @@ namespace SabberStoneCore.Actions
             {
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
-                if (card.Id == "EDR_491") tracking |= 1;
+                if (card.Id == "EDR_491" || DeathCaptureCards.Includes(card)) tracking |= 1;
                 if (card.Id == "JAIL_430" || card.Id == "JAIL_432" || card.Id == "JAIL_433" || card.Id == "JAIL_434") tracking |= 2;
-                if (tracking == 3) break;
+                if (WeaponEquipTrackingCards.Includes(card)) tracking |= 4;
+                if (tracking == 7) break;
                 foreach (string id in card.Entourage) pending.Push(Cards.FromId(id));
                 var declaration = OfflinePoolDeclarations.Cards.FirstOrDefault(source => source.CardId == card.Id);
                 if (declaration == null) continue;
@@ -332,6 +340,59 @@ namespace SabberStoneCore.Actions
                 else if(c[(GameTag)(SuppressedDeathTagBase+checked((int)death.Incarnation))]==0
                     && death.Definition.ReadDefinition().Power?.DeathrattleTask != null)
                     CaptureEffect(recipient,null,null,helper,death.Definition.Materialize(),death.EntityId);
+        }
+
+        public static bool HasDeathrattleDeathThisGame(Controller c)
+        {
+            if (c == null) return false;
+            var ledgers = RawEntries(c, DeathLedgerKey).ToDictionary(e => e[Link]);
+            foreach (var death in c.Game.HistoryFacts.Query.FriendlyDeaths(c.Id))
+            {
+                int inc = checked((int)death.Incarnation);
+                if (ledgers.TryGetValue(inc, out var ledger))
+                {
+                    if (ledger.AppliedEnchantments?.Any(a => a.Power?.DeathrattleTask != null) == true) return true;
+                }
+                else if (c[(GameTag)(SuppressedDeathTagBase + inc)] == 0
+                    && death.Definition.ReadDefinition()?.Power?.DeathrattleTask != null)
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool TriggerAndGainRandomDeathThisGame(IPlayable recipient, string helper, Func<bool> beforeTrigger = null)
+        {
+            if (recipient == null) return false;
+            var c = recipient.Controller;
+            var g = recipient.Game;
+            var ledgers = RawEntries(c, DeathLedgerKey).ToDictionary(e => e[Link]);
+            var candidates = new List<(MinionDiedFact Death, IPlayable Ledger)>();
+            foreach (var death in g.HistoryFacts.Query.FriendlyDeaths(c.Id))
+            {
+                int inc = checked((int)death.Incarnation);
+                if (ledgers.TryGetValue(inc, out var ledger))
+                {
+                    if (ledger.AppliedEnchantments?.Any(a => a.Power?.DeathrattleTask != null) == true)
+                        candidates.Add((death, ledger));
+                }
+                else if (c[(GameTag)(SuppressedDeathTagBase + inc)] == 0
+                    && death.Definition.ReadDefinition()?.Power?.DeathrattleTask != null)
+                    candidates.Add((death, null));
+            }
+            if (candidates.Count == 0) return false;
+            if (beforeTrigger != null && !beforeTrigger()) return false;
+            var chosen = candidates[g.Random.Next(candidates.Count)];
+            int before = recipient.AppliedEnchantments?.Count ?? 0;
+            if (chosen.Ledger != null)
+                GainDeathrattles(recipient, chosen.Ledger, helper, printed: false);
+            else
+                CaptureEffect(recipient, null, null, helper, chosen.Death.Definition.Materialize(), chosen.Death.EntityId);
+            var added = recipient.AppliedEnchantments == null || recipient.AppliedEnchantments.Count <= before
+                ? Array.Empty<Enchantment>()
+                : recipient.AppliedEnchantments.Skip(before).ToArray();
+            foreach (var actor in added)
+                actor.Power?.DeathrattleTask?.Process(g, c, recipient, actor, new TaskStack());
+            return true;
         }
 
         public static IPlayable Store(IEntity owner, int key, IPlayable source, PayloadPolicy policy = PayloadPolicy.Copy | PayloadPolicy.Silence)
