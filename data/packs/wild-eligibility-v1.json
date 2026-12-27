@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 11,
+  "currentPoolVersion": 12,
   "boosterId": 714,
   "expansions": [
     {
@@ -2487,6 +2487,16 @@
         "SCH_617", "SCH_618", "SCH_621", "SCH_622", "SCH_623", "SCH_700", "SCH_701", "SCH_702", "SCH_703", "SCH_704",
         "SCH_705", "SCH_706", "SCH_707", "SCH_708", "SCH_709", "SCH_710", "SCH_711", "SCH_712", "SCH_713", "SCH_714",
         "SCH_717"
+      ]
+    },
+    {
+      "poolVersion": 12,
+      "label": "wave-12-starships",
+      "cards": [
+        "GDB_100", "GDB_101", "GDB_102", "GDB_103", "GDB_104", "GDB_105", "GDB_106", "GDB_107", "GDB_108", "GDB_109",
+        "GDB_110", "GDB_111", "GDB_112", "GDB_120", "GDB_124", "GDB_130", "GDB_340", "GDB_465", "GDB_466", "GDB_474",
+        "GDB_476", "GDB_845", "GDB_856", "GDB_876", "SC_400", "SC_401", "SC_403", "SC_404", "SC_405", "SC_406",
+        "SC_407", "SC_408", "SC_409", "SC_410", "SC_411", "SC_412", "SC_413", "SC_414"
       ]
     }
   ]
