@@ -526,7 +526,8 @@ internal static partial class NativeUIProbe
 internal static class NativeZilliaxHistory
 {
     private static readonly List<PegasusUtil.CustomizedCard> history = new List<PegasusUtil.CustomizedCard>();
-    private const int HistoryCap = 8;
+    private const int DefaultHistoryCap = 8;
+    private static int requestedLimit = DefaultHistoryCap;
 
     internal static void Initialize(Harmony harmony)
     {
@@ -544,6 +545,9 @@ internal static class NativeZilliaxHistory
     private static bool OnHistoryRequest(uint __0)
     {
         if (!NativeUIProbe.Active) return true;
+        requestedLimit = (int)Math.Min(__0, (uint)int.MaxValue);
+        if (history.Count > requestedLimit)
+            history.RemoveRange(requestedLimit, history.Count - requestedLimit);
         // ZilliaxDeckSideboardTray.Awake registers handler 708 immediately before sending this request.
         Network.Get()?.FakeHandleType((int)PegasusUtil.GetCustomizedCardHistoryResponse.PacketID.ID);
         return false;
@@ -553,7 +557,8 @@ internal static class NativeZilliaxHistory
     {
         if (!NativeUIProbe.Active) return true;
         var response = new PegasusUtil.GetCustomizedCardHistoryResponse { Cards = new List<PegasusUtil.CustomizedCard>() };
-        foreach (var card in history)
+        int limit = Math.Max(0, requestedLimit);
+        foreach (var card in history.Take(limit))
             response.Cards.Add(new PegasusUtil.CustomizedCard
             {
                 ModuleCardId1 = card.ModuleCardId1,
@@ -567,7 +572,7 @@ internal static class NativeZilliaxHistory
     private static bool OnUpdateCustomizedCard(PegasusUtil.CustomizedCard __0)
     {
         if (!NativeUIProbe.Active) return true;
-        if (__0 != null)
+        if (__0 != null && requestedLimit > 0)
         {
             bool duplicate = history.Any(existing =>
                 existing.PortraitCardId == __0.PortraitCardId
@@ -575,7 +580,7 @@ internal static class NativeZilliaxHistory
                     || (existing.ModuleCardId1 == __0.ModuleCardId2 && existing.ModuleCardId2 == __0.ModuleCardId1)));
             if (!duplicate)
             {
-                if (history.Count >= HistoryCap) history.RemoveAt(history.Count - 1);
+                while (history.Count >= requestedLimit) history.RemoveAt(history.Count - 1);
                 history.Insert(0, new PegasusUtil.CustomizedCard
                 {
                     ModuleCardId1 = __0.ModuleCardId1,
