@@ -1262,7 +1262,13 @@ internal static partial class ClientBridge
         if (CoopNativeText(__0)) return true;
         // The installed Classic printing provides the native text in the active client locale.
         if (__0 != null && __0.StartsWith("VAN_", StringComparison.Ordinal)) return true;
-        if (!LocalNativeText.TryGetOverride(staged || NativeUIProbe.Active, __0, TextUtils.GetDefaultTextVariant, out string text))
+        bool active = staged || NativeUIProbe.Active;
+        if (NativeUIProjection.TryGetLegacyDisplayText(active, __0, TextUtils.GetDefaultTextVariant, out string legacyText))
+        {
+            __result = legacyText;
+            return false;
+        }
+        if (!LocalNativeText.TryGetOverride(active, __0, TextUtils.GetDefaultTextVariant, out string text))
             return true;
         __result = text;
         return false;
@@ -1276,13 +1282,18 @@ internal static partial class ClientBridge
     {
         string locale = LocalNativeText.ClientLocale();
         bool active = staged || NativeUIProbe.Active;
-        bool overridden = LocalNativeText.TryGetOverride(active && !CoopNativeText(cardId), cardId, TextUtils.GetDefaultTextVariant, locale, out string text);
-        bool covered = LocalNativeText.TryGetOverride(true, cardId, TextUtils.GetDefaultTextVariant, null, out string english);
+        string text = null, english = null;
+        bool legacyOverridden = NativeUIProjection.TryGetLegacyDisplayText(active && !CoopNativeText(cardId), cardId, TextUtils.GetDefaultTextVariant, out string legacyText);
+        bool overridden = legacyOverridden || LocalNativeText.TryGetOverride(active && !CoopNativeText(cardId), cardId, TextUtils.GetDefaultTextVariant, locale, out text);
+        if (legacyOverridden) text = legacyText;
+        bool legacyCovered = NativeUIProjection.TryGetLegacyDisplayText(true, cardId, TextUtils.GetDefaultTextVariant, out string legacyEnglish);
+        bool covered = legacyCovered || LocalNativeText.TryGetOverride(true, cardId, TextUtils.GetDefaultTextVariant, null, out english);
+        if (legacyCovered) english = legacyEnglish;
         LocalNativeText.RawFor(cardId, locale, out LocalizedCardText.Status status);
         string reason = status.ToString(); reason = char.ToLowerInvariant(reason[0]) + reason.Substring(1);
         return new MiniJSON.JsonNode {
             { "cardId", cardId }, { "locale", locale ?? "enUS" }, { "active", active }, { "covered", covered },
-            { "overridden", overridden }, { "status", reason }, { "localized", overridden && status == LocalizedCardText.Status.Localized },
+            { "overridden", overridden }, { "status", reason }, { "localized", !legacyOverridden && overridden && status == LocalizedCardText.Status.Localized },
             { "hashMismatch", status == LocalizedCardText.Status.Stale },
             { "text", overridden ? text : null }, { "englishText", covered ? english : null }
         };

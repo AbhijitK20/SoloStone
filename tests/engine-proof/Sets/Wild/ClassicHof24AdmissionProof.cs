@@ -56,6 +56,19 @@ internal static class ClassicHof24AdmissionProof
         Check(All24Ids.Distinct(StringComparer.Ordinal).Count() == 24,
             "All 24 IDs are unique");
 
+        // Exact Wave 12 admission contract (label, delta over Wave 11, cumulative count).
+        var wave12 = WildCatalog.Waves.Single(entry => entry.PoolVersion == 12);
+        Check(wave12.Label == "wave-12-classic-hof-24",
+            "Wave 12 label is wave-12-classic-hof-24, got " + wave12.Label);
+        Check(wave12.CardIds.SequenceEqual(All24Ids),
+            "Wave 12 admits exactly the 24 Classic/HoF IDs in ordinal order");
+        Check(WildCatalog.IdsAtVersion(11).Count == 2479,
+            "Wave 11 cumulative pool stays pinned at 2479");
+        Check(WildCatalog.IdsAtVersion(12).Count == 2503,
+            "Wave 12 cumulative pool is exactly 2503");
+        Check(WildCatalog.IdsAtVersion(12).Except(WildCatalog.IdsAtVersion(11)).SequenceEqual(All24Ids),
+            "Wave 12 delta over Wave 11 is exactly the 24 Classic/HoF IDs");
+
         // Legacy manifest and quarantine invariants must stay untouched.
         Check(LocalCardCatalog.Current.Count == 252
             && LocalCardCatalog.CurrentCatalogHash == ExpectedCatalogHash,
@@ -275,10 +288,15 @@ internal static class ClassicHof24AdmissionProof
         CheckCard("EX1_189", CardClass.PRIEST, (g, p) =>
         {
             var bw = (Minion)Play(g, p, "EX1_189");
+            var pool = SabberStoneCore.Tasks.SimpleTasks.RandomCardTask.GetCardList(
+                bw, CardType.MINION, CardClass.INVALID, rarity: Rarity.LEGENDARY, controller: p);
+            Check(!pool.Any(c => c.IsSameCardAs(bw.Card))
+                && !pool.Any(c => c.Id == "EX1_189" || c.Id == "CORE_EX1_189"),
+                "EX1_189 pool excludes both EX1_189 and CORE_EX1_189 printings");
             var got = p.HandZone.Single();
             Check(bw.AttackDamage == 3 && bw.Health == 2 && bw.Card.IsRace(Race.DRAGON)
-                && got.Card.Type == CardType.MINION && got.Card.Rarity == Rarity.LEGENDARY && got.Card.Id != "EX1_189",
-                "EX1_189 is a 3/2 Dragon adding a Legendary minion (not self): " + got.Card.Id);
+                && got.Card.Type == CardType.MINION && got.Card.Rarity == Rarity.LEGENDARY && !got.Card.IsSameCardAs(bw.Card),
+                "EX1_189 is a 3/2 Dragon adding a Legendary minion (not self or reprint): " + got.Card.Id);
         });
 
         // 11. EX1_248 Feral Spirit
@@ -366,14 +384,35 @@ internal static class ClassicHof24AdmissionProof
                 "EX1_319 is a 3/2 dealing 3 damage to own hero");
         });
 
-        // 18. EX1_323 Lord Jaraxxus
+        // 18. EX1_323 Lord Jaraxxus (legacy minion) vs CORE_EX1_323 (modern Core Hero)
         CheckCard("EX1_323", CardClass.WARLOCK, (g, p) =>
         {
+            var card = Cards.FromId("EX1_323");
+            Check(card.Type == CardType.MINION && card.Cost == 9 && card.ATK == 3 && card.Health == 15,
+                "EX1_323 engine definition is the legacy 9-mana 3/15 minion");
             Play(g, p, "EX1_323");
             Check(p.Hero.Card.Id == "EX1_323h" && p.Hero.Health == 15
                 && p.Hero.Weapon?.Card.Id == "EX1_323w" && p.Hero.Weapon.AttackDamage == 3 && p.Hero.Weapon.Durability == 8
                 && p.Hero.HeroPower.Card.Id == "EX1_tk33",
                 "EX1_323 replaces hero with Jaraxxus (15 HP, 3/8 weapon, INFERNO!)");
+            Check(NativeMatch.TransportCardId("EX1_323") == "VAN_EX1_323",
+                "EX1_323 maps to VAN_EX1_323 for native transport/art/text");
+        });
+
+        // 18b. CORE_EX1_323 stays the modern Core Hero card independently of EX1_323.
+        CheckCard("CORE_EX1_323", CardClass.WARLOCK, (g, p) =>
+        {
+            var card = Cards.FromId("CORE_EX1_323");
+            Check(card.Type == CardType.HERO && card.Cost == 8 && card[GameTag.ARMOR] == 5,
+                "CORE_EX1_323 engine definition is the modern 8-mana 5-Armor Hero card");
+            p.Hero.Damage = 12;
+            Play(g, p, "CORE_EX1_323");
+            Check(p.Hero.Card.Id == "CORE_EX1_323" && p.Hero.Armor == 5
+                && p.Hero.Weapon?.Card.Id == "EX1_323w" && p.Hero.Weapon.AttackDamage == 3 && p.Hero.Weapon.Durability == 8
+                && p.Hero.HeroPower.Card.Id == "EX1_tk33",
+                "CORE_EX1_323 remains the modern Hero card (5 Armor, 3/8 weapon, INFERNO!)");
+            Check(NativeMatch.TransportCardId("CORE_EX1_323") == "CORE_EX1_323",
+                "CORE_EX1_323 stays CORE_EX1_323 for native transport/art/text");
         });
 
         // 19. EX1_577 The Beast (quarantined)
@@ -453,44 +492,108 @@ internal static class ClassicHof24AdmissionProof
     private static List<Card> BuildDeck(IEnumerable<string> coreIds)
     {
         var list = coreIds.Select(Cards.FromId).ToList();
-        while (list.Count < 30) list.Add(Cards.FromId("CS2_182"));
+        var filler = new[] { "CS2_203", "CS2_182", "CS2_172" };
+        int idx = 0;
+        while (list.Count < 30) list.Add(Cards.FromId(filler[idx++ % filler.Length]));
         return list;
     }
 
     private static void RunAiSoak()
     {
-        var matches = new (string Label, CardClass P1Class, string[] P1Cards, CardClass P2Class, string[] P2Cards, int Seed)[]
+        var matches = new (string Label, CardClass P1Class, string[] P1Cards, CardClass P2Class, string[] P2Cards, int Seed, int StartMana)[]
         {
             (
-                "Rogue+ClassicNeutrals vs Warlock+HoF",
+                "Rogue+ClassicNeutrals vs Warlock+HoF (s101)",
                 CardClass.ROGUE,
-                new[] { "EX1_131", "EX1_131", "EX1_134", "EX1_134", "EX1_145", "EX1_145", "EX1_182", "EX1_182",
-                        "EX1_188", "EX1_189", "EX1_577", "EX1_614", "PRO_001", "EX1_620", "EX1_620" },
+                new[] {
+                    "EX1_131", "EX1_131", "EX1_134", "EX1_134", "EX1_145", "EX1_145",
+                    "EX1_182", "EX1_182", "EX1_188", "EX1_188", "EX1_189", "EX1_577",
+                    "EX1_614", "PRO_001", "EX1_620", "EX1_620", "EX1_131", "EX1_134",
+                    "EX1_145", "EX1_182", "EX1_188", "EX1_189", "EX1_577", "EX1_614"
+                },
                 CardClass.WARLOCK,
-                new[] { "EX1_181", "EX1_181", "EX1_185", "EX1_185", "EX1_304", "EX1_304", "EX1_312", "EX1_312",
-                        "EX1_319", "EX1_319", "EX1_323", "EX1_310", "EX1_310", "EX1_620", "EX1_620" },
-                101
+                new[] {
+                    "EX1_181", "EX1_181", "EX1_185", "EX1_185", "EX1_304", "EX1_304",
+                    "EX1_312", "EX1_312", "EX1_319", "EX1_319", "EX1_323", "EX1_310",
+                    "EX1_310", "EX1_620", "EX1_620", "EX1_181", "EX1_185", "EX1_304",
+                    "EX1_312", "EX1_319", "EX1_323", "EX1_310", "EX1_620", "PRO_001"
+                },
+                101, 5
             ),
             (
-                "Shaman+Quarantined vs Druid+Classic",
+                "Shaman+Quarantined vs Druid+Classic (s202)",
                 CardClass.SHAMAN,
-                new[] { "EX1_248", "EX1_248", "EX1_250", "EX1_250", "EX1_258", "EX1_258", "EX1_259", "EX1_259",
-                        "EX1_188", "EX1_189", "EX1_577", "EX1_614", "PRO_001", "EX1_620" },
+                new[] {
+                    "EX1_248", "EX1_248", "EX1_250", "EX1_250", "EX1_258", "EX1_258",
+                    "EX1_259", "EX1_259", "EX1_188", "EX1_188", "EX1_189", "EX1_577",
+                    "EX1_614", "PRO_001", "EX1_620", "EX1_620", "EX1_248", "EX1_250",
+                    "EX1_258", "EX1_259", "EX1_188", "EX1_189", "EX1_577", "EX1_614"
+                },
                 CardClass.DRUID,
-                new[] { "EX1_165", "EX1_165", "NEW1_008", "NEW1_008", "EX1_188", "EX1_189", "EX1_577", "EX1_614",
-                        "PRO_001", "EX1_620", "EX1_620" },
-                202
+                new[] {
+                    "EX1_165", "EX1_165", "NEW1_008", "NEW1_008", "EX1_188", "EX1_188",
+                    "EX1_189", "EX1_577", "EX1_614", "PRO_001", "EX1_620", "EX1_620",
+                    "EX1_165", "EX1_165", "NEW1_008", "NEW1_008", "EX1_188", "EX1_189",
+                    "EX1_577", "EX1_614", "PRO_001", "EX1_620", "EX1_165", "NEW1_008"
+                },
+                202, 6
             ),
             (
-                "Mage+Tome vs Warlock+Jaraxxus",
+                "Mage+Tome vs Warlock+Jaraxxus (s303)",
                 CardClass.MAGE,
-                new[] { "EX1_180", "EX1_180", "EX1_188", "EX1_189", "EX1_577", "EX1_614", "PRO_001", "EX1_620" },
+                new[] {
+                    "EX1_180", "EX1_180", "EX1_180", "EX1_180", "EX1_188", "EX1_188",
+                    "EX1_189", "EX1_189", "EX1_577", "EX1_577", "EX1_614", "EX1_614",
+                    "PRO_001", "PRO_001", "EX1_620", "EX1_620", "EX1_180", "EX1_188",
+                    "EX1_189", "EX1_577", "EX1_614", "PRO_001", "EX1_620", "EX1_620"
+                },
                 CardClass.WARLOCK,
-                new[] { "EX1_181", "EX1_185", "EX1_304", "EX1_310", "EX1_312", "EX1_319", "EX1_323", "EX1_577", "EX1_614", "PRO_001" },
-                303
+                new[] {
+                    "EX1_181", "EX1_181", "EX1_185", "EX1_185", "EX1_304", "EX1_304",
+                    "EX1_310", "EX1_310", "EX1_312", "EX1_312", "EX1_319", "EX1_319",
+                    "EX1_323", "EX1_323", "EX1_577", "EX1_614", "PRO_001", "EX1_620",
+                    "EX1_312", "EX1_323", "EX1_185", "EX1_310", "EX1_620", "EX1_620"
+                },
+                303, 7
+            ),
+            (
+                "Warlock+Heavy vs Druid+Heavy (s404)",
+                CardClass.WARLOCK,
+                new[] {
+                    "EX1_323", "EX1_323", "EX1_312", "EX1_312", "EX1_185", "EX1_185",
+                    "EX1_310", "EX1_310", "EX1_304", "EX1_304", "EX1_181", "EX1_181",
+                    "EX1_319", "EX1_319", "EX1_620", "EX1_620", "EX1_323", "EX1_312",
+                    "EX1_185", "EX1_310", "EX1_304", "EX1_620", "EX1_577", "PRO_001"
+                },
+                CardClass.DRUID,
+                new[] {
+                    "NEW1_008", "NEW1_008", "EX1_165", "EX1_165", "EX1_188", "EX1_188",
+                    "EX1_577", "EX1_577", "EX1_614", "EX1_614", "EX1_189", "EX1_189",
+                    "PRO_001", "PRO_001", "EX1_620", "EX1_620", "NEW1_008", "EX1_165",
+                    "EX1_188", "EX1_577", "EX1_614", "EX1_189", "PRO_001", "EX1_620"
+                },
+                404, 9
+            ),
+            (
+                "Rogue+SI7 vs Druid+Claw (s505)",
+                CardClass.ROGUE,
+                Enumerable.Repeat("EX1_134", 12).Concat(Enumerable.Repeat("EX1_131", 8)).Concat(Enumerable.Repeat("EX1_145", 4)).ToArray(),
+                CardClass.DRUID,
+                Enumerable.Repeat("EX1_165", 14).Concat(Enumerable.Repeat("NEW1_008", 6)).ToArray(),
+                505, 6
+            ),
+            (
+                "Warlock+VoidTerror vs Shaman+Overload (s606)",
+                CardClass.WARLOCK,
+                Enumerable.Repeat("EX1_304", 14).Concat(Enumerable.Repeat("EX1_319", 10)).Concat(Enumerable.Repeat("EX1_181", 6)).ToArray(),
+                CardClass.SHAMAN,
+                Enumerable.Repeat("EX1_248", 10).Concat(Enumerable.Repeat("EX1_258", 10)).Concat(Enumerable.Repeat("EX1_259", 4)).ToArray(),
+                606, 6
             )
         };
 
+        var all24Set = All24Ids.ToHashSet(StringComparer.Ordinal);
+        var playedAdmitted = new HashSet<string>(StringComparer.Ordinal);
         var budget = BotBudget.ForStars(0).WithoutClock();
         var options = BotDriver.ForBoss();
         int totalSteps = 0;
@@ -513,10 +616,14 @@ internal static class ClassicHof24AdmissionProof
                 Logging = false
             });
             game.StartGame();
+            // Start mid-game mana so high-cost Classic/HoF cards (Molten Giant, Twisting Nether, Jaraxxus, etc.) actually fire.
+            game.Player1.BaseMana = Math.Max(game.Player1.BaseMana, match.StartMana);
+            game.Player2.BaseMana = Math.Max(game.Player2.BaseMana, match.StartMana);
 
             int p1Decision = 0, p2Decision = 0;
             int lastTurn = -1, actionsThisTurn = 0, steps = 0;
             int p1Plays = 0, p2Plays = 0;
+            int p1Admitted = 0, p2Admitted = 0;
             bool checkedMidSnapshot = false;
 
             while (game.State == State.RUNNING && game.Turn <= 26)
@@ -532,7 +639,7 @@ internal static class ClassicHof24AdmissionProof
                     continue;
                 }
 
-                if (!checkedMidSnapshot && game.Turn >= 8 && game.Player1.Choice == null && game.Player2.Choice == null)
+                if (!checkedMidSnapshot && game.Turn >= 6 && game.Player1.Choice == null && game.Player2.Choice == null)
                 {
                     RoundTrip(game, match.Label + " mid-soak");
                     checkedMidSnapshot = true;
@@ -554,6 +661,8 @@ internal static class ClassicHof24AdmissionProof
 
                 Check(task != null, match.Label + ": AI returned null task");
                 Check(trace.Kind != "fallback", match.Label + ": AI fallback triggered: " + trace.FallbackReason);
+                // Capture card ID before processing so transforming cards (e.g. EX1_165 -> EX1_165t1/t2) record their played ID.
+                string playedId = task.PlayerTaskType == PlayerTaskType.PLAY_CARD ? task.Source?.Card?.Id : null;
                 bool processed;
                 string refusal = null;
                 if (task is ChooseTask choose)
@@ -574,17 +683,26 @@ internal static class ClassicHof24AdmissionProof
                 {
                     if (before == 1) p1Plays++;
                     else p2Plays++;
+                    if (playedId != null && all24Set.Contains(playedId))
+                    {
+                        playedAdmitted.Add(playedId);
+                        if (before == 1) p1Admitted++;
+                        else p2Admitted++;
+                    }
                 }
             }
 
-            Check(p1Plays >= 3 && p2Plays >= 3,
-                match.Label + $": AI not actively playing (p1Plays={p1Plays}, p2Plays={p2Plays}, turn={game.Turn}, state={game.State})");
+            Check(p1Admitted >= 2 && p2Admitted >= 2,
+                match.Label + $": AI did not play admitted Classic/HoF cards (p1Admitted={p1Admitted}/{p1Plays}, p2Admitted={p2Admitted}/{p2Plays}, turn={game.Turn}, state={game.State})");
             if (game.State == State.RUNNING) RoundTrip(game, match.Label + " soak");
             totalSteps += steps;
-            Console.WriteLine($"  SOAK PASS {match.Label}: turns={game.Turn}, steps={steps}, p1Plays={p1Plays}, p2Plays={p2Plays}, state={game.State}");
+            Console.WriteLine($"  SOAK PASS {match.Label}: turns={game.Turn}, steps={steps}, admittedPlays={p1Admitted}+{p2Admitted} (totalPlays={p1Plays}+{p2Plays}), state={game.State}");
         }
 
-        Console.WriteLine($"  SOAK SUMMARY: {matches.Length} matches, {totalSteps} total steps, 0 stalls/fallbacks/illegal actions");
+        var unplayed = All24Ids.Where(id => !playedAdmitted.Contains(id)).ToArray();
+        Check(unplayed.Length == 0,
+            $"AI soak did not exercise all 24 admitted Classic/HoF cards; unplayed ({unplayed.Length}): {string.Join(", ", unplayed)}");
+        Console.WriteLine($"  SOAK SUMMARY: {matches.Length} matches, {totalSteps} total steps, {playedAdmitted.Count}/24 admitted cards played, 0 stalls/fallbacks/illegal actions");
     }
 
     private static void Check(bool condition, string message) =>

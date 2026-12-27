@@ -939,6 +939,27 @@ foreach (string quarantinedId in new[] { "EX1_577", "EX1_614", "EX1_614t", "EX1_
     Check(!(bool)Call("TryResolveVisibleEngineEntity",quarantinedResolve) && engineLookups == 0,
         "quarantined native identity skips before engine lookup: " + quarantinedId);
 }
+// EX1_323 projects legacy 9-mana 3/15 minion identity in collection/crafting/pack UI while CORE_EX1_323 stays the Core Hero.
+Check(NativeUIProjection.LegacyPresentationId("EX1_323") == "VAN_EX1_323"
+    && NativeUIProjection.LegacyPresentationId("CORE_EX1_323") == "CORE_EX1_323", "EX1_323 legacy presentation mapping");
+Check(NativeUIProjection.PackPresentationId(FairPackRules.Wild, "EX1_323") == "VAN_EX1_323"
+    && NativeUIProjection.ReceiptCardIdFromPresentation(FairPackRules.Wild, "VAN_EX1_323") == "EX1_323"
+    && NativeUIProjection.PackPresentationId(FairPackRules.Classic, "VAN_EX1_323") == "VAN_EX1_323"
+    && NativeUIProjection.ReceiptCardIdFromPresentation(FairPackRules.Classic, "VAN_EX1_323") == "VAN_EX1_323",
+    "EX1_323 pack reveal round-trip isolates Wild from Classic");
+Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.CARDTYPE, true, (int)SabberStoneCore.Enums.CardType.MINION);
+Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.COST, true, 9);
+Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.ATK, true, 3);
+Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.HEALTH, true, 15);
+Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.ARMOR, true, 0);
+Dbf(true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.CARDTYPE, true, (int)SabberStoneCore.Enums.CardType.MINION);
+Dbf(true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.ARMOR, true, 0);
+Check(NativeUIProjection.TryGetLegacyDisplayText(true, "EX1_323", s => s, out string jaraxxusText)
+    && jaraxxusText == SabberStoneCore.Model.Cards.FromId("EX1_323").Text, "EX1_323 keeps legacy minion text");
+Definition(true, true, true, "CORE_EX1_323", (int)SabberStoneCore.Enums.GameTag.CARDTYPE, true, (int)SabberStoneCore.Enums.CardType.HERO);
+Definition(true, true, true, "CORE_EX1_323", (int)SabberStoneCore.Enums.GameTag.COST, true, 8);
+Check(!NativeUIProjection.TryGetLegacyDisplayText(true, "CORE_EX1_323", s => s, out _),
+    "CORE_EX1_323 keeps Core Hero presentation");
 object[] publicResolve = { "CS2_088", 83, lookup, transportIdentity, null };
 Check(!(bool)Call("TryResolveVisibleEngineEntity",publicResolve) && engineLookups == 1,
     "known public identity performs shared-ID engine lookup");

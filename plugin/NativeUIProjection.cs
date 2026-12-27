@@ -347,6 +347,8 @@ internal static class NativeUIProjection
         .Concat(LocalCardCatalog.CardStateGeneratedIds.Select(SabberStoneCore.Model.Cards.FromId))
         .Concat(LocalCardCatalog.SupplementalGeneratedIds.Select(SabberStoneCore.Model.Cards.FromId).Where(card => card != null))
         .Concat(LocalCardCatalog.LegacyGeneratedPublicIds.Select(SabberStoneCore.Model.Cards.FromId).Where(card => card != null))
+        .Append(SabberStoneCore.Model.Cards.FromId("EX1_323"))
+        .Where(card => card != null)
         .GroupBy(card => card.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
     private static readonly HashSet<SabberStoneCore.Enums.GameTag> DefinitionTags = new HashSet<SabberStoneCore.Enums.GameTag> {
         SabberStoneCore.Enums.GameTag.COLLECTIBLE, SabberStoneCore.Enums.GameTag.CLASS,
@@ -384,6 +386,23 @@ internal static class NativeUIProjection
 #if STANDARD_PROOF
     internal static bool UseOriginalProofDefinition(string id) => StandardProofNative.CollectibleIds.Contains(id);
 #endif
+    // Retail 37.0 stores EX1_323 as a Hero card while SoloStone's engine plays the legacy 9-mana 3/15 minion (VAN_EX1_323).
+    // CORE_EX1_323 remains the modern Core Hero card everywhere.
+    internal static string LegacyPresentationId(string cardId) =>
+        cardId == "EX1_323" ? "VAN_EX1_323" : cardId;
+    internal static string PackPresentationId(string packType, string cardId) =>
+        packType != FairPackRules.Classic ? LegacyPresentationId(cardId) : cardId;
+    internal static string ReceiptCardIdFromPresentation(string packType, string presentedId) =>
+        packType != FairPackRules.Classic && presentedId == "VAN_EX1_323" ? "EX1_323" : presentedId;
+    internal static bool TryGetLegacyDisplayText(bool active, string cardId, Func<string, string> defaultVariant, out string text)
+    {
+        text = null;
+        if (!active || cardId != "EX1_323" || defaultVariant == null) return false;
+        var card = SabberStoneCore.Model.Cards.FromId(cardId);
+        if (card == null || string.IsNullOrEmpty(card.Text)) return false;
+        text = defaultVariant(card.Text);
+        return !string.IsNullOrEmpty(text);
+    }
     internal static bool SupportsPreview(string id) => id != null && PreviewCards.ContainsKey(id);
     internal static bool TryGetDefinitionTag(bool definitionContext, bool definitionsLoaded,
         bool canonicalDefinition, string id, int nativeTag, out int value)
@@ -395,6 +414,7 @@ internal static class NativeUIProjection
 #if ENGINE_SOURCE
         if ((nativeTag == 2352 || nativeTag == 2353) && card.Type != SabberStoneCore.Enums.CardType.LOCATION) return false;
 #endif
+        if (engineTag == SabberStoneCore.Enums.GameTag.ARMOR && card.Id == "EX1_323") { value = 0; return true; }
         if (!DefinitionTags.Contains(engineTag) && !IsModernQuestDefinitionTag(card, engineTag)) return false;
         if (engineTag == SabberStoneCore.Enums.GameTag.HEALTH && card.Type == SabberStoneCore.Enums.CardType.WEAPON)
             engineTag = SabberStoneCore.Enums.GameTag.DURABILITY;
@@ -409,6 +429,7 @@ internal static class NativeUIProjection
 #if ENGINE_SOURCE
         if ((nativeTag == 2352 || nativeTag == 2353) && card.Type != SabberStoneCore.Enums.CardType.LOCATION) return false;
 #endif
+        if (engineTag == SabberStoneCore.Enums.GameTag.ARMOR && card.Id == "EX1_323") { value = 0; return true; }
         if (!DefinitionTags.Contains(engineTag) && !FlattenedDbfTags.Contains(engineTag)
             && !IsModernQuestDefinitionTag(card, engineTag)) return false;
         if (engineTag == SabberStoneCore.Enums.GameTag.HEALTH && card.Type == SabberStoneCore.Enums.CardType.WEAPON)
