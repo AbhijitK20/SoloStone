@@ -74,6 +74,7 @@ internal static class WhizbangProof
         TestWarrior();
         TestNeutral();
         TestCloneAndSnapshotRoundTrip();
+        TestAstraReviewRegressions();
         Console.WriteLine($"PASS wild-whizbang: {AllCollectibles.Length} collectibles + Shudderblock + Mini/Giant + CloneExact/Snapshot");
     }
 
@@ -1453,6 +1454,162 @@ internal static class WhizbangProof
         Check(loaded.Player1.BoardZone.Slots.OfType<Minion>().Any(m => m.Card.Id == "TOY_866" && m.IsDormant),
             "Snapshot preserves Dormant TOY_866");
         Check(loaded.Player1.SecretZone.Auras.Any(a => a.Card.Id == "TOY_808"), "Snapshot preserves TOY_808 Aura");
+    }
+
+    private static void TestAstraReviewRegressions()
+    {
+        // 1. Shudderblock + Tortollan Pilgrim (ULD_236) casting 3 deck-sourced Sinister Strikes (CS2_075) -> 0 enemy hero damage
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            foreach (var x in g.Player1.DeckZone.ToArray()) g.Player1.DeckZone.Remove(x);
+            Deck(g.Player1, "CS2_075");
+            Deck(g.Player1, "CS2_075");
+            Deck(g.Player1, "CS2_075");
+            int hp0 = g.Player2.Hero.Health;
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "Reg1: Shudderblock plays");
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "ULD_236")), "Reg1: Tortollan Pilgrim plays");
+            for (int i = 0; i < 3; i++)
+            {
+                Check(g.Player1.Choice != null, $"Reg1: Pilgrim choice #{i + 1} open");
+                PickFirstChoice(g.Player1);
+            }
+            Check(g.Player1.Choice == null, "Reg1: Pilgrim finished 3 picks");
+            Check(g.Player2.Hero.Health == hp0, $"Reg1: Shudderblock blocked all 3 deck-sourced Sinister Strikes (hp={g.Player2.Hero.Health}, expected={hp0})");
+        }
+
+        // 2 & 8. Pro Gamer (MIS_916) under Shudderblock: 3 independent challenges + snapshot round-trip while opponent choice is open
+        {
+            var g = NewGame(p1: CardClass.SHAMAN);
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "Reg2/8: Shudderblock plays");
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "MIS_916")), "Reg2/8: Pro Gamer plays");
+            // Pick Rock(0), Paper(1), Scissors(2)
+            for (int i = 0; i < 3; i++)
+            {
+                Check(g.Player1.Choice != null, $"Reg2/8: P1 Pro Gamer choice #{i + 1} open");
+                int pickId = g.Player1.Choice.Choices[i];
+                Check(g.TryAnswer(new DecisionAnswer(g.Player1.Choice.DecisionId, g.Player1.Id, new[] { pickId }), out string err),
+                    $"Reg2/8: P1 answer #{i + 1} failed: {err}");
+            }
+            Check(g.Player1.AppliedEnchantments.Count(e => e.Card.Id == "MIS_916e") == 3, "Reg8: 3 independent MIS_916e challenges stored");
+            g.Process(EndTurnTask.Any(g.Player1));
+            Check(g.Player2.Choice != null, "Reg2/8: opponent has pending RPS choice");
+            int queued = 0;
+            for (var ch = g.Player2.Choice; ch != null; ch = ch.NextChoice) queued++;
+            Check(queued == 3, $"Reg8: opponent has all 3 queued RPS challenges (got {queued})");
+
+            // Snapshot & restore while opponent's RPS choice queue is open (must not throw Unsupported snapshot continuation)
+            byte[] snap = g.SaveSnapshot();
+            var loaded = Game.LoadSnapshot(snap);
+            int p2Hand0 = loaded.Player2.HandZone.Count;
+            // Beat Rock(0)->Paper(1), Paper(1)->Scissors(2), Scissors(2)->Rock(0)
+            int[] winningPicks = { 1, 2, 0 };
+            for (int i = 0; i < 3; i++)
+            {
+                Check(loaded.Player2.Choice != null, $"Reg2/8: loaded P2 choice #{i + 1} open");
+                int pickId = loaded.Player2.Choice.Choices[winningPicks[i]];
+                Check(loaded.TryAnswer(new DecisionAnswer(loaded.Player2.Choice.DecisionId, loaded.Player2.Id, new[] { pickId }), out string err),
+                    $"Reg2/8: loaded P2 answer #{i + 1} failed: {err}");
+            }
+            Check(loaded.Player2.Choice == null, "Reg2/8: all 3 opponent RPS challenges completed");
+            Check(loaded.Player2.HandZone.Count >= p2Hand0 + 6, $"Reg8: opponent drew 6 cards across 3 wins (delta={loaded.Player2.HandZone.Count - p2Hand0})");
+        }
+
+        // 3. Sonya (TOY_515) + PlayedCardCost preserves 0: 0-Cost Mini copy does NOT re-trigger Sonya
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            Board(g.Player1, "TOY_515");
+            var mini = Hand(g.Player1, "TOY_501t"); // 1-Cost Shudderblock Mini
+            Check(Play(g.Player1, mini), "Reg3: 1-Cost Mini plays");
+            var freeCopy = g.Player1.HandZone.FirstOrDefault(x => x.Card.Id == "TOY_501t" && x.Cost == 0);
+            Check(freeCopy != null, "Reg3: Sonya generated 0-Cost copy of 1-Cost Mini");
+            int handBefore = g.Player1.HandZone.Count;
+            Check(Play(g.Player1, freeCopy), "Reg3: 0-Cost copy plays");
+            Check(!g.Player1.HandZone.Any(x => x.Card.Id == "TOY_501t"),
+                $"Reg3: Sonya must not trigger on 0-Cost copy (handBefore={handBefore}, now={g.Player1.HandZone.Count})");
+        }
+
+        // 4. Window Shopper (TOY_652) discounted by Umpire's Grasp (TOY_641) to 3: discovered Demon costs 3 (not 5)
+        {
+            var g = NewGame(p1: CardClass.DEMONHUNTER);
+            foreach (var x in g.Player1.DeckZone.ToArray()) g.Player1.DeckZone.Remove(x);
+            Deck(g.Player1, "TOY_652");
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_641")), "Reg4: Umpire's Grasp equips");
+            g.Player1.Hero.Weapon.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var shopper = g.Player1.HandZone.FirstOrDefault(x => x.Card.Id == "TOY_652");
+            Check(shopper != null && shopper.Cost == 3, $"Reg4: Window Shopper discounted to 3 (got {shopper?.Cost})");
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, shopper), "Reg4: discounted Window Shopper plays");
+            Check(g.Player1.Choice != null, "Reg4: Window Shopper Discover open");
+            var loaded = Game.LoadSnapshot(g.SaveSnapshot());
+            PickFirstChoice(loaded.Player1);
+            var demon = loaded.Player1.HandZone.LastOrDefault(x => x.Card.IsRace(Race.DEMON) && x.Card.Id != "TOY_652t");
+            Check(demon != null && demon.Cost == 3, $"Reg4: discovered Demon costs 3 after snapshot (got {demon?.Cost})");
+        }
+
+        // 5. Playhouse Giant (TOY_530): ConsumesHistory=true & excludes opening hand draws (cost 24 after 1 gameplay draw)
+        {
+            Check(Cards.FromId("TOY_530").ConsumesHistory, "Reg5: TOY_530 declares ConsumesHistory=true");
+            var g = NewGame(p1: CardClass.ROGUE);
+            var giant = Hand(g.Player1, "TOY_530");
+            g.AuraUpdate();
+            Check(giant.Cost == 24, $"Reg5: TOY_530 costs 24 after 1 turn-start draw (got {giant.Cost})");
+            Generic.Draw(g.Player1);
+            g.AuraUpdate();
+            Check(giant.Cost == 23, $"Reg5: TOY_530 costs 23 after 2 gameplay draws (got {giant.Cost})");
+        }
+
+        // 6. Opu (TLC_522) with active Combo consumes Shudderblock: Battlecry 3x (no hero dmg) + Combo 1x separately
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "Reg6: Shudderblock plays");
+            Check(Play(g.Player1, Hand(g.Player1, "GAME_005")), "Reg6: Coin activates Combo");
+            Check(g.Player1.IsComboActive, "Reg6: Combo is active");
+            g.Player1.UsedMana = 0;
+            int castsBefore = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed);
+            int hp0 = g.Player2.Hero.Health;
+            Check(Play(g.Player1, Hand(g.Player1, "TLC_522")), "Reg6: Opu plays with active Combo + Shudderblock");
+            Check(!ShudderblockRules.HasReady(g.Player1), "Reg6: Opu consumed Shudderblock despite active Combo");
+            int castsDelta = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed) - castsBefore;
+            Check(castsDelta == 4, $"Reg6: Opu cast Fan of Knives 3x Battlecry + 1x Combo (castsDelta={castsDelta})");
+            Check(g.Player2.Hero.Health == hp0, $"Reg6: Shudderblock blocked Battlecry Fan of Knives hero dmg (hp={g.Player2.Hero.Health}, expected={hp0})");
+        }
+
+        // 7. Ci'Cigi (TOY_913) played from hand edge under Shudderblock grants 4 cards (3 Battlecry + 1 Outcast), not 6
+        {
+            var g = NewGame(p1: CardClass.DEMONHUNTER);
+            foreach (var x in g.Player1.HandZone.ToArray()) g.Player1.HandZone.Remove(x);
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "Reg7: Shudderblock plays");
+            foreach (var x in g.Player1.HandZone.ToArray()) g.Player1.HandZone.Remove(x);
+            g.Player1.UsedMana = 0;
+            var cicigi = Hand(g.Player1, "TOY_913");
+            Check(Play(g.Player1, cicigi), "Reg7: Ci'Cigi plays from hand edge under Shudderblock");
+            Check(g.Player1.HandZone.Count == 4, $"Reg7: Ci'Cigi granted 4 cards (3 Battlecry + 1 Outcast, got {g.Player1.HandZone.Count})");
+        }
+
+        // 9. Observer of Mysteries (TOY_520) casts Secrets via Generic.CastSpell (exhausted + cast facts + expiry)
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            int castsBefore = g.HistoryFacts.Query.Casts().Count(f => f.CasterKind == HistoryCastKind.Effect && f.Outcome == HistoryCastOutcome.Completed);
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_520")), "Reg9: Observer of Mysteries plays");
+            Check(g.Player1.SecretZone.Count == 2, "Reg9: 2 Secrets placed");
+            Check(g.Player1.SecretZone.All(s => s.IsExhausted), "Reg9: cast Secrets are exhausted on owner's turn");
+            int castsAfter = g.HistoryFacts.Query.Casts().Count(f => f.CasterKind == HistoryCastKind.Effect && f.Outcome == HistoryCastOutcome.Completed);
+            Check(castsAfter == castsBefore + 2, $"Reg9: 2 completed effect cast facts recorded (delta={castsAfter - castsBefore})");
+            EndAndReturnToP1(g);
+            Check(g.Player1.SecretZone.Count == 0, "Reg9: Secrets still expire at start of next turn");
+        }
+
+        // 10. RepeatRules.DoublesHeroPower skips non-interactable (Dormant) Sing-Along Buddy
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            var buddy = Board(g.Player1, "TOY_528");
+            Check(RepeatRules.DoublesHeroPower(g.Player1), "Reg10: active TOY_528 doubles Hero Power");
+            buddy[GameTag.DORMANT] = 1;
+            Check(!RepeatRules.DoublesHeroPower(g.Player1), "Reg10: Dormant TOY_528 is skipped by AnyInteractable");
+        }
     }
 
     private static void Check(bool condition, string message) =>

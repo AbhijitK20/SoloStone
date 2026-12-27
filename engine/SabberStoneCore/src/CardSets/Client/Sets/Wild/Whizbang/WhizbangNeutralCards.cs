@@ -25,6 +25,32 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
 
         private static readonly string[] RpsOptions = { "MIS_916a", "MIS_916b", "MIS_916c" };
 
+        private static readonly CustomTask ProGamerResolveTask = new CustomTask(ResolveProGamerOpponentPick);
+
+        private static void ResolveProGamerOpponentPick(Game g, Controller opp, IEntity s, IPlayable pick, TaskStack st)
+        {
+            int mine = s != null ? s[GameTag.TAG_SCRIPT_DATA_NUM_1] : 0;
+            if (s is Enchantment challenge) challenge.Remove();
+            int theirs = pick == null ? 1 + g.Random.Next(3) : Array.IndexOf(RpsOptions, pick.Card.Id) + 1;
+            if (theirs <= 0) theirs = 1;
+            if (pick != null) { Generic.RemoveFromZone(opp, pick); opp.GraveyardZone.Add(pick); }
+            if (mine <= 0 || theirs == mine) return;
+            // Rock(1) < Paper(2) < Scissors(3) < Rock(1)
+            var winner = (mine % 3) + 1 == theirs ? opp : opp.Opponent;
+            Generic.Draw(winner);
+            Generic.Draw(winner);
+        }
+
+        private static int CountGameplayDraws(Game g, int controllerId)
+        {
+            var firstTurn = g.HistoryFacts.Query.Events<TurnStartedFact>().FirstOrDefault();
+            if (firstTurn == null) return 0;
+            long startSeq = firstTurn.Sequence;
+            return g.HistoryFacts.Query.HandEntries().Count(f =>
+                f.Sequence >= startSeq && f.ControllerId == controllerId
+                && (f.EntryKind == HistoryHandEntryKind.Draw || f.EntryKind == HistoryHandEntryKind.TurnStartDraw));
+        }
+
         private static void OnNostalgicGnomeExactLethal(Game g, Controller c, IPlayable source, ICharacter target) =>
             Generic.Draw(c);
 
@@ -103,38 +129,33 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         int choice = pick == null ? 1 : Array.IndexOf(RpsOptions, pick.Card.Id) + 1;
                         if (choice <= 0) choice = 1;
                         if (pick != null) { Generic.RemoveFromZone(c, pick); c.GraveyardZone.Add(pick); }
-                        s[CombatRules.ScratchTag1] = choice;
-                        Buff(g, s, s, "MIS_916e");
-                    })),
+                        Buff(g, s, c, "MIS_916e", choice, 0);
+                    }))
+            });
+            R(r, 106676, "MIS_916a", card => Power(card, (g, c, s, t, k) => { }));
+            R(r, 106677, "MIS_916b", card => Power(card, (g, c, s, t, k) => { }));
+            R(r, 106678, "MIS_916c", card => Power(card, (g, c, s, t, k) => { }));
+            R(r, 106680, "MIS_916e", card => card.Power = new Power
+            {
+                Enchant = new Enchant(),
+                RetainEnchantmentActor = true,
+                // Register the static continuation delegate in ContinuationRegistry for snapshot round-trips.
+                PowerTask = ProGamerResolveTask,
                 Trigger = new Trigger(TriggerType.TURN_START)
                 {
                     EitherTurn = true,
                     SingleTask = new CustomTask((g, c, s, t, k) =>
                     {
-                        if (!(s is Minion gamer) || !Alive(gamer) || g.CurrentPlayer != c.Opponent || gamer[CombatRules.ScratchTag1] <= 0)
+                        if (!(s is Enchantment challenge) || g.CurrentPlayer != c.Opponent
+                            || challenge[GameTag.TAG_SCRIPT_DATA_NUM_1] <= 0
+                            || challenge[GameTag.TAG_SCRIPT_DATA_NUM_2] != 0)
                             return;
-                        int mine = gamer[CombatRules.ScratchTag1];
-                        gamer[CombatRules.ScratchTag1] = 0;
+                        challenge[GameTag.TAG_SCRIPT_DATA_NUM_2] = 1;
                         var options = RpsOptions.Select(Cards.FromId).ToArray();
-                        Generic.CreateChoiceCards(c.Opponent, gamer, null, ChoiceType.GENERAL, ChoiceAction.STACK, options,
-                            new CustomTask((g2, opp, s2, pick, st) =>
-                            {
-                                int theirs = pick == null ? 1 + g2.Random.Next(3) : Array.IndexOf(RpsOptions, pick.Card.Id) + 1;
-                                if (theirs <= 0) theirs = 1;
-                                if (pick != null) { Generic.RemoveFromZone(opp, pick); opp.GraveyardZone.Add(pick); }
-                                if (theirs == mine) return;
-                                // Rock(1) < Paper(2) < Scissors(3) < Rock(1)
-                                var winner = (mine % 3) + 1 == theirs ? opp : opp.Opponent;
-                                Generic.Draw(winner);
-                                Generic.Draw(winner);
-                            }));
+                        Generic.CreateChoiceCards(c.Opponent, challenge, null, ChoiceType.GENERAL, ChoiceAction.STACK, options, ProGamerResolveTask);
                     })
                 }
             });
-            R(r, 106676, "MIS_916a", card => Power(card, (g, c, s, t, k) => { }));
-            R(r, 106677, "MIS_916b", card => Power(card, (g, c, s, t, k) => { }));
-            R(r, 106678, "MIS_916c", card => Power(card, (g, c, s, t, k) => { }));
-            R(r, 106680, "MIS_916e", card => card.Power = new Power { Enchant = new Enchant(), RetainEnchantmentActor = true });
 
             // [TOY_000] Tar Slime
             R(r, 102337, "TOY_000", card => card.Power = new Power
@@ -223,6 +244,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             void ConfigNostalgicClown(Card card)
             {
                 Target(card, minion: false, optional: true);
+                card.ConsumesHistory = true;
                 card.PoweredUpWhen(NostalgicClownPowered);
                 PoweredAim.Register(card, whilePowered: true);
                 card.Power = new Power
@@ -309,19 +331,18 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 103549, "TOY_520", card => Power(card, (g, c, s, t, k) =>
             {
                 var pool = AnyClassPool(g, c, s, PoolDestination.Other, x => x.IsSecret).ToArray();
-                var placed = new List<Spell>();
+                int placedCount = 0;
                 for (int i = 0; i < 2 && !c.SecretZone.IsFull; i++)
                 {
                     var valid = pool.Where(sec => !c.SecretZone.Any(up => up.Card.IsSameCardAs(sec))).ToArray();
                     var pick = Pick(g, valid);
                     if (pick == null) break;
-                    var secret = (Spell)Entity.FromCard(c, pick, new EntityData { [GameTag.CREATOR] = s.Id });
+                    var secret = (Spell)Entity.FromCard(c, pick, new EntityData { [GameTag.CREATOR] = s.Id }, c.SetasideZone);
                     secret[CombatRules.ScratchTag1] = s.Id;
-                    c.SecretZone.Add(secret);
-                    secret.Power?.Trigger?.Activate(secret);
-                    placed.Add(secret);
+                    Generic.CastSpell(c, g, secret, null, 0);
+                    if (secret.Zone == c.SecretZone) placedCount++;
                 }
-                if (placed.Count > 0)
+                if (placedCount > 0)
                     Buff(g, s, c, "TOY_520e", s.Id);
             }));
             R(r, 108790, "TOY_520e", card => card.Power = new Power
@@ -349,29 +370,35 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 104866, "TOY_528", card => card.Tags[RepeatRules.DoublesHeroPowerTag] = 1);
 
             // [TOY_530] Playhouse Giant
-            R(r, 104976, "TOY_530", card => card.Power = new Power
+            R(r, 104976, "TOY_530", card =>
             {
-                Aura = new AdaptiveCostEffect(p => p.Game.HistoryFacts.Query.HandEntries()
-                    .Count(f => f.ControllerId == p.Controller.Id && f.Turn > 0
-                        && (f.EntryKind == HistoryHandEntryKind.Draw || f.EntryKind == HistoryHandEntryKind.TurnStartDraw)))
+                card.ConsumesHistory = true;
+                card.Power = new Power
+                {
+                    Aura = new AdaptiveCostEffect(p => CountGameplayDraws(p.Game, p.Controller.Id))
+                };
             });
 
             // [TOY_531] Li'Na, Shop Manager
-            R(r, 104977, "TOY_531", card => card.Power = new Power
+            R(r, 104977, "TOY_531", card =>
             {
-                Trigger = new Trigger(TriggerType.CAST_SPELL)
+                card.ConsumesHistory = true;
+                card.Power = new Power
                 {
-                    TriggerSource = TriggerSource.FRIENDLY,
-                    SingleTask = new CustomTask((g, c, s, t, k) =>
+                    Trigger = new Trigger(TriggerType.CAST_SPELL)
                     {
-                        if (!(s is Minion me) || !Alive(me) || t == null) return;
-                        int cost = PlayedCardCost(t);
-                        var pool = AnyClassPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == cost).ToArray();
-                        if (pool.Length == 0) return;
-                        for (int guard = 0; guard < 7 && !c.BoardZone.IsFull; guard++)
-                            if (SummonCard(g, c, Pick(g, pool), s) == null) break;
-                    })
-                }
+                        TriggerSource = TriggerSource.FRIENDLY,
+                        SingleTask = new CustomTask((g, c, s, t, k) =>
+                        {
+                            if (!(s is Minion me) || !Alive(me) || t == null) return;
+                            int cost = PlayedCardCost(t);
+                            var pool = AnyClassPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == cost).ToArray();
+                            if (pool.Length == 0) return;
+                            for (int guard = 0; guard < 7 && !c.BoardZone.IsFull; guard++)
+                                if (SummonCard(g, c, Pick(g, pool), s) == null) break;
+                        })
+                    }
+                };
             });
 
             // [TOY_601] Factory Assemblybot + Mini (TOY_601t) + Copybot (TOY_601t2)

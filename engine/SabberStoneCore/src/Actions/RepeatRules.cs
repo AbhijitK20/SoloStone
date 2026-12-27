@@ -37,11 +37,11 @@ namespace SabberStoneCore.Actions
 
         public const GameTag DoublesHeroPowerTag = (GameTag)32132;
 
-        public static bool DoublesHeroPower(Controller owner) => owner.BoardZone.Any(m => (m.Card.Id == "TIME_064" || m.Card[DoublesHeroPowerTag] > 0)
-            && !m.IsSilenced && !m.IsDormant && !m.ToBeDestroyed);
+        public static bool DoublesHeroPower(Controller owner) => owner.BoardZone.AnyInteractable(m => (m.Card.Id == "TIME_064" || m.Card[DoublesHeroPowerTag] > 0)
+            && !m.IsSilenced && !m.ToBeDestroyed);
 
-        public static bool DoublesEndEffect(IPlayable source) => source.Controller.BoardZone.Any(m => m.Card.Id == "TIME_064"
-            && !m.IsSilenced && !m.IsDormant && !m.ToBeDestroyed)
+        public static bool DoublesEndEffect(IPlayable source) => source.Controller.BoardZone.AnyInteractable(m => m.Card.Id == "TIME_064"
+            && !m.IsSilenced && !m.ToBeDestroyed)
             && (!(source is HeroPower power) || !power.IsPassiveHeroPower && !ImbueRules.IsPassivePower(power.Card));
 
         internal static readonly Tasks.SimpleTasks.CustomTask EndEffectBoundary = new Tasks.SimpleTasks.CustomTask(

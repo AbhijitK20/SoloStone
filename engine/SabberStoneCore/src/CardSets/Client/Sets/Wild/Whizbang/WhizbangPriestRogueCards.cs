@@ -302,19 +302,23 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 }))));
 
             // [TOY_515] Sonya Waterdancer + Fancy Footwork (TOY_515e3)
-            R(r, 103434, "TOY_515", card => card.Power = new Power
+            R(r, 103434, "TOY_515", card =>
             {
-                Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
+                card.ConsumesHistory = true;
+                card.Power = new Power
                 {
-                    TriggerSource = TriggerSource.FRIENDLY,
-                    SingleTask = new CustomTask((g, c, s, t, k) =>
+                    Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
                     {
-                        if (!(s is Minion me) || !Alive(me) || !(t is Minion played) || played.Id == me.Id) return;
-                        if (PlayedCardCost(played) != 1) return;
-                        var copy = GiveCard(c, s, played.Card);
-                        if (copy != null && copy.Zone == c.HandZone) Buff(g, s, copy, "TOY_515e3");
-                    })
-                }
+                        TriggerSource = TriggerSource.FRIENDLY,
+                        SingleTask = new CustomTask((g, c, s, t, k) =>
+                        {
+                            if (!(s is Minion me) || !Alive(me) || !(t is Minion played) || played.Id == me.Id) return;
+                            if (PlayedCardCost(played) != 1) return;
+                            var copy = GiveCard(c, s, played.Card);
+                            if (copy != null && copy.Zone == c.HandZone) Buff(g, s, copy, "TOY_515e3");
+                        })
+                    }
+                };
             });
             R(r, 106260, "TOY_515e3", card => Enchant(card, Effects.SetCost(0)));
 

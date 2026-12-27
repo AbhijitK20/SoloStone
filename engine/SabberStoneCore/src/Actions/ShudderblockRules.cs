@@ -3,6 +3,7 @@ using System.Linq;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Model.Events;
 
 namespace SabberStoneCore.Actions
 {
@@ -16,8 +17,9 @@ namespace SabberStoneCore.Actions
     {
         public const GameTag ReadyTag = (GameTag)32131;
         internal const GameTag ActiveBattlecryEntity = (GameTag)32130;
+        internal const GameTag BlockedCastSource = (GameTag)32133;
 
-        public static bool IsInternalTag(GameTag tag) => tag == ActiveBattlecryEntity;
+        public static bool IsInternalTag(GameTag tag) => tag == ActiveBattlecryEntity || tag == BlockedCastSource;
 
         public static bool HasReady(Controller controller) =>
             controller?.AppliedEnchantments?.Any(e => e.Card[ReadyTag] > 0) == true;
@@ -52,9 +54,42 @@ namespace SabberStoneCore.Actions
         internal static void ClearAll(Controller controller) =>
             controller?.NativeTags.Remove(ActiveBattlecryEntity);
 
+        internal static int PropagateCast(IPlayable card, IEntity caster)
+        {
+            if (card == null || caster == null || !(card is Spell)) return 0;
+            var owner = caster.Controller;
+            if (owner == null) return 0;
+            int blockedId = owner[ActiveBattlecryEntity];
+            if (blockedId == 0) return 0;
+            if (caster.Id != blockedId && caster[BlockedCastSource] != blockedId) return 0;
+            if (card[BlockedCastSource] == blockedId) return 0;
+            card[BlockedCastSource] = blockedId;
+            return blockedId;
+        }
+
+        internal static int PropagateDirectBattlecryCast(Controller controller, Spell spell)
+        {
+            if (controller == null || spell == null) return 0;
+            int blockedId = controller[ActiveBattlecryEntity];
+            if (blockedId == 0 || spell[BlockedCastSource] == blockedId) return 0;
+            var game = controller.Game;
+            bool direct = spell[GameTag.CREATOR] == blockedId
+                || game.Resolution.Current.Kind == ResolutionKind.Battlecry
+                || game.Resolution.CurrentEffect?.SourceId == blockedId;
+            if (!direct) return 0;
+            spell[BlockedCastSource] = blockedId;
+            return blockedId;
+        }
+
+        internal static void ClearCast(IPlayable card, int applied)
+        {
+            if (card != null && applied != 0 && card[BlockedCastSource] == applied)
+                card.NativeTags.Remove(BlockedCastSource);
+        }
+
         /// <summary>
         /// Blocks enemy-hero damage directly caused by the active Shudderblock-empowered Battlecry
-        /// (including spells directly created/cast by that Battlecry such as Fairy Tale Slime),
+        /// (including spells directly cast/created by that Battlecry such as Tortollan Pilgrim or Fairy Tale Slime),
         /// while still allowing indirect effects from other entities (e.g. summoned minions attacking
         /// or another minion's Deathrattle).
         /// </summary>
@@ -66,6 +101,7 @@ namespace SabberStoneCore.Actions
             int blockedId = owner[ActiveBattlecryEntity];
             if (blockedId == 0) return false;
             return source.Id == blockedId
+                || source[BlockedCastSource] == blockedId
                 || (source is Spell && source[GameTag.CREATOR] == blockedId);
         }
     }

@@ -456,17 +456,21 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             });
 
             // [TOY_652] Window Shopper + Mini (TOY_652t)
-            void ConfigWindowShopper(Card card, string key) => Power(card, new DecisionBattlecryTask(key,
-                new DiscoverThenContinueTask((g, c, s, k) =>
-                    DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand,
-                        x => x.Type == CardType.MINION && x.IsRace(Race.DEMON)))),
-                new CustomTask((g, c, s, t, k) =>
-                {
-                    var got = ClaimChosenToHand(c, k);
-                    if (got == null || !(s is Minion me)) return;
-                    Buff(g, me, got, "TOY_652e", me.AttackDamage, me.Health);
-                    Buff(g, me, got, "TOY_652e2", me.Cost);
-                })));
+            void ConfigWindowShopper(Card card, string key)
+            {
+                card.ConsumesHistory = true;
+                Power(card, new DecisionBattlecryTask(key,
+                    new DiscoverThenContinueTask((g, c, s, k) =>
+                        DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand,
+                            x => x.Type == CardType.MINION && x.IsRace(Race.DEMON)))),
+                    new CustomTask((g, c, s, t, k) =>
+                    {
+                        var got = ClaimChosenToHand(c, k);
+                        if (got == null || !(s is Minion me)) return;
+                        Buff(g, me, got, "TOY_652e", me.AttackDamage, me.Health);
+                        Buff(g, me, got, "TOY_652e2", PlayedCardCost(me));
+                    })));
+            }
             R(r, 104652, "TOY_652", card => ConfigWindowShopper(card, "wild/TOY_652/v1"));
             R(r, 104654, "TOY_652t", card => ConfigWindowShopper(card, "wild/TOY_652t/v1"));
             R(r, 113316, "TOY_652e", card => card.Power = new Power { Enchant = Enchants.Enchants.SetAttackHealthScriptTag });
@@ -479,7 +483,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 {
                     GiveCard(c, s, Cards.FromId(Pick(g, FirstEditionDhPool)));
                     if (OutcastRules.PlayedFromEdge(s as IPlayable))
+                    {
+                        OutcastRules.Clear(s as IPlayable);
                         GiveCard(c, s, Cards.FromId(Pick(g, FirstEditionDhPool)));
+                    }
                 }),
                 DeathrattleTask = new CustomTask((g, c, s, t, k) =>
                     GiveCard(c, s, Cards.FromId(Pick(g, FirstEditionDhPool))))

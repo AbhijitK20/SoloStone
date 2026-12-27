@@ -304,8 +304,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         internal static int PlayedCardCost(IPlayable card)
         {
             if (card == null) return 0;
-            if (card[RepeatRules.PlayedCost] > 0) return card[RepeatRules.PlayedCost];
-            if (card[GameTag.TAG_LAST_KNOWN_COST_IN_HAND] > 0) return card[GameTag.TAG_LAST_KNOWN_COST_IN_HAND];
+            var play = card.Game.HistoryFacts.Query.LatestPlay(card.Id);
+            if (play != null) return play.PaidCost;
+            if (card.NativeTags.TryGetValue(GameTag.TAG_LAST_KNOWN_COST_IN_HAND, out int lastKnown)) return lastKnown;
             return card.Cost;
         }
 

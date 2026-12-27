@@ -540,10 +540,11 @@ namespace SabberStoneCore.Actions
 				using (game.Resolution.Enter(ResolutionKind.Battlecry))
 				{
 					game.TaskQueue.StartEvent();
-                    bool shudderblock = !(minion.Combo && c.IsComboActive) && ShudderblockRules.TryConsume(c, minion);
+                    bool isOpu = minion.Card.Id == "TLC_522";
+                    bool shudderblock = (isOpu || !(minion.Combo && c.IsComboActive)) && ShudderblockRules.TryConsume(c, minion);
                     try
                     {
-                        if (minion.Card.Id == "TLC_522")
+                        if (isOpu)
                         {
                             // Opu's Combo is an additional effect, not the legacy replacement branch.
                             int repeats = shudderblock ? 3 : (DarkGifts.DoublesBattlecry(minion) || c.ExtraBattlecry ? 2 : 1);
@@ -552,6 +553,11 @@ namespace SabberStoneCore.Actions
                                 minion.ActivateTask(PowerActivation.POWER, target);
                                 game.ProcessTasks();
                                 game.DeathProcessingAndAuraUpdate();
+                            }
+                            if (shudderblock)
+                            {
+                                ShudderblockRules.Clear(c, minion.Id);
+                                shudderblock = false;
                             }
                             if (c.IsComboActive && game.State != State.COMPLETE)
                             {

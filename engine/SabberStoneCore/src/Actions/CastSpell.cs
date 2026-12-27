@@ -130,6 +130,7 @@ namespace SabberStoneCore.Actions
                 || pending?.ChoiceAction is ChoiceAction.CAST or ChoiceAction.SPELL_RANDOM;
             if (inline || pending != null) c[AutomaticDecisionTag] = 1;
             if (inline) c.Choice = null;
+            int shudderCast = ShudderblockRules.PropagateDirectBattlecryCast(c, spell);
             try
             {
                 ResolveSpell(c, game, spell, target, chooseOne, true, automatic: true,
@@ -137,6 +138,7 @@ namespace SabberStoneCore.Actions
             }
             finally
             {
+                ShudderblockRules.ClearCast(spell, shudderCast);
                 if (inline) c.Choice = pending;
                 c[AutomaticDecisionTag] = previous;
             }
