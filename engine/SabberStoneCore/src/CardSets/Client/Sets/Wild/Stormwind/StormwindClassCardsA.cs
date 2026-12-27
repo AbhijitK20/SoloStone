@@ -227,7 +227,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                         SingleTask = new CustomTask((g, c, s, t, stack) =>
                         {
                             IPlayable played = t ?? g.CurrentEventData?.EventSource as IPlayable;
-                            if (!(played is Minion m) || m.Id == s.Id || c.BoardZone.IsFull) return;
+                            if (!(played is Minion m) || m.Id == s.Id || m.Zone != c.BoardZone || m.ToBeDestroyed || c.BoardZone.IsFull) return;
                             if (PlayedCostOf(g, m) > 2) return;
                             Generic.Copy(c, s, m, Zone.PLAY, preserveBoardMinionState: true);
                         })

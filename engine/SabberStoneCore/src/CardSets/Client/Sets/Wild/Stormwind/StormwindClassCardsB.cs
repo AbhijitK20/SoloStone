@@ -380,7 +380,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     {
                         var last = g.HistoryFacts.Query.Events<CardPlayedFact>()
                             .LastOrDefault(f => f.ControllerId == c.Id && f.EntityId != s.Id && f.DefinitionKnown
-                                && f.Definition.DbfId != 65619 && IsBattlecryMinion(f.Definition.ReadDefinition()));
+                                && f.Definition.DbfId != 65619 && HasBattlecry(f.Definition.ReadDefinition()));
                         if (last != null) RepeatBattlecry(g, c, s, last.Definition.ReadDefinition());
                     })
                 };
@@ -502,7 +502,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                         {
                             var first = g.HistoryFacts.Query.Events<CardPlayedFact>(g.HistoryFacts.Query.ThisTurn)
                                 .FirstOrDefault(f => f.ControllerId == c.Id && f.DefinitionKnown
-                                    && IsBattlecryMinion(f.Definition.ReadDefinition()));
+                                    && HasBattlecry(f.Definition.ReadDefinition()));
                             if (first != null) RepeatBattlecry(g, c, s, first.Definition.ReadDefinition());
                         })
                     }

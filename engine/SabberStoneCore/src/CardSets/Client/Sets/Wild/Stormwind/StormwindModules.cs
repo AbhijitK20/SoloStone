@@ -110,6 +110,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         }
         internal static bool IsDeathrattleMinion(Card card) => card != null && card.Type == CardType.MINION && card[GameTag.DEATHRATTLE] > 0;
         internal static bool IsBattlecryMinion(Card card) => card != null && card.Type == CardType.MINION && card[GameTag.BATTLECRY] > 0;
+        internal static bool HasBattlecry(Card card) => card != null && card[GameTag.BATTLECRY] > 0
+            && (card.Type == CardType.MINION || card.Type == CardType.WEAPON || card.Type == CardType.HERO);
 
         internal static IPlayable DrawMatching(Game game, Controller c, Func<IPlayable, bool> predicate)
         {

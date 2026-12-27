@@ -70,10 +70,11 @@ internal static class StormwindProof
         ProveCloneAndSnapshotRoundTrips();
         ProveReviewRegressions();
         ProvePass2Regressions();
+        ProvePass3Regressions();
 
         var missing = ExpectedNewCollectibles.Where(id => !Verified.Contains(id)).ToArray();
         Check(missing.Length == 0, "Every new collectible has a runtime proof; missing: " + string.Join(", ", missing));
-        Console.WriteLine($"PASS wild-stormwind: {Verified.Count} new collectibles verified (170/170 set 1578 implemented) + CloneExact, Snapshot & 22 review regressions");
+        Console.WriteLine($"PASS wild-stormwind: {Verified.Count} new collectibles verified (170/170 set 1578 implemented) + CloneExact, Snapshot & 24 review regressions");
     }
 
     private static void Mark(string id) => Verified.Add(id);
@@ -1943,10 +1944,19 @@ internal static class StormwindProof
             Check(stage1 != null && stage1.QuestProgress == 2,
                 $"P2-1a: Interleaved A -> B -> A credited only 2 distinct casts (got {stage1?.QuestProgress})");
 
-            // Collision-safety check: a CastId=N cast (odd key) does not collide with a fallback entity Id=N (even key)
+            // Collision-safety check: equal numeric CastId == N (odd key) and fallback EntityId == N (even key) never collide
             var g2 = NewGame(CardClass.HUNTER, CardClass.MAGE);
             Play(g2.Player1, Hand(g2.Player1, "SW_322"));
             var spNoCast = (Spell)Entity.FromCard(g2.Player1, Cards.FromId("CS2_029"));
+            var spCast = (Spell)Entity.FromCard(g2.Player1, Cards.FromId("CS2_029"));
+            // Advance CastId counter until the next cast has CastId == spNoCast.Id
+            long lastCastId = g2.HistoryFacts.Query.Casts().LastOrDefault()?.CastId ?? 0;
+            while (lastCastId + 1 < spNoCast.Id)
+            {
+                using (var pad = g2.Facts.Cast(spCast, HistoryCastKind.Effect))
+                    pad.Complete();
+                lastCastId = g2.HistoryFacts.Query.Casts().Last().CastId;
+            }
             g2.TaskQueue.StartEvent();
             g2.CurrentEventData = new EventMetaData(spNoCast, g2.Player2.Hero);
             Generic.DamageCharFunc(spNoCast, g2.Player2.Hero, 1, false); // fallback key = spNoCast.Id << 1 (even)
@@ -1954,9 +1964,24 @@ internal static class StormwindProof
             g2.CurrentEventData = new EventMetaData(spNoCast, g2.Player2.Hero);
             Generic.DamageCharFunc(spNoCast, g2.Player2.Hero, 1, false); // duplicate fallback -> skipped!
             g2.ProcessTasks();
-            g2.TaskQueue.EndEvent();
             Check(g2.Player1.SecretZone.ModernQuests[0].QuestProgress == 1,
-                "P2-1b: Fallback key deduplicates same-entity damage without colliding with CastId namespace");
+                "P2-1b: Fallback key credited once and deduplicated duplicate fallback hit");
+
+            long matchedCastId = 0;
+            using (var matchingCast = g2.Facts.Cast(spCast, HistoryCastKind.Player))
+            {
+                g2.CurrentEventData = new EventMetaData(spCast, g2.Player2.Hero);
+                Generic.DamageCharFunc(spCast, g2.Player2.Hero, 1, false); // CastId == spNoCast.Id -> odd key!
+                g2.ProcessTasks();
+                matchedCastId = g2.HistoryFacts.Query.Damage().Last().CastId;
+                g2.CurrentEventData = new EventMetaData(spCast, g2.Player2.Hero);
+                Generic.DamageCharFunc(spCast, g2.Player2.Hero, 1, false); // duplicate hit in same CastId -> skipped!
+                g2.ProcessTasks();
+                matchingCast.Complete();
+            }
+            g2.TaskQueue.EndEvent();
+            Check(matchedCastId == spNoCast.Id && g2.Player1.SecretZone.ModernQuests[0].QuestProgress == 2,
+                $"P2-1b: Equal numeric CastId ({matchedCastId}) and fallback EntityId ({spNoCast.Id}) did not collide (progress={g2.Player1.SecretZone.ModernQuests[0].QuestProgress})");
         }
 
         // P2-2. Sunwing Squawker uses CastAutomaticSpell(lockedTarget: true) — illegal Demon spell (Soul Split) does NOT fall back to another Demon
@@ -1979,14 +2004,32 @@ internal static class StormwindProof
                 && g.Player1.HandZone.Count(x => x.Card.Id == "CS2_182") == 2,
                 $"P2-3a: Sketchy Information honored Baron Rivendare 2x Deathrattle (hand={g.Player1.HandZone.Count})");
 
-            // Call of the Grave (SW_440) with Baron Rivendare on board exercises DecisionSpellTask + TriggerDeathrattleOf cleanly
-            var g2 = NewGame(CardClass.PRIEST, CardClass.MAGE);
-            Board(g2.Player1, "FP1_031");
-            Play(g2.Player1, Hand(g2.Player1, "SW_440"));
-            Check(g2.Player1.Choice != null, "P2-3b: Call of the Grave opened Discover");
-            PickChoice(g2.Player1, 0);
-            Check(g2.Player1.Choice == null && g2.Player1.HandZone.Count >= 1,
-                "P2-3b: Call of the Grave resolved with Baron Rivendare via ActivateTask(fromDeath: false)");
+            // Call of the Grave (SW_440) with Baron Rivendare deterministically triggers a doubled Deathrattle effect
+            int lootHoarderId = Cards.FromId("EX1_096").Identity;
+            int thalnosId = Cards.FromId("EX1_012").Identity;
+            int harvestGolemId = Cards.FromId("EX1_556").Identity;
+            int nerubianEggId = Cards.FromId("FP1_007").Identity;
+            bool verifiedCallOfGraveDouble = false;
+            for (int seed = 1; seed <= 500 && !verifiedCallOfGraveDouble; seed++)
+            {
+                var g2 = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_182", "CS2_182" }, seed: seed);
+                Board(g2.Player1, "FP1_031");
+                Play(g2.Player1, Hand(g2.Player1, "SW_440"));
+                Check(g2.Player1.Choice != null, "P2-3b: Call of the Grave opened Discover");
+                var offered = g2.Player1.Choice.Choices.Select(id => (Id: id, Identity: g2.IdEntityDic[id].Card.Identity)).ToList();
+                var targetOffer = offered.FirstOrDefault(o =>
+                    o.Identity == lootHoarderId || o.Identity == thalnosId || o.Identity == harvestGolemId || o.Identity == nerubianEggId);
+                if (targetOffer.Id == 0) continue;
+                PickEntity(g2.Player1, targetOffer.Id);
+                if (targetOffer.Identity == lootHoarderId || targetOffer.Identity == thalnosId)
+                    Check(g2.Player1.HandZone.Count(x => x.Card.Id == "CS2_182") == 2,
+                        "P2-3b: Call of the Grave + Rivendare drew 2 cards from draw-Deathrattle minion");
+                else
+                    Check(g2.Player1.BoardZone.CountInteractable(m => m.Card.Id != "FP1_031") == 2,
+                        $"P2-3b: Call of the Grave + Rivendare summoned 2 tokens from summon-Deathrattle minion (got {g2.Player1.BoardZone.CountInteractable(m => m.Card.Id != "FP1_031")})");
+                verifiedCallOfGraveDouble = true;
+            }
+            Check(verifiedCallOfGraveDouble, "P2-3b: Found deterministic Call of the Grave Deathrattle offer and verified 2x trigger");
         }
 
         // P2-4. Nobleman (SW_074) uses Generic.Copy preserving hand buffs and cost discounts on Golden copy
@@ -2054,6 +2097,44 @@ internal static class StormwindProof
             Check(!PoweredUp.IsMet(anto), "P2-6c: Antonidas not powered up by effect-generated Fire casts");
             Play(g2.Player1, anto);
             Check(g2.Player2.Hero.Damage == 0, "P2-6c: Antonidas did not cast Fireballs from effect-generated Fire casts");
+        }
+    }
+
+    // ================================================================ PASS-3 REVIEW REGRESSIONS (2)
+    private static void ProvePass3Regressions()
+    {
+        // P3-1. Oracle of Elune (SW_419) does not crash when a played <=2-Cost minion dies during its own Battlecry (Brann + Injured Tol'vir)
+        {
+            var g = NewGame(CardClass.DRUID, CardClass.MAGE);
+            Board(g.Player1, "SW_419"); // Oracle of Elune
+            Board(g.Player1, "LOE_077"); // Brann Bronzebeard
+            var tolvir = Hand(g.Player1, "ULD_271"); // Injured Tol'vir (2-mana 2/6, Battlecry: Deal 3 damage to this minion -> 6 with Brann!)
+            Play(g.Player1, tolvir);
+            Check(tolvir.Zone == g.Player1.GraveyardZone
+                && !g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "ULD_271"),
+                "P3-1: Oracle of Elune skipped copying Injured Tol'vir that died during Brann Battlecry");
+        }
+
+        // P3-2. Brilliant Macaw (DED_509) and Bolner (SW_115) repeat Weapon and Hero Battlecries (Bolner still triggers on Battlecry minions only)
+        {
+            // Weapon Battlecry: SW_310 Counterfeit Blade (Battlecry: Get a copy of a random friendly Deathrattle minion that died this game)
+            var g = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+            var deadDr = Board(g.Player1, "EX1_096"); // Loot Hoarder
+            deadDr.Destroy(); g.DeathProcessingAndAuraUpdate();
+            Board(g.Player1, "SW_115"); // Bolner Hammerbeak
+            Play(g.Player1, Hand(g.Player1, "SW_310")); // Weapon Battlecry -> 1st Loot Hoarder in hand (does NOT trigger Bolner itself!)
+            Check(g.Player1.HandZone.Count(x => x.Card.Id == "EX1_096") == 1,
+                $"P3-2a: Weapon Battlecry gave 1 copy without triggering Bolner on weapon play (got {g.Player1.HandZone.Count(x => x.Card.Id == "EX1_096")})");
+            Play(g.Player1, Hand(g.Player1, "DED_509")); // Macaw repeats SW_310 (+1) AND triggers Bolner which repeats first Battlecry SW_310 (+1) -> 3 total!
+            Check(g.Player1.HandZone.Count(x => x.Card.Id == "EX1_096") == 3,
+                $"P3-2a: Macaw and Bolner both repeated Weapon Battlecry SW_310 (got {g.Player1.HandZone.Count(x => x.Card.Id == "EX1_096")})");
+
+            // Hero Battlecry: GIL_504 Hagatha the Witch (Battlecry: Deal 3 damage to all minions)
+            var g2 = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+            Play(g2.Player1, Hand(g2.Player1, "GIL_504")); // Hero Battlecry
+            var enemy = Board(g2.Player2, "CS2_182"); // 4/5 Yeti
+            Play(g2.Player1, Hand(g2.Player1, "DED_509")); // Macaw repeats Hagatha Battlecry -> 3 damage to Yeti!
+            Check(enemy.Damage == 3, $"P3-2b: Brilliant Macaw repeated Hero Battlecry GIL_504 (got {enemy.Damage} damage)");
         }
     }
 }
