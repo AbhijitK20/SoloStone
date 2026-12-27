@@ -1926,6 +1926,46 @@ internal static class FestivalProof
             g.AuraUpdate();
             Check(tgt.AttackDamage == 1 && !tgt.HasStealth && !tgt.CantAttack,
                 "Replayed Wisp has no stale Rowdy/Obsessive/Annoying Fan aura after board exit");
+
+            // Pass3-1: Transforming a target with stacked Fans retires ALL Fan enchantments cleanly (no skipped aura in BoardZone.Replace)
+            var gt = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            var tgt2 = Board(gt.Player1, "CS2_182");
+            var rf2 = (Minion)Hand(gt.Player1, "ETC_107");
+            var of2 = (Minion)Hand(gt.Player1, "ETC_108");
+            var af2 = (Minion)Hand(gt.Player1, "ETC_109");
+            Check(Play(gt.Player1, rf2, tgt2), "Rowdy Fan 2 plays");
+            Check(Play(gt.Player1, of2, tgt2), "Obsessive Fan 2 plays");
+            Check(Play(gt.Player1, af2, tgt2), "Annoying Fan 2 plays");
+            Check(tgt2.AttackDamage == 8 && tgt2.HasStealth && tgt2.CantAttack, "All 3 stacked Fan auras active before transform");
+            gt.Player1.UsedMana = 0;
+            Check(Play(gt.Player1, Hand(gt.Player1, "CS2_022"), tgt2), "Polymorph transforms target with 3 stacked Fans");
+            gt.AuraUpdate();
+            var sheep = gt.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "CS2_tk1");
+            Check(sheep != null && sheep.AttackDamage == 1 && !sheep.HasStealth && !sheep.CantAttack,
+                "Transformed Sheep has no stale Fan aura");
+            Check((rf2.AppliedEnchantments?.Count ?? 0) == 0
+                && (of2.AppliedEnchantments?.Count ?? 0) == 0
+                && (af2.AppliedEnchantments?.Count ?? 0) == 0,
+                "All 3 stacked Fan enchantments were retired cleanly during ChangeEntity transform");
+
+            // Also verify BoardZone.Replace (Generic.TransformBlock) retires all 3 stacked Fans cleanly
+            var gr = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            var tgt3 = Board(gr.Player1, "CS2_182");
+            var rf3 = (Minion)Hand(gr.Player1, "ETC_107");
+            var of3 = (Minion)Hand(gr.Player1, "ETC_108");
+            var af3 = (Minion)Hand(gr.Player1, "ETC_109");
+            Check(Play(gr.Player1, rf3, tgt3), "Rowdy Fan 3 plays");
+            Check(Play(gr.Player1, of3, tgt3), "Obsessive Fan 3 plays");
+            Check(Play(gr.Player1, af3, tgt3), "Annoying Fan 3 plays");
+            Generic.TransformBlock(gr.Player1, Cards.FromId("CS2_tk1"), tgt3);
+            gr.AuraUpdate();
+            var sheep3 = gr.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "CS2_tk1");
+            Check(sheep3 != null && sheep3.AttackDamage == 1 && !sheep3.HasStealth && !sheep3.CantAttack,
+                "BoardZone.Replace Sheep has no stale Fan aura");
+            Check((rf3.AppliedEnchantments?.Count ?? 0) == 0
+                && (of3.AppliedEnchantments?.Count ?? 0) == 0
+                && (af3.AppliedEnchantments?.Count ?? 0) == 0,
+                "All 3 stacked Fan enchantments were retired cleanly during BoardZone.Replace");
         }
 
         // Pass2-4: Copied Molten Pick of ROCK (via Audio Splitter / Generic.Copy) remains unplayable

@@ -599,7 +599,8 @@ namespace SabberStoneCore.Actions
 				else if
 					(board != null && p is Minion)
 				{
-					board.Auras.ForEach(a => a.DeApply(p));
+					for (int i = board.Auras.Count - 1; i >= 0; i--)
+						board.Auras[i].DetachOnBoardTransform(p);
 
 					if (p.Card.Untouchable)
 					{

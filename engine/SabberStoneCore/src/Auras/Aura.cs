@@ -626,6 +626,16 @@ namespace SabberStoneCore.Auras
 			Remove();
 		}
 
+		internal void DetachOnBoardTransform(IPlayable entity)
+		{
+			if (Type == AuraType.ATTACHED)
+			{
+				EntityRemoved(entity);
+				return;
+			}
+			DeApply(entity);
+		}
+
 		internal void DeApply(IPlayable entity)
 		{
 			if (!AppliedEntityIdCollection.Remove(entity.Id))
