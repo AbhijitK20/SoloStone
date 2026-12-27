@@ -36,6 +36,8 @@ namespace SabberStoneCore.CardSets.Client
         internal static Func<Controller, IEntity, Choice, int, bool> OnDiscoverRepeatCheck;
         /// <summary>Called when a Combo minion consumes a next-combo-twice charge to clear display enchantment.</summary>
         internal static Action<Controller> OnConsumeNextComboTwice;
+        /// <summary>Called after a Reborn minion is summoned onto BoardZone (e.g. Auchenai Death-Speaker, GDB_469).</summary>
+        internal static Action<Minion> OnRebornSummoned;
     }
 
     /// <summary>

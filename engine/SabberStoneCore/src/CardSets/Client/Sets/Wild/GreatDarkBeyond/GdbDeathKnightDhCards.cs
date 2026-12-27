@@ -69,22 +69,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             });
 
             // [GDB_469] Auchenai Death-Speaker (1, 1U) — After another friendly minion is Reborn, summon a copy of it.
-            Reg(111680, "GDB_469", card => card.Power = new Power
-            {
-                Trigger = new Trigger(TriggerType.AFTER_SUMMON)
-                {
-                    TriggerSource = TriggerSource.MINIONS_EXCEPT_SELF,
-                    Condition = new SelfCondition(p => p[GdbSharedRules.RebornSummonTag] > 0),
-                    SingleTask = new CustomTask((g, c, s, t, stack) =>
-                    {
-                        if ((t ?? g.CurrentEventData?.EventSource as IPlayable) is Minion back
-                            && back.Zone == c.BoardZone && !c.BoardZone.IsFull)
-                            Generic.Copy(c, s, back, Zone.PLAY,
-                                initialize: copy => copy.NativeTags.Remove(GdbSharedRules.RebornSummonTag),
-                                zonePosition: back.ZonePosition + 1, preserveBoardMinionState: true);
-                    })
-                }
-            });
+            // Handled via WildEffectHooks.OnRebornSummoned in GdbSharedRules so non-GDB Reborn minions never get extra tags.
+            Reg(111680, "GDB_469");
 
             // [GDB_470] Exarch Maladaar (6, 1U) — Battlecry: The next card you play this turn costs Corpses instead of Mana.
             Reg(111682, "GDB_470", card => card.Power = new Power

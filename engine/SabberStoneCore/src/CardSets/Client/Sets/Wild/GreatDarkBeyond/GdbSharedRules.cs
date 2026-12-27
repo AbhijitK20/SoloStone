@@ -33,7 +33,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
         internal const GameTag AdjacentPlayedCount = (GameTag)35100;
         internal const GameTag AdjacentPlayedTurn = (GameTag)35101;
         internal const GameTag AdjoiningCrewmateSource = (GameTag)35102;
-        internal const GameTag RebornSummonTag = (GameTag)35110;
         internal const GameTag NextComboTwice = (GameTag)35115;
         internal const GameTag AsteroidBonusTag = (GameTag)35116;
         internal const GameTag FireSpellPowerTag = (GameTag)35117;
@@ -79,6 +78,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             WildEffectHooks.SchoolSpellPower = SchoolSpellPower;
             WildEffectHooks.OnDiscoverRepeatCheck = OnDiscoverRepeatCheck;
             WildEffectHooks.OnConsumeNextComboTwice = OnConsumeNextComboTwice;
+            WildEffectHooks.OnRebornSummoned = OnRebornSummoned;
         }
 
         internal static void Register(Action<int, string, Action<Card>> register, int dbf, string id, Action<Card> configure = null)
@@ -278,12 +278,19 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
 
         // --- Hand adjacency, Crewmate run capture, and Star collisions ---
 
+        private static bool TracksAdjacentPlay(IPlayable card) =>
+            card != null && card.Card.Id is "GDB_475" or "GDB_462" or "GDB_439" or "GDB_341";
+
         private static void OnCardEnteredHand(IPlayable entity)
         {
             if (entity == null) return;
-            entity.NativeTags.Remove(AdjacentPlayedCount);
-            entity.NativeTags.Remove(AdjacentPlayedTurn);
-            entity.NativeTags.Remove(AdjoiningCrewmateSource);
+            if (TracksAdjacentPlay(entity))
+            {
+                entity.NativeTags.Remove(AdjacentPlayedCount);
+                entity.NativeTags.Remove(AdjacentPlayedTurn);
+            }
+            if (IsCrewmate(entity))
+                entity.NativeTags.Remove(AdjoiningCrewmateSource);
         }
 
         private static void OnCaptureHandPlay(IPlayable source)
@@ -294,13 +301,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             if (pos < 0 || pos >= hand.Count) return;
 
             int turn = source.Game.Turn;
-            if (pos > 0)
+            if (pos > 0 && TracksAdjacentPlay(hand[pos - 1]))
             {
                 var left = hand[pos - 1];
                 left[AdjacentPlayedCount] = left[AdjacentPlayedCount] + 1;
                 left[AdjacentPlayedTurn] = turn;
             }
-            if (pos + 1 < hand.Count)
+            if (pos + 1 < hand.Count && TracksAdjacentPlay(hand[pos + 1]))
             {
                 var right = hand[pos + 1];
                 right[AdjacentPlayedCount] = right[AdjacentPlayedCount] + 1;
@@ -318,15 +325,27 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
 
         private static void OnFinishHandPlay(IPlayable source)
         {
-            if (source == null) return;
+            if (source == null || !IsCrewmate(source)) return;
             foreach (var card in source.Controller.HandZone)
                 if (card[AdjoiningCrewmateSource] == source.Id)
                     card.NativeTags.Remove(AdjoiningCrewmateSource);
         }
 
+        private static bool HasAdjacentStars(Controller c)
+        {
+            var hand = c.HandZone;
+            for (int i = 0; i + 1 < hand.Count; i++)
+            {
+                string a = hand[i].Card.Id, b = hand[i + 1].Card.Id;
+                if ((a == "GDB_118t" && b == "GDB_118t2") || (a == "GDB_118t2" && b == "GDB_118t"))
+                    return true;
+            }
+            return false;
+        }
+
         internal static void CheckStarCollisions(Controller c)
         {
-            if (c == null || c.Game.State == State.COMPLETE || c[StarCollisionGuard] != 0) return;
+            if (c == null || c.Game.State == State.COMPLETE || c[StarCollisionGuard] != 0 || !HasAdjacentStars(c)) return;
             c[StarCollisionGuard] = 1;
             try
             {
@@ -356,6 +375,25 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             finally
             {
                 c.NativeTags.Remove(StarCollisionGuard);
+            }
+        }
+
+        // --- Auchenai Death-Speaker (GDB_469) ---
+
+        private static void OnRebornSummoned(Minion reborn)
+        {
+            if (reborn == null) return;
+            var c = reborn.Controller;
+            if (reborn.Zone != c.BoardZone || reborn.IsDead || reborn.ToBeDestroyed) return;
+            var speakers = c.BoardZone.Interactable
+                .Where(m => m.Card.Id == "GDB_469" && m != reborn && !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed)
+                .OrderBy(m => m.OrderOfPlay)
+                .ToArray();
+            foreach (var speaker in speakers)
+            {
+                if (reborn.Zone != c.BoardZone || reborn.IsDead || reborn.ToBeDestroyed || c.BoardZone.IsFull) break;
+                Generic.Copy(c, speaker, reborn, Zone.PLAY,
+                    zonePosition: reborn.ZonePosition + 1, preserveBoardMinionState: true);
             }
         }
 
