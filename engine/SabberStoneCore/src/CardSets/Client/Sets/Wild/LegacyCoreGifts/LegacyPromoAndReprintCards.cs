@@ -315,7 +315,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         {
             if (stack.Number != 2) return;
             var chosen = stack.Playables?.LastOrDefault();
-            if (chosen == null || chosen.Card.Id.StartsWith("BG31_BOB", StringComparison.Ordinal)) return;
+            if (chosen == null) return;
             Generic.RemoveFromZone(c, chosen);
             Generic.AddHandPhase.Invoke(c, chosen);
             Card coin = Cards.FromId("GAME_005");
@@ -341,7 +341,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         {
             if (stack.Number != 3) return;
             var chosen = stack.Playables?.LastOrDefault();
-            if (chosen != null && !chosen.Card.Id.StartsWith("BG31_BOB", StringComparison.Ordinal))
+            if (chosen != null)
             {
                 Generic.RemoveFromZone(c, chosen);
                 Generic.AddHandPhase.Invoke(c, chosen);

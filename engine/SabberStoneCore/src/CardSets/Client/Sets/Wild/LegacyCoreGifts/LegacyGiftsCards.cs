@@ -164,6 +164,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             // [YOP_011] Libram of Judgment — Corrupt: Gain Lifesteal.
             Reg(61949, "YOP_011", card => card.Power = new Power
             {
+                Aura = BlackTemple.BtPaladinCards.LibramCostAura(),
                 Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
                 {
                     TriggerActivation = TriggerActivation.HAND,
@@ -172,7 +173,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     {
                         if (s is not IPlayable held || held.Zone != c.HandZone) return;
                         var played = t ?? g.CurrentEventData?.EventSource as IPlayable;
-                        if (played == null || played.Id == held.Id || played.Cost <= held.Cost) return;
+                        if (played == null || played.Id == held.Id) return;
+                        int playedCost = g.HistoryFacts.Query.LatestPlay(played.Id)?.PaidCost ?? played.Cost;
+                        if (playedCost <= held.Cost) return;
                         Generic.ChangeEntity(c, held, Cards.FromId("YOP_011t"), false);
                     })
                 }
@@ -180,7 +183,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             Reg(61981, "YOP_011t", card =>
             {
                 card.SetPrintedLifesteal(true);
-                card.Power = new Power();
+                card.Power = new Power
+                {
+                    Aura = BlackTemple.BtPaladinCards.LibramCostAura()
+                };
             });
 
             // [GIFT_02]..[GIFT_12] — Discover a Temporary copy of one of 3 iconic class spells.
@@ -212,10 +218,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         {
             if (stack.Number == 0 || !g.IdEntityDic.TryGetValue(stack.Number, out var target) || target is not Minion m)
                 return Array.Empty<Card>();
-            if (m.Card.Races.Count == 0) return Array.Empty<Card>();
-            bool isAll = m.Card.IsRace(Race.ALL);
             var pool = Cards.RandomPool(g, PoolDestination.Hand, source, c).ClassAndNeutral(c.HeroClass)
-                .Where(x => x.Type == CardType.MINION && (isAll ? x.Races.Count > 0 : m.Card.Races.Any(r => x.IsRace(r))))
+                .Where(x => x.Type == CardType.MINION && m.Card.SharesRaceWith(x))
                 .Distinct(SabberStoneCore.Identity.CardIdentity.Comparer)
                 .ToArray();
             return pool.Length <= 3 ? pool : pool.ChooseNElements(3, g.Random);

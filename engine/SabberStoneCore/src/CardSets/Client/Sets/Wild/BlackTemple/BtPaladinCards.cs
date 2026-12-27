@@ -28,6 +28,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.BlackTemple
         // >= 1000 keeps it out of published history; 34800 is CannonRules.FiresThisGame's precedent, 34801 is free.
         private const GameTag LibramDiscount = (GameTag)34801;
 
+        internal static AdaptiveCostEffect LibramCostAura() => new AdaptiveCostEffect(p => p.Controller[LibramDiscount]);
+
         internal static void Apply(Action<int, string, Action<Card>> register)
         {
             void Register(int dbfId, string id, Action<Card> configure = null)

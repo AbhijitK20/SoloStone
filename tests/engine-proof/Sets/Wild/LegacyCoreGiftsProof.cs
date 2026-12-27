@@ -224,12 +224,20 @@ internal static class LegacyCoreGiftsProof
 
         g = NewGame(CardClass.PALADIN);
         var libram = Give(g.Player1, "YOP_011"); // 7-cost
-        var big = Give(g.Player1, "CS2_200"); // 6-cost, should not corrupt
-        Play(g, big);
-        Check(libram.Card.Id == "YOP_011", "YOP_011 does not corrupt on lower-cost card");
+        var discountedBig = Give(g.Player1, "EX1_561"); // 9-cost Alexstrasza discounted to 6
+        CostRules.SetCostThisTurn((Playable)discountedBig, 6);
+        Play(g, discountedBig, g.Player2.Hero);
+        Check(libram.Card.Id == "YOP_011", "YOP_011 does not corrupt on 9-cost card played for 6 mana");
         g.Player1.UsedMana = 0;
-        Play(g, Give(g.Player1, "EX1_561"), g.Player2.Hero); // 9-cost Alexstrasza
-        Check(libram.Card.Id == "YOP_011t" && libram.HasLifeSteal, "YOP_011 corrupts to Lifesteal on higher-cost card");
+        Play(g, Give(g.Player1, "BT_020")); // Aldor Attendant (-1 Libram cost)
+        Check(libram.Cost == 6, "YOP_011 receives Aldor Attendant discount");
+        g.Player1.UsedMana = 0;
+        Play(g, Give(g.Player1, "BT_026")); // Aldor Truthseeker (-2 Libram cost)
+        Check(libram.Cost == 4, "YOP_011 receives Aldor Truthseeker discount");
+        g.Player1.UsedMana = 0;
+        Play(g, Give(g.Player1, "EX1_561"), g.Player2.Hero); // 9-cost Alexstrasza paid at 9
+        Check(libram.Card.Id == "YOP_011t" && libram.HasLifeSteal && libram.Cost == 4,
+            "YOP_011 corrupts to Lifesteal on higher paid cost and YOP_011t keeps Aldor discounts");
     }
 
     private static void ProofCore2021()
@@ -258,6 +266,18 @@ internal static class LegacyCoreGiftsProof
         var returnedMinion = g.Player2.HandZone.SingleOrDefault(p => p.Card.Id == "CS2_182");
         Check(returnedMinion != null && returnedMinion.Card.ATK == 9 && returnedMinion.Card.Health == 11,
             "CS3_003 DR returns discarded minion with preserved generated definition");
+
+        // CS3_003 doubled Battlecry (Brann) returns BOTH discarded minions on Deathrattle
+        g = NewGame(CardClass.WARLOCK);
+        Board(g.Player1, "LOE_077"); // Brann Bronzebeard
+        Give(g.Player2, "CS2_182");
+        Give(g.Player2, "CS2_200");
+        Play(g, Give(g.Player1, "CS3_003"));
+        Check(g.Player2.HandZone.Count == 0, "Doubled CS3_003 discards both enemy minions");
+        g.Player1.BoardZone.Single(m => m.Card.Id == "CS3_003").Destroy();
+        g.DeathProcessingAndAuraUpdate();
+        Check(g.Player2.HandZone.Any(p => p.Card.Id == "CS2_182") && g.Player2.HandZone.Any(p => p.Card.Id == "CS2_200"),
+            "Doubled CS3_003 DR returns both discarded minions");
 
         // CS3_005 Vanessa VanCleef (Combo)
         g = NewGame(CardClass.ROGUE, CardClass.MAGE);
@@ -657,6 +677,16 @@ internal static class LegacyCoreGiftsProof
         Check(g.Player1.HandZone.Any(p => p.Card.Id == "CS2_182") &&
               g.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3,
             "BG31_BOBt2 copies enemy minion to hand and gives opponent 3 Coins");
+
+        // Action 2: Recruit an enemy Bob the Bartender (no BG31_BOB prefix rejection)
+        g = NewGame();
+        Board(g.Player2, "BG31_BOB");
+        Play(g, Give(g.Player1, "BG31_BOB"));
+        ChooseById(g, g.Player1, "BG31_BOBt2");
+        ChooseById(g, g.Player1, "BG31_BOB");
+        Check(g.Player1.HandZone.Any(p => p.Card.Id == "BG31_BOB") &&
+              g.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3,
+            "BG31_BOBt2 recruits enemy Bob the Bartender and gives opponent 3 Coins");
 
         // Action 3: Refresh the Tavern (Discover 3-cost Class/Neutral minion + refresh 3 mana)
         g = NewGame(CardClass.MAGE);

@@ -92,11 +92,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 }),
                 DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
                 {
-                    if (c.Opponent.HandZone.IsFull) return;
-                    var stored = PayloadRules.Entries(s, 1).FirstOrDefault();
-                    if (stored == null) return;
-                    Generic.AddHandPhase.Invoke(c.Opponent, Entity.FromCard(c.Opponent, stored.Card,
-                        new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
+                    foreach (var stored in PayloadRules.Entries(s, 1))
+                    {
+                        if (c.Opponent.HandZone.IsFull) break;
+                        Generic.AddHandPhase.Invoke(c.Opponent, Entity.FromCard(c.Opponent, stored.Card,
+                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
+                    }
                 })
             });
 
