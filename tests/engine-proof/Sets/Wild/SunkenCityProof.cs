@@ -927,10 +927,10 @@ internal static class SunkenCityProof
         Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero);
         Check(spear.AttackDamage == 3, $"Pass3#2 Slitherspear buffed to 3 Atk before Subdue (got {spear.AttackDamage})");
         Check(Play(g.Player1, Hand(g.Player1, "ULD_728"), spear), "Pass3#2 Subdue casts on Slitherspear");
-        Check(spear.AttackDamage == 1 && spear.BaseHealth == 1, $"Pass3#2 Subdue sets Slitherspear to 1/1 (got {spear.AttackDamage}/{spear.BaseHealth})");
-        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero); // post-Subdue +1 -> 2/1
-        Check(spear.AttackDamage == 2, $"Pass3#2 post-Subdue spell raises Slitherspear to 2/1 (got {spear.AttackDamage})");
-        EndTurn(g); EndTurn(g); // expiry removes only post-Subdue +1, NOT pre-Subdue +2
+        Check(spear.AttackDamage == 2 && spear.BaseHealth == 1, $"Pass3#2 Subdue sets Slitherspear to 1/1 then its own AFTER_CAST adds +1 -> 2/1 (got {spear.AttackDamage}/{spear.BaseHealth})");
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero); // post-Subdue +1 -> 3/1
+        Check(spear.AttackDamage == 3, $"Pass3#2 post-Subdue spell raises Slitherspear to 3/1 (got {spear.AttackDamage})");
+        EndTurn(g); EndTurn(g); // expiry removes only the 2 post-Subdue +1s, NOT the 2 pre-Subdue +1s
         Check(spear.AttackDamage == 1 && spear.BaseHealth == 1,
             $"Pass3#2 Slitherspear expires to 1/1 after Subdue (got {spear.AttackDamage}/{spear.BaseHealth})");
 
