@@ -23,7 +23,8 @@ namespace SabberStoneCore.Actions
         internal const GameTag AttackEntryDepth = (GameTag)31373;
         public const GameTag DoubleHeroDamage = (GameTag)31374;
         public const GameTag SecretTriggeredCount = (GameTag)31375;
-        // 31377 is SpellDamageRules.DoubleSpellDamageBonus.
+        internal const GameTag HeroDamageRedirectGuard = (GameTag)31376;
+        // 31377 is SpellDamageRules.DoubleSpellDamageBonus; 31378 is SpellDamageRules.DoubleEnemyMinionDamage.
         public const GameTag ScratchTag1 = (GameTag)31379;
         public const GameTag ScratchTag2 = (GameTag)31380;
         public const GameTag ScratchTag3 = (GameTag)31381;
@@ -37,6 +38,41 @@ namespace SabberStoneCore.Actions
 
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
+        private static readonly Dictionary<int, int> HeroExtraDamageSources = new Dictionary<int, int>();
+        private static readonly CardDefinitionSet HeroDamageRedirectEnchantments = new CardDefinitionSet();
+
+        public static void DeclareHeroExtraDamage(Card minionCard, int amount)
+        {
+            if (minionCard == null || amount <= 0) throw new ArgumentException(nameof(minionCard));
+            HeroExtraDamageSources[minionCard.AssetId] = amount;
+        }
+
+        internal static int ExtraHeroDamage(Hero hero)
+        {
+            if (hero == null || HeroExtraDamageSources.Count == 0) return 0;
+            int total = 0;
+            var game = hero.Game;
+            for (int side = 0; side < 2; side++)
+            {
+                var board = (side == 0 ? game.Player1 : game.Player2).BoardZone;
+                foreach (var minion in board.Interactable)
+                    if (!minion.IsSilenced && !minion.IsDead && !minion.ToBeDestroyed
+                        && HeroExtraDamageSources.TryGetValue(minion.Card.AssetId, out int bonus))
+                        total += bonus;
+            }
+            return total;
+        }
+
+        public static void DeclareHeroDamageRedirectToOpponentHero(Card playerEnchantment)
+        {
+            if (playerEnchantment == null) throw new ArgumentNullException(nameof(playerEnchantment));
+            HeroDamageRedirectEnchantments.Add(playerEnchantment);
+        }
+
+        internal static bool HasHeroDamageRedirect(Hero hero) =>
+            hero != null && !HeroDamageRedirectEnchantments.IsEmpty
+            && hero.Game.CurrentPlayer == hero.Controller
+            && hero.Controller.AppliedEnchantments?.Any(e => HeroDamageRedirectEnchantments.Includes(e.Card)) == true;
         private static readonly CardDefinitionSet FreezeLockEnchantments = new CardDefinitionSet();
         internal static void DeclareFreezeLockEnchantment(Card enchantment) => FreezeLockEnchantments.Add(enchantment);
         internal static bool IsFreezeLocked(Minion minion) => !FreezeLockEnchantments.IsEmpty
@@ -57,24 +93,29 @@ namespace SabberStoneCore.Actions
             source is Minion minion && !minion.IsSilenced && MinionDamageMultipliers.TryGetValue(minion.Card.AssetId, out int factor) ? factor : 1;
 
         public static void DeclareHeroDamageRedirect(Card card) => HeroDamageRedirectors.Add(card);
-        internal static bool RedirectHeroDamage(Hero hero, IPlayable source, int damage, bool fatigue)
+        internal static bool RedirectHeroDamage(Hero hero, IPlayable source, int damage, bool combat, bool fatigue)
         {
             if (hero == null || damage <= 0 || HeroDamageRedirectors.IsEmpty || hero[RedirectingHeroDamage] != 0) return false;
             var owner = hero.Controller;
             var game = hero.Game;
             if (game.CurrentPlayer != owner) return false;
-            if (!owner.BoardZone.AnyInteractable(m => !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && HeroDamageRedirectors.Includes(m.Card)))
+            if (!owner.BoardZone.AnyInteractable(m => Active(m) && !m.IsDead && !m.ToBeDestroyed && HeroDamageRedirectors.Includes(m.Card)))
                 return false;
-            var enemies = new List<ICharacter>();
-            if (!owner.Opponent.Hero.IsDead && !owner.Opponent.Hero.ToBeDestroyed) enemies.Add(owner.Opponent.Hero);
-            foreach (var m in owner.Opponent.BoardZone.Interactable)
-                if (!m.IsDead && !m.ToBeDestroyed) enemies.Add(m);
+            var enemies = owner.Opponent.BoardZone.Interactable
+                .Where(m => m.Health > 0 && !m.IsDead && !m.ToBeDestroyed)
+                .Cast<ICharacter>().ToList();
+            if (owner.Opponent.Hero != null && !owner.Opponent.Hero.IsDead && !owner.Opponent.Hero.ToBeDestroyed)
+                enemies.Add(owner.Opponent.Hero);
             if (enemies.Count == 0) return true;
+            if (enemies.Count > 1) game.OnRandomHappened(true);
             var chosen = enemies[game.Random.Next(enemies.Count)];
             hero[RedirectingHeroDamage] = 1;
             try
             {
-                chosen.TakeDamage(source ?? hero, damage, fatigue: fatigue, outgoingApplied: true);
+                int dealt = chosen.TakeDamage(source ?? hero, damage, combat: combat, outgoingApplied: true, fatigue: fatigue);
+                // Attack handles direct hits; redirected combat damage applies Freeze to the actual recipient.
+                if (combat && dealt > 0 && source is Minion freezer && freezer.Freeze)
+                    game.Facts.Freeze(chosen, freezer);
             }
             finally { hero[RedirectingHeroDamage] = 0; }
             return true;

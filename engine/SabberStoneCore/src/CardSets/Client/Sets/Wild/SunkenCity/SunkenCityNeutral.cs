@@ -174,8 +174,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 {
                     [PlayReq.REQ_TARGET_IF_AVAILABLE] = 0,
                     [PlayReq.REQ_MINION_TARGET] = 0,
-                    [PlayReq.REQ_FRIENDLY_TARGET] = 0,
-                    [PlayReq.REQ_TARGET_WITH_RACE] = (int)Race.ALL
+                    [PlayReq.REQ_FRIENDLY_TARGET] = 0
                 });
                 Power(card, new DecisionBattlecryTask("client/TSC_069/v1",
                     new DiscoverThenContinueTask((g, c, s, k) =>

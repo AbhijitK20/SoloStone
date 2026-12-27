@@ -155,7 +155,7 @@ internal static partial class MonsterHuntHeroesProof
         var owner = game.Player1;
         PlayCard(game, owner, owner.HandZone.Single(c => c.Card.Id == "UNG_941"));
         var offers = DiscoverOffers(game);
-        Check(offers.Length == 3 && offers.All(c => c.Card.Type == CardType.SPELL && c.Card.Class == CardClass.MAGE),
+        Check(offers.Length == 3 && offers.All(c => c.Card.Type == CardType.SPELL && SabberStoneCore.Actions.CardClassRules.IsClassCard(c.Card, CardClass.MAGE)),
             "Glyph offers only Mage spells in Toki's match");
         var chosen = offers.OrderByDescending(c => c.Cost).First();
         int cost = chosen.Cost;
@@ -172,7 +172,7 @@ internal static partial class MonsterHuntHeroesProof
         owner.Hero.Armor = 1;
         PlayCard(game, owner, owner.HandZone.Single(c => c.Card.Id == "UNG_835"));
         var offers = DiscoverOffers(game);
-        Check(offers.Length == 3 && offers.All(c => c.Card.Type == CardType.SPELL && c.Card.Class == CardClass.WARLOCK),
+        Check(offers.Length == 3 && offers.All(c => c.Card.Type == CardType.SPELL && SabberStoneCore.Actions.CardClassRules.IsClassCard(c.Card, CardClass.WARLOCK)),
             "Tunneler offers spells of the owner's class");
         var chosen = offers.OrderByDescending(c => c.Cost).First();
         PickDiscover(game, chosen.Id);
@@ -188,7 +188,7 @@ internal static partial class MonsterHuntHeroesProof
         var owner = game.Player1;
         PlayCard(game, owner, owner.HandZone.Single(c => c.Card.Id == "UNG_088"));
         var offers = DiscoverOffers(game);
-        Check(offers.Length == 3 && offers.All(c => c.Card.Type == CardType.SPELL && c.Card.Class == CardClass.MAGE),
+        Check(offers.Length == 3 && offers.All(c => c.Card.Type == CardType.SPELL && SabberStoneCore.Actions.CardClassRules.IsClassCard(c.Card, CardClass.MAGE)),
             "Primalist offers Toki three eligible spells to cast");
         // Future Wild sets can shift offers[0] onto a board wipe (e.g. CFM_065), so pick the first offer that leaves GILA_907 intact.
         int assistantId = owner.BoardZone.Single(m => m.Card.Id == "GILA_907").Id;

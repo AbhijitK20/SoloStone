@@ -110,8 +110,8 @@ namespace SabberStoneCore.Actions
                 if (tracking == 7) break;
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
-                if (card.Id == "EDR_491" || DeathCaptureCards.Includes(card) || DeathTrackingConsumers.Contains(card.Id)) tracking |= 1;
-                if (card.Id == "JAIL_430" || card.Id == "JAIL_432" || card.Id == "JAIL_433" || card.Id == "JAIL_434") tracking |= 2;
+                if (IsDeathTrackingConsumer(card.Id) || DeathCaptureCards.Includes(card)) tracking |= 1;
+                if (IsCopyTrackingConsumer(card.Id)) tracking |= 2;
                 if (WeaponEquipTrackingCards.Includes(card)) tracking |= 4;
                 if (tracking == 7) break;
                 foreach (string id in card.Entourage) pending.Push(Cards.FromId(id));
@@ -123,6 +123,18 @@ namespace SabberStoneCore.Actions
                 foreach (var owner in new[] { game.Player1, game.Player2 })
                 foreach (var candidate in OfflineCardPools.Candidates(game.OfflinePools, owner.HeroClass, pool.Filter, card.AssetId, pool.Destination, OfflineCardPools.PrintedClassMask(card), GenerationBans.Groups.All))
                     if (!seen.Contains(candidate.Id)) pending.Push(candidate);
+            }
+            if ((tracking & 3) != 3 && game.PoolFormat == Config.GenerationFormat.Wild && game.OfflinePools != null
+                && (game.Player1.DeckCards.Any(c => c.Power != null) || game.Player2.DeckCards.Any(c => c.Power != null)))
+            {
+                foreach (var member in Loader.WildCatalog.PoolMembers(game.OfflinePools))
+                {
+                    if ((tracking & 1) == 0 && IsDeathTrackingConsumer(member.CardId))
+                        tracking |= 1;
+                    if ((tracking & 2) == 0 && IsCopyTrackingConsumer(member.CardId))
+                        tracking |= 2;
+                    if ((tracking & 3) == 3) break;
+                }
             }
             // No zero marker/history entry in matches without consumers (including pinned replays).
             if (tracking != 0) game[Tracking] = tracking;
@@ -169,7 +181,22 @@ namespace SabberStoneCore.Actions
               ["CATA_567e"] = 19, ["EDR_491e"] = 19, ["BE_731e"] = 19, ["BE_044e"] = 23,
               ["GIL_614e2"] = 19, ["ICC_314t1e"] = 19, [MerchantDiscard] = 19, [Shadow] = 19, ["DALA_BOSS_59t3"] = 19,
               ["TTN_717t2"] = 19, ["TTN_717t3"] = 19, [SkulkerWeapon] = 19, [DevourerSoul] = 19, ["RLK_540e"] = 19 };
-        public static void RegisterEntityReferenceCard(string cardId, int builderType) => EntityReferenceCards[cardId] = builderType;
+        private static readonly HashSet<string> CopyTrackingConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> PublicEntityReferenceCards = new HashSet<string>(StringComparer.Ordinal);
+
+        internal static void RegisterCopyTrackingConsumer(string cardId) => CopyTrackingConsumers.Add(cardId);
+        private static bool IsDeathTrackingConsumer(string cardId) =>
+            cardId == "EDR_491" || DeathTrackingConsumers.Contains(cardId);
+        private static bool IsCopyTrackingConsumer(string cardId) =>
+            cardId == "JAIL_430" || cardId == "JAIL_432" || cardId == "JAIL_433" || cardId == "JAIL_434"
+            || CopyTrackingConsumers.Contains(cardId);
+
+        public static void RegisterEntityReferenceCard(string cardId, int builderType, bool referenceTag = false, bool namesPublicEntity = false)
+        {
+            EntityReferenceCards[cardId] = builderType;
+            if (referenceTag) ReferenceTagCards.Add(cardId);
+            if (namesPublicEntity) PublicEntityReferenceCards.Add(cardId);
+        }
         /// <summary>
         /// Entity an enchantment's tag 2 projects to the client when its engine tag 2 means something else (Feed Me!'s
         /// tag 2 is the meal's Attack, Overcast's a dbfId the engine keeps). Set at creation so first snapshots carry it.
@@ -191,7 +218,8 @@ namespace SabberStoneCore.Actions
         /// References to originals that can leave storage or move out of public view. Name them only while the viewer can see the entity.
         /// </summary>
         public static bool NamesPublicEntity(Card card) => card?.Id is "EDR_491e" or "BE_731e" or "GIL_614e2" or "ICC_314t1e"
-            or MerchantDiscard or Shadow or "DALA_BOSS_59t3" or "TTN_717t2" or "TTN_717t3" or SkulkerWeapon or DevourerSoul;
+            or MerchantDiscard or Shadow or "DALA_BOSS_59t3" or "TTN_717t2" or "TTN_717t3" or SkulkerWeapon or DevourerSoul
+            || (card != null && PublicEntityReferenceCards.Contains(card.Id));
         public static bool MasksReference(Card card) => card != null && MaskedEntityBuilderCards.Contains(card.Id);
         public static IReadOnlyCollection<string> MaskedEntityBuilderCardIds => MaskedEntityBuilderCards;
         public static bool ReferencesEntity(Card card, GameTag tag) =>
@@ -319,7 +347,14 @@ namespace SabberStoneCore.Actions
                 actor[(GameTag)(32312+i)]=original != null && original[CapturedEffect]!=0 ? original[(GameTag)(32312+i)] : donor?[Scripts[i]] ?? 0;
                 actor[(GameTag)(32315+i)]=original != null && original[CapturedEffect]!=0 ? original[(GameTag)(32315+i)] : original?[Scripts[i]] ?? 0;
             }
-            if (donor != null) CopyState(original ?? donor,actor);
+            if (donor != null)
+            {
+                CopyState(original ?? donor, actor);
+                // Enchantment-borne Deathrattles whose payloads live on the host minion (e.g. REV_373e Shade,
+                // REV_828e Kidnapper's Sack) need those host payloads copied onto the captured effect too.
+                if (original != null && RawEntries(original).Length == 0 && RawEntries(donor).Length > 0)
+                    CopyState(donor, actor);
+            }
             recipient.HasDeathrattle=true;
         }
         internal static void CaptureDeaths(Game game)
@@ -348,6 +383,18 @@ namespace SabberStoneCore.Actions
                 if (ledger is Minion lm && modifiedAtk) lm._modifiedATK = donorAtk;
                 GainDeathrattles(ledger,donor,"EDR_491e");
             }
+        }
+        public static void GainDeath(IPlayable recipient, MinionDiedFact death, string helper)
+        {
+            if (recipient == null || death == null) return;
+            var c = recipient.Controller;
+            int incarnation = checked((int)death.Incarnation);
+            var ledger = RawEntries(c, DeathLedgerKey).FirstOrDefault(e => e[Link] == incarnation);
+            if (ledger != null)
+                GainDeathrattles(recipient, ledger, helper, printed: false);
+            else if (c[(GameTag)(SuppressedDeathTagBase + incarnation)] == 0
+                && death.Definition.ReadDefinition().Power?.DeathrattleTask != null)
+                CaptureEffect(recipient, null, null, helper, death.Definition.Materialize(), death.EntityId);
         }
         public static void GainDeathsThisTurn(IPlayable recipient,string helper)
         {

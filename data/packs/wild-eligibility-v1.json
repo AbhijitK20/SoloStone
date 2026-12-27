@@ -1,12 +1,32 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 22,
+  "currentPoolVersion": 30,
   "boosterId": 714,
   "expansions": [
+    {
+      "packType": "WILD_WEST",
+      "setId": 1892,
+      "boosterId": 922
+    },
+    {
+      "packType": "TITANS",
+      "setId": 1858,
+      "boosterId": 819
+    },
+    {
+      "packType": "RETURN_OF_THE_LICH_KING",
+      "setId": 1776,
+      "boosterId": 821
+    },
     {
       "packType": "DARKMOON_FAIRE",
       "setId": 1466,
       "boosterId": 616
+    },
+    {
+      "packType": "SCHOLOMANCE",
+      "setId": 1443,
+      "boosterId": 468
     },
     {
       "packType": "BLACK_TEMPLE",
@@ -2866,6 +2886,159 @@
         "ONY_007", "ONY_008", "ONY_009", "ONY_010", "ONY_011", "ONY_012", "ONY_013", "ONY_014", "ONY_016", "ONY_017",
         "ONY_018", "ONY_019", "ONY_020", "ONY_022", "ONY_023", "ONY_024", "ONY_025", "ONY_026", "ONY_027", "ONY_028",
         "ONY_029", "ONY_030", "ONY_031", "ONY_032", "ONY_033", "ONY_034", "ONY_035", "ONY_036"
+      ]
+    },
+    {
+      "poolVersion": 23,
+      "label": "wave-23-united-in-stormwind",
+      "cards": [
+        "DED_001", "DED_003", "DED_004", "DED_005", "DED_006", "DED_007", "DED_008", "DED_009", "DED_500", "DED_501",
+        "DED_502", "DED_503", "DED_504", "DED_505", "DED_506", "DED_507", "DED_508", "DED_509", "DED_510", "DED_511",
+        "DED_512", "DED_513", "DED_514", "DED_515", "DED_516", "DED_517", "DED_518", "DED_519", "DED_521", "DED_522",
+        "DED_523", "DED_524", "DED_525", "DED_527", "SW_001", "SW_003", "SW_006", "SW_012", "SW_021", "SW_023",
+        "SW_024", "SW_025", "SW_026", "SW_027", "SW_028", "SW_029", "SW_030", "SW_031", "SW_032", "SW_033",
+        "SW_034", "SW_035", "SW_036", "SW_037", "SW_039", "SW_040", "SW_041", "SW_042", "SW_043", "SW_044",
+        "SW_045", "SW_046", "SW_047", "SW_048", "SW_049", "SW_050", "SW_052", "SW_054", "SW_055", "SW_056",
+        "SW_057", "SW_059", "SW_060", "SW_061", "SW_062", "SW_063", "SW_064", "SW_065", "SW_066", "SW_067",
+        "SW_068", "SW_069", "SW_070", "SW_071", "SW_072", "SW_073", "SW_074", "SW_075", "SW_076", "SW_077",
+        "SW_078", "SW_079", "SW_080", "SW_081", "SW_084", "SW_085", "SW_086", "SW_087", "SW_088", "SW_089",
+        "SW_090", "SW_091", "SW_092", "SW_093", "SW_094", "SW_095", "SW_097", "SW_107", "SW_108", "SW_109",
+        "SW_110", "SW_111", "SW_112", "SW_113", "SW_114", "SW_115", "SW_305", "SW_306", "SW_307", "SW_310",
+        "SW_311", "SW_313", "SW_314", "SW_315", "SW_316", "SW_317", "SW_319", "SW_320", "SW_321", "SW_322",
+        "SW_323", "SW_400", "SW_405", "SW_411", "SW_412", "SW_413", "SW_417", "SW_418", "SW_419", "SW_422",
+        "SW_428", "SW_429", "SW_431", "SW_432", "SW_433", "SW_434", "SW_436", "SW_437", "SW_439", "SW_440",
+        "SW_441", "SW_442", "SW_443", "SW_444", "SW_445", "SW_446", "SW_447", "SW_450", "SW_451", "SW_452",
+        "SW_454", "SW_455", "SW_457", "SW_458", "SW_459", "SW_460", "SW_462", "SW_463"
+      ]
+    },
+    {
+      "poolVersion": 24,
+      "label": "wave-24-murder-at-castle-nathria",
+      "cards": [
+        "MAW_000", "MAW_001", "MAW_002", "MAW_003", "MAW_004", "MAW_005", "MAW_006", "MAW_008", "MAW_009", "MAW_010",
+        "MAW_011", "MAW_012", "MAW_013", "MAW_014", "MAW_015", "MAW_016", "MAW_017", "MAW_018", "MAW_019", "MAW_020",
+        "MAW_021", "MAW_022", "MAW_023", "MAW_024", "MAW_025", "MAW_026", "MAW_027", "MAW_028", "MAW_029", "MAW_030",
+        "MAW_031", "MAW_032", "MAW_033", "MAW_034", "MAW_101", "REV_000", "REV_002", "REV_006", "REV_011", "REV_012",
+        "REV_013", "REV_014", "REV_015", "REV_016", "REV_017", "REV_019", "REV_020", "REV_021", "REV_022", "REV_023",
+        "REV_238", "REV_239", "REV_240", "REV_242", "REV_244", "REV_245", "REV_246", "REV_247", "REV_248", "REV_249",
+        "REV_250", "REV_251", "REV_252", "REV_253", "REV_290", "REV_307", "REV_308", "REV_310", "REV_311", "REV_313",
+        "REV_314", "REV_316", "REV_318", "REV_319", "REV_332", "REV_333", "REV_334", "REV_336", "REV_337", "REV_338",
+        "REV_350", "REV_351", "REV_352", "REV_353", "REV_356", "REV_360", "REV_361", "REV_362", "REV_363", "REV_364",
+        "REV_365", "REV_369", "REV_370", "REV_371", "REV_372", "REV_373", "REV_374", "REV_375", "REV_377", "REV_378",
+        "REV_504", "REV_505", "REV_506", "REV_507", "REV_508", "REV_509", "REV_510", "REV_511", "REV_513", "REV_514",
+        "REV_515", "REV_516", "REV_517", "REV_601", "REV_602", "REV_750", "REV_825", "REV_826", "REV_827", "REV_828",
+        "REV_829", "REV_834", "REV_835", "REV_837", "REV_838", "REV_839", "REV_840", "REV_841", "REV_842", "REV_843",
+        "REV_845", "REV_900", "REV_901", "REV_906", "REV_916", "REV_917", "REV_920", "REV_921", "REV_923", "REV_924",
+        "REV_925", "REV_930", "REV_931", "REV_933", "REV_934", "REV_935", "REV_936", "REV_937", "REV_938", "REV_939",
+        "REV_940", "REV_942", "REV_943", "REV_945", "REV_946", "REV_947", "REV_948", "REV_950", "REV_951", "REV_952",
+        "REV_955", "REV_956", "REV_957", "REV_958", "REV_959", "REV_960", "REV_961", "REV_983", "REV_990"
+      ]
+    },
+    {
+      "poolVersion": 25,
+      "label": "wave-25-classic-hof-24",
+      "cards": [
+        "EX1_131", "EX1_134", "EX1_145", "EX1_165", "EX1_180", "EX1_181", "EX1_182", "EX1_185", "EX1_188", "EX1_189",
+        "EX1_248", "EX1_250", "EX1_258", "EX1_259", "EX1_304", "EX1_310", "EX1_312", "EX1_319", "EX1_323", "EX1_577",
+        "EX1_614", "EX1_620", "NEW1_008", "PRO_001"
+      ]
+    },
+    {
+      "poolVersion": 26,
+      "label": "wave-26-totally-totems",
+      "cards": [
+        "WON_091"
+      ]
+    },
+    {
+      "poolVersion": 27,
+      "label": "wave-27-legacy-core-gifts",
+      "cards": [
+        "BG31_BOB", "CORE_CS2_231", "CORE_EDR_004", "CORE_FP1_011", "CORE_VAN_EX1_572", "CS3_001", "CS3_002", "CS3_003", "CS3_005", "CS3_008",
+        "CS3_009", "CS3_012", "CS3_013", "CS3_014", "CS3_015", "CS3_016", "CS3_017", "CS3_019", "CS3_021", "CS3_027",
+        "CS3_028", "CS3_029", "CS3_030", "CS3_031", "CS3_032", "CS3_033", "CS3_034", "CS3_036", "CS3_037", "EX1_195",
+        "EX1_196", "EX1_197", "EX1_198", "GIFT_01", "GIFT_02", "GIFT_03", "GIFT_04", "GIFT_05", "GIFT_06", "GIFT_07",
+        "GIFT_08", "GIFT_09", "GIFT_10", "GIFT_11", "GIFT_12", "LEG_CS3_001", "LEG_CS3_013", "LEG_CS3_015", "LEG_CS3_017", "LEG_CS3_028",
+        "LEG_CS3_031", "LEG_CS3_032", "LEG_CS3_033", "LEG_CS3_034", "LEG_CS3_036", "LEG_CS3_037", "LEG_RLK_034", "LEG_RLK_039", "LEG_RLK_067", "LEG_RLK_071",
+        "LEG_RLK_077", "LEG_RLK_079", "LEG_RLK_082", "LEG_RLK_085", "LEG_RLK_101", "LEG_RLK_115", "LEG_RLK_125", "LEG_RLK_224", "LEG_RLK_226", "LEG_RLK_705",
+        "LEG_RLK_710", "LEG_RLK_715", "LEG_RLK_744", "LEG_RLK_752", "LEG_RLK_753", "LEG_TTN_908", "RLK_079", "RLK_082", "RLK_085", "RLK_101",
+        "RLK_115", "RLK_125", "RLK_224", "RLK_226", "RLK_710", "RLK_715", "RLK_744", "RLK_753", "TOY_100", "TOY_101",
+        "TOY_102", "TOY_103", "TTN_908", "WON_113", "WON_145"
+      ]
+    },
+    {
+      "poolVersion": 28,
+      "label": "wave-28-wild-titans-lichking-badlands",
+      "cards": [
+        "DEEP_000", "DEEP_001", "DEEP_002", "DEEP_003", "DEEP_004", "DEEP_005", "DEEP_006", "DEEP_007", "DEEP_008", "DEEP_009",
+        "DEEP_010", "DEEP_011", "DEEP_012", "DEEP_013", "DEEP_014", "DEEP_015", "DEEP_016", "DEEP_017", "DEEP_018", "DEEP_019",
+        "DEEP_020", "DEEP_021", "DEEP_022", "DEEP_023", "DEEP_024", "DEEP_025", "DEEP_026", "DEEP_027", "DEEP_029", "DEEP_030",
+        "DEEP_031", "DEEP_032", "DEEP_033", "DEEP_034", "DEEP_035", "DEEP_036", "DEEP_037", "NX2_001", "NX2_002", "NX2_003",
+        "NX2_004", "NX2_005", "NX2_006", "NX2_007", "NX2_008", "NX2_009", "NX2_010", "NX2_011", "NX2_012", "NX2_013",
+        "NX2_014", "NX2_015", "NX2_016", "NX2_017", "NX2_018", "NX2_019", "NX2_020", "NX2_021", "NX2_023", "NX2_024",
+        "NX2_025", "NX2_026", "NX2_027", "NX2_028", "NX2_029", "NX2_032", "NX2_033", "NX2_034", "NX2_035", "NX2_044",
+        "NX2_050", "NX2_051", "RLK_029", "RLK_070", "RLK_104", "RLK_113", "RLK_116", "RLK_117", "RLK_119", "RLK_120",
+        "RLK_121", "RLK_123", "RLK_206", "RLK_207", "RLK_208", "RLK_209", "RLK_210", "RLK_211", "RLK_212", "RLK_213",
+        "RLK_214", "RLK_215", "RLK_216", "RLK_217", "RLK_218", "RLK_219", "RLK_220", "RLK_221", "RLK_225", "RLK_506",
+        "RLK_518", "RLK_527", "RLK_529", "RLK_531", "RLK_532", "RLK_533", "RLK_534", "RLK_535", "RLK_536", "RLK_537",
+        "RLK_538", "RLK_539", "RLK_540", "RLK_541", "RLK_542", "RLK_543", "RLK_544", "RLK_545", "RLK_546", "RLK_547",
+        "RLK_548", "RLK_550", "RLK_551", "RLK_552", "RLK_553", "RLK_554", "RLK_567", "RLK_568", "RLK_569", "RLK_570",
+        "RLK_571", "RLK_572", "RLK_573", "RLK_590", "RLK_591", "RLK_592", "RLK_593", "RLK_600", "RLK_601", "RLK_602",
+        "RLK_603", "RLK_604", "RLK_605", "RLK_607", "RLK_608", "RLK_609", "RLK_650", "RLK_651", "RLK_652", "RLK_653",
+        "RLK_654", "RLK_655", "RLK_656", "RLK_657", "RLK_658", "RLK_659", "RLK_677", "RLK_706", "RLK_803", "RLK_804",
+        "RLK_812", "RLK_813", "RLK_814", "RLK_815", "RLK_816", "RLK_817", "RLK_818", "RLK_819", "RLK_820", "RLK_821",
+        "RLK_822", "RLK_823", "RLK_824", "RLK_825", "RLK_826", "RLK_827", "RLK_828", "RLK_829", "RLK_830", "RLK_831",
+        "RLK_832", "RLK_833", "RLK_834", "RLK_843", "RLK_845", "RLK_867", "RLK_900", "RLK_909", "RLK_910", "RLK_911",
+        "RLK_912", "RLK_913", "RLK_914", "RLK_915", "RLK_916", "RLK_917", "RLK_918", "RLK_919", "RLK_921", "RLK_922",
+        "RLK_923", "RLK_924", "RLK_926", "RLK_927", "RLK_950", "RLK_951", "RLK_952", "RLK_955", "RLK_956", "RLK_957",
+        "RLK_960", "RLK_970", "TTN_039", "TTN_042", "TTN_071", "TTN_075", "TTN_076", "TTN_077", "TTN_078", "TTN_079",
+        "TTN_080", "TTN_081", "TTN_083", "TTN_085", "TTN_087", "TTN_088", "TTN_090", "TTN_092", "TTN_095", "TTN_302",
+        "TTN_317", "TTN_330", "TTN_401", "TTN_415", "TTN_429", "TTN_430", "TTN_441", "TTN_450", "TTN_454", "TTN_455",
+        "TTN_456", "TTN_457", "TTN_458", "TTN_459", "TTN_460", "TTN_462", "TTN_463", "TTN_465", "TTN_466", "TTN_467",
+        "TTN_468", "TTN_469", "TTN_470", "TTN_471", "TTN_475", "TTN_476", "TTN_477", "TTN_478", "TTN_479", "TTN_480",
+        "TTN_481", "TTN_482", "TTN_483", "TTN_484", "TTN_485", "TTN_486", "TTN_487", "TTN_490", "TTN_503", "TTN_504",
+        "TTN_700", "TTN_710", "TTN_711", "TTN_712", "TTN_713", "TTN_714", "TTN_715", "TTN_716", "TTN_717", "TTN_718",
+        "TTN_719", "TTN_721", "TTN_722", "TTN_723", "TTN_724", "TTN_725", "TTN_726", "TTN_727", "TTN_728", "TTN_729",
+        "TTN_730", "TTN_731", "TTN_732", "TTN_733", "TTN_734", "TTN_735", "TTN_736", "TTN_737", "TTN_741", "TTN_742",
+        "TTN_744", "TTN_745", "TTN_751", "TTN_752", "TTN_753", "TTN_754", "TTN_800", "TTN_801", "TTN_803", "TTN_811",
+        "TTN_812", "TTN_830", "TTN_831", "TTN_832", "TTN_833", "TTN_835", "TTN_840", "TTN_841", "TTN_842", "TTN_843",
+        "TTN_844", "TTN_845", "TTN_850", "TTN_852", "TTN_853", "TTN_854", "TTN_855t", "TTN_856", "TTN_857", "TTN_858",
+        "TTN_859", "TTN_860", "TTN_861", "TTN_862", "TTN_865", "TTN_866", "TTN_900", "TTN_903", "TTN_906", "TTN_907",
+        "TTN_920", "TTN_921", "TTN_922", "TTN_923", "TTN_924", "TTN_925", "TTN_926", "TTN_927", "TTN_930", "TTN_931",
+        "TTN_932", "TTN_940", "TTN_950", "TTN_951", "TTN_954", "TTN_955", "TTN_960", "WW_001", "WW_002", "WW_003",
+        "WW_006", "WW_009", "WW_010", "WW_024", "WW_025", "WW_026", "WW_027", "WW_041", "WW_042", "WW_043",
+        "WW_044", "WW_051", "WW_052", "WW_053", "WW_080", "WW_090", "WW_091", "WW_092", "WW_300", "WW_322",
+        "WW_324", "WW_325", "WW_326", "WW_327", "WW_329", "WW_331", "WW_332", "WW_333", "WW_334", "WW_335",
+        "WW_336", "WW_337", "WW_341", "WW_342", "WW_344", "WW_345", "WW_346", "WW_347", "WW_348", "WW_349",
+        "WW_351", "WW_352", "WW_354", "WW_356", "WW_357", "WW_358", "WW_359", "WW_360", "WW_363", "WW_364",
+        "WW_365", "WW_366", "WW_367", "WW_368", "WW_372", "WW_373", "WW_374", "WW_375", "WW_376", "WW_377",
+        "WW_378", "WW_379", "WW_380", "WW_381", "WW_382", "WW_383", "WW_384", "WW_387", "WW_391", "WW_392",
+        "WW_393", "WW_394", "WW_395", "WW_397", "WW_398", "WW_399", "WW_400", "WW_401", "WW_402", "WW_403",
+        "WW_404", "WW_405", "WW_406", "WW_407", "WW_408", "WW_409", "WW_410", "WW_411", "WW_412", "WW_413",
+        "WW_415", "WW_416", "WW_417", "WW_418", "WW_419", "WW_420", "WW_421", "WW_422", "WW_423", "WW_424",
+        "WW_425", "WW_426", "WW_427", "WW_428", "WW_429", "WW_430", "WW_431", "WW_432", "WW_433", "WW_434",
+        "WW_435", "WW_436", "WW_437", "WW_440", "WW_441", "WW_442", "WW_600", "WW_806", "WW_807", "WW_808",
+        "WW_809", "WW_810", "WW_811", "WW_812", "WW_813", "WW_814", "WW_815", "WW_816", "WW_818", "WW_819",
+        "WW_820", "WW_821", "WW_822", "WW_823", "WW_824", "WW_825", "WW_826", "WW_827", "WW_900", "WW_901",
+        "WW_906", "YOG_082", "YOG_300", "YOG_301", "YOG_401", "YOG_402", "YOG_403", "YOG_410", "YOG_411", "YOG_500",
+        "YOG_501", "YOG_502", "YOG_503", "YOG_505", "YOG_506", "YOG_507", "YOG_508", "YOG_509", "YOG_510", "YOG_511",
+        "YOG_512", "YOG_513", "YOG_515", "YOG_516", "YOG_517", "YOG_518", "YOG_519", "YOG_520", "YOG_521", "YOG_522",
+        "YOG_523", "YOG_524", "YOG_525", "YOG_526", "YOG_527", "YOG_528", "YOG_529", "YOG_530"
+      ]
+    },
+    {
+      "poolVersion": 29,
+      "label": "wave-29-whizbang-zayle",
+      "cards": [
+        "BOT_914", "DAL_800", "TOY_700"
+      ]
+    },
+    {
+      "poolVersion": 30,
+      "label": "wave-30-tourists",
+      "cards": [
+        "VAC_336", "VAC_340", "VAC_413", "VAC_424", "VAC_437", "VAC_450", "VAC_501", "VAC_503", "VAC_507", "VAC_519",
+        "VAC_957", "WORK_013", "WORK_063"
       ]
     }
   ]

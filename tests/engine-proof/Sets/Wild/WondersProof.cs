@@ -52,7 +52,7 @@ internal static class WondersProof
         TestCloneAndSnapshot();
         TestAstraReviewRegressions();
         int total = ExpectedReprints.Length + ExpectedUniques.Length;
-        Console.WriteLine($"PASS wild-wonders: {total} collectible cards (114 reprints + 32 uniques; 1 quarantined: WON_091) + WON_143 5-keyword regression + clone/snapshot");
+        Console.WriteLine($"PASS wild-wonders: {total} collectible cards (114 reprints + 32 uniques; WON_091 via WondersTotemCards) + WON_143 5-keyword regression + clone/snapshot");
     }
 
     private static Game Fixture(int seed = 1, CardClass p1 = CardClass.MAGE, CardClass p2 = CardClass.MAGE, List<Card> deck1 = null, List<Card> deck2 = null)
@@ -105,7 +105,7 @@ internal static class WondersProof
             var card = Cards.FromId(id);
             Ok(card != null && card.Implemented, $"{id} is registered and Implemented");
         }
-        Ok(!Cards.FromId("WON_091").Implemented, "WON_091 remains quarantined (missing CS2_058)");
+        Ok(Cards.FromId("WON_091").Implemented, "WON_091 is implemented via WondersTotemCards");
         Ok(Cards.FromId("WON_365").SpellPower == 2, "WON_365 Street Trickster has Spell Damage +2");
         Ok(Cards.FromId("WON_057").ConsumesHistory, "WON_057 Onyx Bishop ConsumesHistory");
         Ok(Cards.FromId("WON_011").ConsumesHistory, "WON_011 Malorne ConsumesHistory");

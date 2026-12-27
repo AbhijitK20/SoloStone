@@ -165,7 +165,9 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.Barrens.BarrensClassCardsA.Apply(register);
             Sets.Wild.Barrens.BarrensClassCardsB.Apply(register);
             Sets.Wild.StormwindLowRiskCards.Apply(register);
+            Sets.Wild.Stormwind.StormwindModules.Apply(register);
             Sets.Wild.CastleNathriaLowRiskCards.Apply(register);
+            Sets.Wild.Nathria.NathriaCards.Apply(register);
             Sets.Wild.ThroneOfTheTidesDredge.Apply(register);
             Sets.Wild.BarrensRankedSpells.Apply(register);
             Sets.Wild.BadlandsQuickdrawCards.Apply(register);
@@ -196,6 +198,8 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
+            Sets.Wild.Tourists.WildTouristCards.Apply(register);
+            Sets.Wild.WhizbangZayleCards.Apply(register);
             Sets.Wild.StarcraftNonStarshipCards.Apply(register);
             Sets.Wild.StarshipsCards.Apply(register);
             Sets.Wild.GreatDarkBeyond.GdbCards.Apply(register);
@@ -204,12 +208,38 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.Paradise.ParadiseModules.Apply(register);
             Sets.Wild.WondersReprints.Apply(register);
             Sets.Wild.WondersCards.Apply(register);
+            Sets.Wild.WondersTotemCards.Apply(register);
+            Sets.Wild.LegacyCore2021Cards.Apply(register);
+            Sets.Wild.LegacyCoreDeathKnightCards.Apply(register);
+            Sets.Wild.LegacyGiftsCards.Apply(register);
+            Sets.Wild.LegacyPromoAndReprintCards.Apply(register);
             Sets.Wild.SunkenCity.Apply(register);
             Sets.Wild.Alterac.AlteracCards.Apply(register);
             WildEffectHooks.TryCounterPlayedMinion = Sets.Wild.SunkenCity.TryCounterPlayedMinion;
             WildEffectHooks.PoisonousSpells = c =>
                 Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells(c)
                 || Sets.Wild.SunkenCity.HasPoisonousSpells(c);
+        }
+
+        internal static void ApplyMirrors(Dictionary<string, Card> cards)
+        {
+            static void CopyGroup((string MirrorId, int MirrorDbfId, string BaseId)[] mirrors, Dictionary<string, Card> defs)
+            {
+                foreach (var (mirrorId, _, baseId) in mirrors)
+                {
+                    Card mirror = defs[mirrorId];
+                    Card original = defs[baseId];
+                    mirror.UseBehaviourFrom(original);
+                    PoweredUp.CopyFrom(original, mirror);
+                    if (Actions.SpellDamageRules.IsEnemyHealingBlocker(original))
+                        Actions.SpellDamageRules.DeclareEnemyHealingBlocker(mirror);
+                    mirror.ExcludeFromLegacyRandomPools = true;
+                }
+            }
+
+            CopyGroup(Sets.Wild.LegacyCore2021Cards.Mirrors, cards);
+            CopyGroup(Sets.Wild.LegacyCoreDeathKnightCards.Mirrors, cards);
+            CopyGroup(Sets.Wild.LegacyPromoAndReprintCards.Mirrors, cards);
         }
     }
 }
