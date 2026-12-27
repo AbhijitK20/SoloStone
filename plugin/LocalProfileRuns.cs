@@ -497,11 +497,11 @@ public sealed partial class LocalProfile
                     if (!excludedChapter && engine.Definition.ChapterClearCounterId != null)
                         AddRunCounter(slot, state.Hero, engine.Definition.ChapterClearCounterId, 1, debug: state.DebugRun);
                     foreach (int back in engine.Definition.EarnedCardBacks(cls => slot.Wins.FirstOrDefault(w => w.Class == cls)?.Runs ?? 0))
-                        if (!slot.CardBacks.Contains(back))
+                        if (!slot.CardBacks.Contains(back) && !next.OwnedCardBacks.Contains(back))
                         {
                             slot.CardBacks.Add(back);
-                            slot.UnshownCardBacks.Add(back);
-                            if (!next.OwnedCardBacks.Contains(back)) next.OwnedCardBacks.Add(back);
+                            if (!slot.UnshownCardBacks.Contains(back)) slot.UnshownCardBacks.Add(back);
+                            next.OwnedCardBacks.Add(back);
                         }
                 }
             }
@@ -574,11 +574,11 @@ public sealed partial class LocalProfile
                 else if (!isDebug)
                     slot.BonusDebugWin = false;
                 foreach (int back in engine.Definition.EarnedBonusCardBacks(true))
-                    if (!slot.CardBacks.Contains(back))
+                    if (!slot.CardBacks.Contains(back) && !next.OwnedCardBacks.Contains(back))
                     {
                         slot.CardBacks.Add(back);
-                        slot.UnshownCardBacks.Add(back);
-                        if (!next.OwnedCardBacks.Contains(back)) next.OwnedCardBacks.Add(back);
+                        if (!slot.UnshownCardBacks.Contains(back)) slot.UnshownCardBacks.Add(back);
+                        next.OwnedCardBacks.Add(back);
                     }
                 if (!isDebug && slot.Definition == MonsterHuntAchievements.Mode)
                     GrantMonsterHuntFeats(next, UnclaimedMonsterHuntFeats(next, slot));

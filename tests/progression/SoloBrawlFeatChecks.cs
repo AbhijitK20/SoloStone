@@ -146,24 +146,51 @@ internal static class SoloBrawlFeatChecks
         var savedClock = LocalProfile.RunClock;
         try
         {
-            var start = new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
-            LocalProfile.RunClock = () => start;
-            using (var brcProfile = new LocalProfile(brcPath))
+            foreach (bool alreadyOwned in new[] { false, true })
             {
-                var state = brcProfile.StartRun(brcEngine, "WARLOCK", "TB_EVILBRM_RafaamH", 55);
-                LocalProfile.RunClock = () => start.AddMinutes(35);
-                while (state.Status == RunStatus.Active)
-                    state = state.Offer != null ? brcProfile.ChooseRunReward(brcEngine, 0)
-                        : brcProfile.ResolveRunFight(brcEngine, brcProfile.BeginRunFight(brcEngine).Id, RunFightResult.Won);
-                Check(state.Status == RunStatus.Won && state.CompletedSeconds == 35 * 60,
-                    "Blackrock Crash records run completion duration");
-                Check(brcProfile.OwnsCardBack(19), "First clear of Blackrock Crash grants Ragnaros card back (19)");
-                Check(Earned(brcProfile).SetEquals(new[] {
-                    SoloBrawlAchievements.BlackrockCrash,
-                    SoloBrawlAchievements.BlackrockRafaam,
-                    SoloBrawlAchievements.BlackrockUnder60,
-                    SoloBrawlAchievements.BlackrockUnder40 }),
-                    "35-minute Rafaam clear grants Blackrock Crash, Rafaam, 60-min, and 40-min feats");
+                if (alreadyOwned)
+                {
+                    brcPath = Path.Combine(root, "blackrock-bonus.xml");
+                    using (var seed = new LocalProfile(brcPath))
+                    {
+                        var match = BonusRewardChecks.FindDrop(seed, 1);
+                        seed.Settle(match.Id, "Won", 12, false);
+                    }
+                    var data = LocalProfile.ReadFile(brcPath);
+                    data.Version = 31;
+                    var receipt = data.Matches.Single();
+                    // Keep the valid bonus roll and substitute the historical Ragnaros drop.
+                    data.OwnedCardBacks.Remove(receipt.BonusCardBackId);
+                    receipt.BonusCardBackId = 19;
+                    data.OwnedCardBacks.Add(19);
+                    using var output = File.Create(brcPath);
+                    new System.Xml.Serialization.XmlSerializer(typeof(LocalProfileData)).Serialize(output, data);
+                }
+                var start = new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
+                LocalProfile.RunClock = () => start;
+                using (var brcProfile = new LocalProfile(brcPath))
+                {
+                    var state = brcProfile.StartRun(brcEngine, "WARLOCK", "TB_EVILBRM_RafaamH", 55);
+                    LocalProfile.RunClock = () => start.AddMinutes(35);
+                    while (state.Status == RunStatus.Active)
+                        state = state.Offer != null ? brcProfile.ChooseRunReward(brcEngine, 0)
+                            : brcProfile.ResolveRunFight(brcEngine, brcProfile.BeginRunFight(brcEngine).Id, RunFightResult.Won);
+                    Check(state.Status == RunStatus.Won && state.CompletedSeconds == 35 * 60,
+                        "Blackrock Crash records run completion duration");
+                    Check(brcProfile.OwnsCardBack(19), "First clear of Blackrock Crash grants Ragnaros card back (19)");
+                    Check(Earned(brcProfile).SetEquals(new[] {
+                        SoloBrawlAchievements.BlackrockCrash,
+                        SoloBrawlAchievements.BlackrockRafaam,
+                        SoloBrawlAchievements.BlackrockUnder60,
+                        SoloBrawlAchievements.BlackrockUnder40 }),
+                        "35-minute Rafaam clear grants Blackrock Crash, Rafaam, 60-min, and 40-min feats");
+                }
+                var saved = LocalProfile.ReadFile(brcPath);
+                Check(saved.Version == 32 && saved.Runs.Single(r => r.Definition == brcDef.Id).CardBacks.Contains(19) == !alreadyOwned,
+                    "Only a newly earned Ragnaros back belongs to the run");
+                if (alreadyOwned)
+                    Check(saved.Matches.Single().BonusCardBackId == 19 && File.Exists(brcPath + ".v31.bak"),
+                        "V31 upgrade preserves the bonus receipt and creates a backup");
             }
         }
         finally { LocalProfile.RunClock = savedClock; }

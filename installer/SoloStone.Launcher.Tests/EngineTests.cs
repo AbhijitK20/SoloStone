@@ -1009,6 +1009,22 @@ static partial class Program
         Check(File.ReadAllText(arenaGroupsPath)==ProfileXml(29) && arenaGroups.Engine().Rollback().Outcome==RollbackOutcome.Done,
             "the original V29 backup allows rollback");
 
+        var blackrock=NewFixture(temp,profile:ProfileXml(31),saveSchema:31);
+        Check(Update(blackrock,"2.3.0",32).Outcome==UpdateOutcome.Swapped,"swap from V31 to Blackrock V32");
+        string blackrockCode=blackrock.Code, blackrockPath=Path.Combine(blackrock.Saves,"profile.xml");
+        string blackrockSave=ProfileXml(32).Replace("</LocalProfileData>",
+            "<SoloBrawlFeatUnlocks><LocalSoloBrawlFeatUnlock><Id>solo-brawls-blackrock-crash</Id>"
+            + "<UnlockedUtc>2026-12-27T00:00:00.0000000Z</UnlockedUtc></LocalSoloBrawlFeatUnlock></SoloBrawlFeatUnlocks></LocalProfileData>");
+        File.WriteAllText(blackrockPath,blackrockSave);
+        var blackrockTimeout=blackrock.Engine().ReportHealth(HealthOutcome.RetryLater,"First start timed out.");
+        Check(!blackrockTimeout.Restored && blackrock.Engine().JournalActive && blackrock.Code==blackrockCode && File.ReadAllText(blackrockPath)==blackrockSave,
+            "a V32 Blackrock save blocks automatic rollback to V31");
+        var blackrockRollback=blackrock.Engine().Rollback();
+        Check(blackrockRollback.Outcome==RollbackOutcome.SaveSchemaTooNew && blackrockRollback.OffersBackup
+            && new Backups(blackrock.Root).Verified(blackrockRollback.BackupId).SaveSchema==31
+            && blackrock.Code==blackrockCode && File.ReadAllText(blackrockPath)==blackrockSave,
+            "manual rollback offers the V31 backup and leaves the V32 Blackrock save intact");
+
         // V31 attaches Dalaran Heist, Tombs of Terror, Dungeon Run boss, and Co-op feats/skins/card backs and run
         // tie/debug markers; a V30 build rejects those hero skin IDs and ledgers, so a V31 save must stop every rollback to V30.
         var advFeats=NewFixture(temp,profile:ProfileXml(30),saveSchema:30);

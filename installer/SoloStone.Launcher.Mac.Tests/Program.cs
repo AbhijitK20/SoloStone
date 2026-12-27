@@ -752,6 +752,14 @@ static class Program
         Check(Saves.Scan(saves).MaxVersion == 31 && MacInstaller.SyncBundledPayloadIfNeeded(r.Root, beforeAdvFeats, saves) == null
             && File.ReadAllText(profile) == advFeats && File.ReadAllText(Path.Combine(r.Client, plugin)) == "payload-0.7",
             "a V30 bundle cannot replace the payload over a V31 adventure feats save");
+        string blackrock = advFeats.Replace("<Version>31</Version>", "<Version>32</Version>")
+            .Replace("</LocalProfileData>", "<SoloBrawlFeatUnlocks><LocalSoloBrawlFeatUnlock><Id>solo-brawls-blackrock-crash</Id>"
+            + "<UnlockedUtc>2026-12-27T00:00:00.0000000Z</UnlockedUtc></LocalSoloBrawlFeatUnlock></SoloBrawlFeatUnlocks></LocalProfileData>");
+        File.WriteAllText(profile, blackrock);
+        string beforeBlackrock = BundleDir(Path.Combine(temp, "bundle-v31"), "1.5.0", "payload-v31", 31);
+        Check(Saves.Scan(saves).MaxVersion == 32 && MacInstaller.SyncBundledPayloadIfNeeded(r.Root, beforeBlackrock, saves) == null
+            && File.ReadAllText(profile) == blackrock && File.ReadAllText(Path.Combine(r.Client, plugin)) == "payload-0.7",
+            "a V31 bundle cannot replace the payload over a V32 Blackrock save");
     }
 
     // #9: a cancelled or space-refused upgrade never costs the existing rollback backup.
