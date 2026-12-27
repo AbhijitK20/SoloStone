@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 11,
+  "currentPoolVersion": 12,
   "boosterId": 714,
   "expansions": [
     {
@@ -2487,6 +2487,15 @@
         "SCH_617", "SCH_618", "SCH_621", "SCH_622", "SCH_623", "SCH_700", "SCH_701", "SCH_702", "SCH_703", "SCH_704",
         "SCH_705", "SCH_706", "SCH_707", "SCH_708", "SCH_709", "SCH_710", "SCH_711", "SCH_712", "SCH_713", "SCH_714",
         "SCH_717"
+      ]
+    },
+    {
+      "poolVersion": 12,
+      "label": "wave-12-classic-hof-24",
+      "cards": [
+        "EX1_131", "EX1_134", "EX1_145", "EX1_165", "EX1_180", "EX1_181", "EX1_182", "EX1_185", "EX1_188", "EX1_189",
+        "EX1_248", "EX1_250", "EX1_258", "EX1_259", "EX1_304", "EX1_310", "EX1_312", "EX1_319", "EX1_323", "EX1_577",
+        "EX1_614", "EX1_620", "NEW1_008", "PRO_001"
       ]
     }
   ]
