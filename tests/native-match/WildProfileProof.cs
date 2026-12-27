@@ -33,7 +33,7 @@ internal static partial class Program
         Check(pool.Count == 52 && pool.All(c => LocalDecks.IsAdmittedWildCard(c.Id) && LocalDecks.IsLegalWildCard(c.Id)),
             "Wave-1 Wild pack pool matches 52 launch candidates");
         Check(LocalDecks.IsAdmittedWildCard("GVG_054") && LocalDecks.IsLegalWildCard("GVG_054"), "Ogre Warmaul is legal in Wild");
-        Check(!LocalDecks.IsLegalWildCard("TOY_330") && !LocalDecks.IsLegalWildCard("VAN_CS2_029"),
+        Check(!LocalDecks.IsLegalWildCard("BE_009") && !LocalDecks.IsLegalWildCard("VAN_CS2_029"),
             "Unadmitted Wild cards and Classic VAN_ cards are excluded from Wild legality");
         Check(LocalDecks.IsLegalWildCard("CORE_CS2_029") && LocalDecks.IsLegalWildCard("GVG_001"),
             "Standard Core and admitted Wild cards are legal in Wild");
@@ -52,7 +52,7 @@ internal static partial class Program
             && NativeUIProjection.ForcesWildPlayability(true, "ICC_831")
             && NativeUIProjection.ForcesWildPlayability(true, "FP1_022")
             && NativeUIProjection.ForcesWildPlayability(true, "OG_133")
-            && !NativeUIProjection.ForcesWildPlayability(true, "TOY_330")
+            && !NativeUIProjection.ForcesWildPlayability(true, "BE_009")
             && !NativeUIProjection.ForcesWildPlayability(true, "VAN_CS2_029")
             && !NativeUIProjection.ForcesWildPlayability(true, null),
             "Native gameplay-event playability bypass covers Wild admissions when active");
@@ -171,7 +171,7 @@ internal static partial class Program
                         && craftProfile.OwnedCount(w16Craft) == 1, "admitted Wave 28 card crafts: " + w16Craft);
                 }
             }
-            Check(!ledger.CommitBatch("TOY_330", CraftDirection.Craft, 1, 0).Ok, "unadmitted Wild card is refused by crafting");
+            Check(!ledger.CommitBatch("BE_009", CraftDirection.Craft, 1, 0).Ok, "unadmitted Wild card is refused by crafting");
             foreach (string id in mechMagePairs.Where(id => !LocalCardCatalog.IsCore(id)))
             {
                 int need = Math.Max(0, 2 - p.OwnedCount(id));
@@ -217,7 +217,7 @@ internal static partial class Program
             wildMatch.Start();
             Check(wildMatch.Game.PoolFormat == GenerationFormat.Wild, "Wild match runs with GenerationFormat.Wild pool");
             var matchPool = Cards.RandomPool(wildMatch.Game, PoolDestination.Hand);
-            Check(matchPool.All.Any(c => c.Id == "GVG_001") && !matchPool.All.Any(c => c.Id == "TOY_330"),
+            Check(matchPool.All.Any(c => c.Id == "GVG_001") && !matchPool.All.Any(c => c.Id == "BE_009"),
                 "Wild match random pool contains admitted Wild cards and excludes unadmitted ones");
 
             var ranked = p.Begin("custom:" + wildDeckId, "priest", 42, null, null, null, CasualRules.WildRanked);

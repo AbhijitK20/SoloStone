@@ -1168,6 +1168,10 @@ public sealed class NativeMatch
     private static bool AllPremium(Controller owner, Dictionary<int, int> premiums) => owner.DeckZone.Count > 0
         && owner.DeckZone.All(card => premiums.TryGetValue(card.Id, out int premium) && premium > 0);
 
+    private static string PremiumLookupCardId(EngineCard card) =>
+        card != null && SabberStoneCore.Actions.GeneratedDefinitionRules.IsZilliaxComposed(card)
+            ? SabberStoneCore.Actions.DeckbuildingRules.Zilliax : card?.Id;
+
     private EngineGame CreateOpeningGame(GameConfig config, Dictionary<int, int> premiums, out (int EntityId, string CardId) startingPower)
     {
         var game = new EngineGame(config);
@@ -1202,7 +1206,7 @@ public sealed class NativeMatch
                 .ToDictionary(group => group.Key, group => new Queue<int>(group.Select(card => card.Premium)), StringComparer.Ordinal);
             // Game constructs original deck entities before StartGame shuffles or runs effects.
             foreach (var card in game.Player1.DeckZone.ToArray())
-                if (byCard.TryGetValue(card.Card.Id, out var copies) && copies.Count > 0
+                if (byCard.TryGetValue(PremiumLookupCardId(card.Card), out var copies) && copies.Count > 0
                     && copies.Dequeue() is int premium && premium != 0)
                     premiums.Add(card.Id, premium);
         }
@@ -1213,7 +1217,7 @@ public sealed class NativeMatch
             {
                 var deck = game.Player2.DeckZone.ToArray();
                 int[] assigned = NpcPremiums.Assign(seat.NpcId, seat.DeckId, seat.StarIndex, seat.PersonalityId,
-                    deck.Select(card => card.Card.Id).ToArray(), id => ResolvePremium(2, LookupCard(id)));
+                    deck.Select(card => PremiumLookupCardId(card.Card)).ToArray(), id => ResolvePremium(2, LookupCard(id)));
                 for (int i = 0; i < deck.Length; i++)
                     if (assigned[i] != 0) premiums.Add(deck[i].Id, assigned[i]);
             }
@@ -8630,6 +8634,16 @@ public sealed class NativeMatch
                     new NativeTag { Name = (int)GameTag.COST, Value = beast.Cost },
                     new NativeTag { Name = (int)GameTag.ATK, Value = beast.Attack },
                     new NativeTag { Name = (int)GameTag.HEALTH, Value = beast.Health } }
+                // Zilliax Deluxe 3000 (and its cosmetic portraits TOY_330t5..t12) store 0/0/0 and hidden-number flags in DBF.
+                : !hidden && SabberStoneCore.Actions.DeckbuildingRules.IsZilliaxCard(name)
+                    && SabberStoneCore.Actions.GeneratedDefinitionRules.ZombeastStats(entity.Tags) is { } zilliax
+                ? new List<NativeTag> {
+                    new NativeTag { Name = (int)GameTag.COST, Value = zilliax.Cost },
+                    new NativeTag { Name = (int)GameTag.ATK, Value = zilliax.Attack },
+                    new NativeTag { Name = (int)GameTag.HEALTH, Value = zilliax.Health },
+                    new NativeTag { Name = (int)GameTag.HIDE_COST, Value = 0 },
+                    new NativeTag { Name = 3471, Value = 0 },
+                    new NativeTag { Name = 3472, Value = 0 } }
                 // A guess shows the printed cost of each printing. The client may have a different
                 // baseline for legacy cards, which would otherwise color an unmodified offer red or green.
                 : handGuessOffer
