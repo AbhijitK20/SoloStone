@@ -231,11 +231,22 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             if (win.WindowEmpty) return Array.Empty<SpellCastFact>();
             var q = entity.Game.HistoryFacts.Query;
             int owner = entity.Controller.Id;
+            var startedIds = new HashSet<long>();
+            foreach (var f in q.Casts(win))
+            {
+                if (f.ControllerId == owner
+                    && f.EntityId != entity.Id
+                    && f.CasterKind == HistoryCastKind.Player
+                    && f.Outcome == HistoryCastOutcome.Started)
+                    startedIds.Add(f.CastId);
+            }
+            if (startedIds.Count == 0) return Array.Empty<SpellCastFact>();
             return q.Casts(win).Where(f =>
                 f.ControllerId == owner
                 && f.EntityId != entity.Id
                 && f.CasterKind == HistoryCastKind.Player
                 && f.Outcome == HistoryCastOutcome.Completed
+                && startedIds.Contains(f.CastId)
                 && (!school.HasValue || f.SpellSchool == (int)school.Value)).ToArray();
         }
 

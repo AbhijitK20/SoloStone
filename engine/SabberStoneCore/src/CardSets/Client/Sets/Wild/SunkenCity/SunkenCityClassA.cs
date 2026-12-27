@@ -101,9 +101,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     foreach (var cast in SpellsWhileHolding((IPlayable)s))
                     {
                         if (c.BoardZone.IsFull) return;
-                        int cost = cast.DefinitionKnown ? Math.Max(0, Math.Min(10, cast.Definition.ReadDefinition().Cost)) : 0;
+                        int cost = cast.DefinitionKnown ? cast.Definition.ReadDefinition().Cost : -1;
+                        if (cost < 0) continue;
                         var pool = RandomPool(g, c, s, x => x.Type == CardType.MINION && x.Cost == cost);
-                        if (pool.Count == 0) pool = RandomPool(g, c, s, x => x.Type == CardType.MINION);
+                        if (pool.Count == 0) continue;
                         var pick = Pick(g, pool);
                         if (pick != null) SummonCard(g, c, s, pick.Id);
                     }
@@ -155,13 +156,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
 
             // [TSC_070] Harpoon Gun (3) 3/2 weapon — After your hero attacks, Dredge. If it's a Beast, reduce its Cost by (2).
             R(r, 74755, "TSC_070", card => Triggered(card, TriggerType.AFTER_ATTACK, TriggerSource.HERO,
-                new CustomTask((g, c, s, t, k) =>
-                {
-                    var top = Pick(g, c.DeckZone.Take(3));
-                    if (top == null) return;
-                    c.DeckZone.PutOnTop(top);
-                    if (IsRace(top, Race.BEAST)) Effects.ReduceCost(2).ApplyTo(top);
-                })));
+                AfterAttackRules.Register(74755,
+                    DredgeRules.Choose(),
+                    DredgeRules.PutOnTop(),
+                    new CustomTask((g, c, s, t, k) =>
+                    {
+                        var chosen = ChosenDredgeEntity(g, k);
+                        if (chosen != null && IsRace(chosen, Race.BEAST))
+                            Effects.ReduceCost(2).ApplyTo(chosen);
+                    }))));
 
             // [TSC_071] Twinbow Terrorcoil (4) 4/4 — Battlecry: If you've cast a spell while holding this, your next spell casts twice.
             R(r, 74881, "TSC_071", card =>
@@ -500,7 +503,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 {
                     if (!(t is Minion m)) return;
                     m.Silence();
-                    SplitDamage(g, c, s, () => EnemyMinions(c), Math.Max(0, m.AttackDamage), true);
+                    int baseDmg = Math.Max(0, m.AttackDamage);
+                    int total = SpellDamageRules.Amount((IPlayable)s, baseDmg);
+                    SplitDamage(g, c, s, () => EnemyMinions(c), total, isSpell: false);
                 }));
             });
 

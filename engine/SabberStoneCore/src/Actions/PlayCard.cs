@@ -447,6 +447,11 @@ namespace SabberStoneCore.Actions
                     if (HeraldRules.SoldierFactor(minion) > 1)
                         minion.SetCostValue(HeraldRules.TierCost(minion), persistent: false);
                 }
+                if (playedFromHand && CardSets.Client.Sets.Wild.SunkenCity.TryCounterPlayedMinion(c, minion))
+                {
+                    c.GraveyardZone.Add(minion);
+                    return true;
+                }
                 if (playedFromHand) HodirRules.BeforeMinionPlay(c,minion);
                 if (magneticHost != null)
                 {
@@ -476,13 +481,6 @@ namespace SabberStoneCore.Actions
 					game.TriggerManager.OnPlayMinionTrigger(minion);
 					OnPlayTrigger.Invoke(game, minion);
 				}
-
-                if (playedFromHand && CardSets.Client.Sets.Wild.SunkenCity.TryCounterPlayedMinion(c, minion))
-                {
-                    c.BoardZone.Remove(minion);
-                    c.GraveyardZone.Add(minion);
-                    return true;
-                }
 
                 if (magneticHost != null)
                 {

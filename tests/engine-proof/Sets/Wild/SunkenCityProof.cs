@@ -64,6 +64,7 @@ internal static class SunkenCityProof
         TestQueenAzsharaAndHooktusk();
         TestEmergencyManeuversAndHolyMakiRoll();
         TestMiscPlayAndSnapshotRoundTrip();
+        TestAstraReviewRegressions();
         Console.WriteLine($"PASS wild-sunken ({AllImplementedCollectible.Length} collectible cards verified)");
     }
 
@@ -721,6 +722,133 @@ internal static class SunkenCityProof
         byte[] snap = g.SaveSnapshot();
         var loaded = Game.LoadSnapshot(snap);
         Check(loaded.Player1.BoardZone.Count + loaded.Player2.BoardZone.Count == g.Player1.BoardZone.Count + g.Player2.BoardZone.Count, "Snapshot round-trip preserves Sunken City state");
+    }
+
+    private static void TestAstraReviewRegressions()
+    {
+        // 1. Okani counters Colossal (Nellie TSC_660 / Ozumat TID_711) before board entry & appendages.
+        var g = NewGame();
+        Check(Play(g.Player1, Hand(g.Player1, "TSC_032")), "Astra#1 Okani plays");
+        Check(PickChoiceByCardId(g.Player1, "TSC_032t"), "Astra#1 Okani picks minion counter");
+        g.CurrentPlayer = g.Player2;
+        Play(g.Player2, Hand(g.Player2, "TID_711")); // Ozumat (Colossal +6)
+        Check(g.Player2.BoardZone.Count == 0,
+            $"Astra#1 countered Colossal leaves zero body or appendages (got {g.Player2.BoardZone.Count})");
+
+        // 2. Okani counters Magnetic attachment without ZoneException.
+        g = NewGame();
+        Check(Play(g.Player1, Hand(g.Player1, "TSC_032")), "Astra#2 Okani plays");
+        Check(PickChoiceByCardId(g.Player1, "TSC_032t"), "Astra#2 Okani picks minion counter");
+        g.CurrentPlayer = g.Player2;
+        var host = Board(g.Player2, "TSC_646t"); // 2/1 Mechafish (Mech)
+        int baseAtk = host.AttackDamage;
+        int baseHp = host.BaseHealth;
+        var magCard = Cards.All.First(c => c.Type == CardType.MINION && c.Modular && c.Cost <= 6);
+        var mag = Hand(g.Player2, magCard.Id);
+        g.Player2.BaseMana = 10; g.Player2.UsedMana = 0;
+        Generic.PlayCard(g.Player2, mag, host, host.ZonePosition, 0, skipPrePhase: true);
+        g.DeathProcessingAndAuraUpdate();
+        Check(host.AttackDamage == baseAtk && host.BaseHealth == baseHp && mag.Zone == g.Player2.GraveyardZone,
+            $"Astra#2 countered Magnetic ({magCard.Id}) does not attach, leaves host untouched, goes to graveyard without ZoneException");
+
+        // 3. Spell drawing Sivara (TSC_087) / Azshara (TSC_641) does NOT count toward the newly drawn Naga.
+        g = NewGame(d1: Enumerable.Repeat("CS2_182", 10));
+        Entity.FromCard(g.Player1, Cards.FromId("TSC_087"), null, g.Player1.DeckZone); // top card
+        Play(g.Player1, Hand(g.Player1, "CS2_023")); // Arcane Intellect draws Sivara!
+        var drawnSivara = g.Player1.HandZone.FirstOrDefault(c => c.Card.Id == "TSC_087");
+        Check(drawnSivara != null, "Astra#3 Arcane Intellect drew Sivara");
+        // Cast 2 spells after drawing Sivara (total 2 while held, 3 if CS2_023 wrongly counted).
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero);
+        Play(g.Player1, Hand(g.Player1, "CS2_024"), g.Player2.Hero);
+        Check(!PoweredUp.IsMet(drawnSivara),
+            "Astra#3 spell that drew Sivara must NOT count (2 post-draw spells != 3)");
+        // A 3rd post-draw spell DOES ready Sivara and Sivara returns only the 3 post-draw spells.
+        Play(g.Player1, Hand(g.Player1, "CS2_029"), g.Player2.Hero);
+        Check(PoweredUp.IsMet(drawnSivara), "Astra#3 3 post-draw spells ready Sivara");
+        Check(Play(g.Player1, drawnSivara), "Astra#3 Sivara plays");
+        Check(g.Player1.HandZone.Any(c => c.Card.Id == "TID_001")
+            && g.Player1.HandZone.Any(c => c.Card.Id == "CS2_024")
+            && g.Player1.HandZone.Any(c => c.Card.Id == "CS2_029")
+            && !g.Player1.HandZone.Any(c => c.Card.Id == "CS2_023"),
+            "Astra#3 Sivara returns only the 3 spells cast while held (not the drawing CS2_023)");
+
+        // 4. Harpoon Gun (TSC_070) opens player Dredge choice and discounts ONLY selected Beast.
+        g = NewGame(p1: CardClass.HUNTER, d1: Enumerable.Repeat("CS2_182", 10));
+        while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
+        var beast1 = Entity.FromCard(g.Player1, Cards.FromId("CS2_120"), null, g.Player1.DeckZone); // River Crocolisk (Beast, 2)
+        var nonBeast = Entity.FromCard(g.Player1, Cards.FromId("CS2_182"), null, g.Player1.DeckZone); // Yeti (4)
+        var beast2 = Entity.FromCard(g.Player1, Cards.FromId("CS2_119"), null, g.Player1.DeckZone); // Oasis Snapjaw (Beast, 4)
+        for (int i = 0; i < 4; i++) Entity.FromCard(g.Player1, Cards.FromId("CS2_182"), null, g.Player1.DeckZone);
+        Play(g.Player1, Hand(g.Player1, "TSC_070")); // equip Harpoon Gun (3/2)
+        g.Player1.Hero.AttackDamage = 3;
+        Generic.ForcedAttack(g.Player1, g.Player1.Hero, g.Player2.Hero);
+        Check(g.GetPendingDecisions().Count == 1, "Astra#4 Harpoon Gun opens player Dredge decision");
+        Check(PickChoiceByCardId(g.Player1, "CS2_119"), "Astra#4 player picks Oasis Snapjaw (CS2_119)");
+        Check(beast2.Zone == g.Player1.DeckZone && g.Player1.DeckZone.Last() == beast2 && beast2.Cost == 2,
+            $"Astra#4 selected Beast put on top and discounted by 2 (cost={beast2.Cost})");
+        Check(beast1.Cost == 2, $"Astra#4 unselected Beast NOT discounted (cost={beast1.Cost})");
+
+        // 5. Ring of Tides (TSC_641ta) preserves shifting via TSC_641tae across 2+ spells until played.
+        g = NewGame();
+        var ring = Hand(g.Player1, "TSC_641ta");
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero); // spell #1
+        Check(ring.Card.Id == "TID_001" && ring.Cost == 1,
+            $"Astra#5 Ring transforms on spell #1 (id={ring.Card.Id}, cost={ring.Cost})");
+        Check(ring.AppliedEnchantments?.Any(e => e.Card.Id == "TSC_641tae") == true,
+            "Astra#5 Ring retains TSC_641tae after spell #1");
+        Play(g.Player1, Hand(g.Player1, "CS2_029"), g.Player2.Hero); // spell #2
+        Check(ring.Card.Id == "CS2_029" && ring.Cost == 1,
+            $"Astra#5 Ring transforms AGAIN on spell #2 (id={ring.Card.Id}, cost={ring.Cost})");
+        Play(g.Player1, Hand(g.Player1, "CS2_024"), g.Player2.Hero); // spell #3
+        Check(ring.Card.Id == "CS2_024" && ring.Cost == 1,
+            $"Astra#5 Ring transforms on spell #3 (id={ring.Card.Id}, cost={ring.Cost})");
+        int oppHp = g.Player2.Hero.Health;
+        Check(Play(g.Player1, ring, g.Player2.Hero), "Astra#5 final Ring copy plays");
+        Check(g.Player2.Hero.Health == oppHp - 3, "Astra#5 played Ring casts final copied spell (Frostbolt)");
+
+        // 6. Hedra the Heretic (TSC_658) does NOT clamp >10 Cost or substitute arbitrary minions.
+        g = NewGame();
+        var hedra = Hand(g.Player1, "TSC_658");
+        var highSpell = Entity.FromCard(g.Player1, Cards.FromId("TSC_061"), null, g.Player1.HandZone); // 10-mana; test >10 with Molten/custom cost check
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero); // 1-mana spell (valid pool)
+        // Record a >10 cost spell? Use CS2_029? Check with real >10 cost spell: Pyroblast=10, Naga Giant minion, check >10 spell if in Cards.All
+        var over10 = Cards.All.FirstOrDefault(c => c.Type == CardType.SPELL && c.Cost > 10 && c.Collectible);
+        if (over10 != null)
+        {
+            var ov = Entity.FromCard(g.Player1, over10, null, g.Player1.HandZone);
+            // Make it playable for free in test so Cast completes cleanly
+            SabberStoneCore.Enchants.Effects.SetCost(0).ApplyTo(ov);
+            Play(g.Player1, ov, g.Player2.Hero);
+            Check(Play(g.Player1, hedra), "Astra#6 Hedra plays with 1-mana + >10-mana spells");
+            int nonHedra = g.Player1.BoardZone.Count(m => m.Card.Id != "TSC_658");
+            Check(nonHedra == 1, $"Astra#6 Hedra skips >10-cost spell with empty pool (summoned={nonHedra})");
+        }
+        else
+        {
+            Check(Play(g.Player1, hedra), "Astra#6 Hedra plays");
+        }
+
+        // 7. Whispers of the Deep (TSC_211) scales Spell Damage ONCE, not per 1-damage hit.
+        g = NewGame();
+        var caster = Board(g.Player1, "TSC_053"); // Spell Damage +1
+        var friendly = Board(g.Player1, "CS2_182"); // 4/5 Yeti
+        var enemyBig = Board(g.Player2, "CS2_200"); // 6/7 Ogre
+        g.DeathProcessingAndAuraUpdate();
+        Check(Play(g.Player1, Hand(g.Player1, "TSC_211"), friendly), "Astra#7 Whispers plays with SD+1");
+        // Should deal 4 + 1 = 5 damage (NOT 4 * 2 = 8)!
+        Check(enemyBig.Damage == 5,
+            $"Astra#7 Whispers with SD+1 deals 4+1=5 total damage, not per-hit (got {enemyBig.Damage})");
+
+        g = NewGame();
+        Board(g.Player1, "TSC_053"); // SD +1
+        Board(g.Player1, "TSC_053"); // SD +1 (total SD +2)
+        friendly = Board(g.Player1, "CS2_182"); // 4/5 Yeti
+        enemyBig = Board(g.Player2, "CS2_200"); // 6/7 Ogre
+        g.DeathProcessingAndAuraUpdate();
+        Check(Play(g.Player1, Hand(g.Player1, "TSC_211"), friendly), "Astra#7 Whispers plays with SD+2");
+        // Should deal 4 + 2 = 6 damage (NOT 4 * 3 = 12)!
+        Check(enemyBig.Damage == 6,
+            $"Astra#7 Whispers with SD+2 deals 4+2=6 total damage, not per-hit (got {enemyBig.Damage})");
     }
 
     private static void EndTurn(Game g)

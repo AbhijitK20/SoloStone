@@ -240,11 +240,28 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 73732, "TSC_641ta", card => Triggered(card, TriggerType.AFTER_CAST, TriggerSource.FRIENDLY,
                 new CustomTask((g, c, s, t, k) =>
                 {
-                    if (!(s is IPlayable ring) || ring.Zone != c.HandZone || !(t is Spell sp) || sp.Id == ring.Id) return;
+                    if (!(s is IPlayable ring) || ring.Zone != c.HandZone) return;
+                    var sp = (g.CurrentEventData?.EventSource ?? t) as Spell;
+                    if (sp == null || sp.Id == ring.Id) return;
                     var replaced = Generic.ChangeEntityBlock(c, ring, sp.Card, true);
-                    if (replaced != null) Effects.SetCost(1).ApplyTo(replaced);
+                    if (replaced != null)
+                    {
+                        Effects.SetCost(1).ApplyTo(replaced);
+                        if (replaced.AppliedEnchantments?.Any(e => e.Card.Id == "TSC_641tae") != true)
+                            Buff(g, replaced, replaced, "TSC_641tae");
+                    }
                 }),
                 activation: TriggerActivation.HAND));
+            R(r, 73803, "TSC_641tae", card => Triggered(card, TriggerType.AFTER_CAST, TriggerSource.FRIENDLY,
+                new CustomTask((g, c, s, t, k) =>
+                {
+                    if (!(s is Enchantment ench) || !(ench.Target is IPlayable ring)) return;
+                    if (ring.Zone != c.HandZone) { ench.Remove(); return; }
+                    var sp = (g.CurrentEventData?.EventSource ?? t) as Spell;
+                    if (sp == null || sp.Id == ring.Id) return;
+                    var replaced = Generic.ChangeEntityBlock(c, ring, sp.Card, true);
+                    if (replaced != null) Effects.SetCost(1).ApplyTo(replaced);
+                })));
             R(r, 73734, "TSC_641tb", card => Power(card, new CustomTask((g, c, s, t, k) =>
             {
                 var given = Give(c, s, Pick(g, ColossalPool(g, c, s)));
