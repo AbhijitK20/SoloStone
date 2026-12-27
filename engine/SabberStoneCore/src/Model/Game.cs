@@ -595,6 +595,7 @@ namespace SabberStoneCore.Model
 
         internal bool ResolvingPlayerAction => _snapshotOperationDepth != 0;
         [NonSerialized] private bool _interruptedAction;
+        [NonSerialized] internal HashSet<int> FiringSecrets;
 
         public bool Process(PlayerTask gameTask)
         {
