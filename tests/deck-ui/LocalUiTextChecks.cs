@@ -49,11 +49,13 @@ internal static class LocalUiTextChecks
             check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "报告问题",
                 "Chinese game menu entries");
             check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出日志"
+                && NativeReportText.BusyHeader == "正在导出日志" && NativeReportText.BusyBody.Contains("Discord")
                 && NativeReportText.ReadyHeader == "报告已就绪",
                 "Chinese report dialog header and button");
             check(NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("资源管理器")
-                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("路径已复制")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("剪贴板")
                 && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("文件选择器")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("文件位置：")
                 && NativeReportText.ExportedReady("/tmp/r.zip", true, false, true).Contains("访达")
                 && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("文件管理器")
                 && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("未能自动复制"),
@@ -153,16 +155,25 @@ internal static class LocalUiTextChecks
                 key + " includes invite and #bug-reports");
         }
         check(english["menu.report-issue"] == "Report Bug" && english["report.title"] == "REPORT A BUG"
+            && english["report.busy.title"] == "EXPORTING LOGS" && NativeReportText.BusyHeader == "EXPORTING LOGS"
+            && english["report.busy.body"] == NativeReportText.BusyBody
             && english["report.ready.title"] == "REPORT READY" && NativeReportText.ReadyHeader == "REPORT READY"
             && english["report.export"] == "EXPORT LOGS", "English report labels match");
+        string[] busyLines = NativeReportText.BusyBody.Split('\n');
+        check(NativeReportText.BusyBody.Length <= 720 && busyLines.Length <= 14 && busyLines.All(line => line.Length <= 120),
+            "report.busy.body fits the 1280x720 popup budget");
         check(NativeReportText.BugReportsAppUrl.StartsWith("discord://discord.com/channels/", StringComparison.Ordinal)
             && NativeReportText.BugReportsWebUrl.StartsWith("https://discord.com/channels/", StringComparison.Ordinal)
             && NativeReportText.DiscordEnabled, "report Discord URLs point to #bug-reports channel");
-        check(NativeReportText.IsPopupId(NativeReportText.PopupId) && NativeReportText.IsPopupId(NativeReportText.ResultPopupId)
+        check(NativeReportText.IsPopupId(NativeReportText.PopupId) && NativeReportText.IsPopupId(NativeReportText.BusyPopupId)
+            && NativeReportText.IsPopupId(NativeReportText.ResultPopupId)
             && !NativeReportText.IsPopupId(NativeHelpText.PopupId), "report popup ids");
         check(NativeReportText.DialogButtonId(NativeReportText.PopupId, "confirm") == NativeReportText.ExportId
             && NativeReportText.DialogButtonId(NativeReportText.PopupId, "cancel") == NativeReportText.CloseId
             && NativeReportText.DialogButtonId(NativeReportText.PopupId, "okay") == null
+            && NativeReportText.DialogButtonId(NativeReportText.BusyPopupId, "confirm") == null
+            && NativeReportText.DialogButtonId(NativeReportText.BusyPopupId, "cancel") == null
+            && NativeReportText.DialogButtonId(NativeReportText.BusyPopupId, "okay") == null
             && NativeReportText.DialogButtonId(NativeReportText.ResultPopupId, "okay") == NativeReportText.ResultOkId
             && NativeReportText.DialogButtonId(NativeReportText.ResultPopupId, "cancel") == NativeReportText.ResultOkId
             && NativeReportText.DialogButtonId(NativeHelpText.PopupId, "confirm") == null, "report dialog button id mapping");
@@ -178,10 +189,24 @@ internal static class LocalUiTextChecks
         check(!NativeReportText.DryRun(0), "DryRun cleared after TestRelease");
         check(NativeReportText.WrapPath(new string('a', 100)).Split('\n').Select(s => s.Length).SequenceEqual(new[] { 48, 48, 4 }),
             "WrapPath wraps at 48 chars");
+        const string sampleWinPath = @"D:\Games\Installed\SoloStone\AppData\reports\bug-reports\SoloStone-report-SR-20261227-201806-nomatch-56fb.zip";
+        string wrappedSample = NativeReportText.WrapPath(sampleWinPath);
+        string[] sampleLines = wrappedSample.Split('\n');
+        check(sampleLines.All(line => line.Length <= 48)
+            && string.Concat(sampleLines) == sampleWinPath
+            && sampleLines.Take(sampleLines.Length - 1).All(line => line.EndsWith("\\") || line.EndsWith("/") || line.EndsWith("-"))
+            && !wrappedSample.Contains("report\ns"),
+            "WrapPath breaks cleanly after path separators or dashes");
+        string deepUnixPath = string.Concat(Enumerable.Repeat("/" + new string('d', 25), 11)) + "/report.zip";
+        string deepReady = NativeReportText.ExportedReady(deepUnixPath, false, true, true);
+        string[] deepLines = deepReady.Split('\n');
+        check(deepLines.Length <= 14 && deepLines.All(line => line.Length <= 120) && string.Concat(NativeReportText.WrapPath(deepUnixPath).Split('\n')) == deepUnixPath,
+            "WrapPath falls back to fixed width on deeply nested paths to stay within 14 lines");
         check(NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Explorer")
             && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Tried to open")
-            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("copied")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("already copied to clipboard")
             && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("file picker")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Saved at:")
             && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("C:\\r.zip")
             && NativeReportText.ExportedReady("/tmp/r.zip", true, false, true).Contains("Finder")
             && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("your file manager")

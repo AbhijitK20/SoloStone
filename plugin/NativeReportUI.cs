@@ -15,6 +15,7 @@ internal static class NativeReportUI
 {
     internal const string RowName = "SoloStoneReportIssue";
     private const float RevealDelaySeconds = 0.35f;
+    private const float BusyTimeoutSeconds = 12f;
     private static ManualLogSource log;
     private static OfflineLaunchContext launch;
     private static UIBButton menuButton;
@@ -22,8 +23,9 @@ internal static class NativeReportUI
     private static volatile DiscordCompletion discordCompleted;
     private static volatile RevealCompletion revealCompleted;
     private static bool dialogOpen, exporting, exportDryRun, exportOpensBrowser, discordOpened, pendingRevealWine;
-    private static float pendingRevealAt = -1f;
-    private static string pendingRevealPath, pendingRevealReportId;
+    private static float pendingRevealAt = -1f, busyShownAt = -1f;
+    private static string pendingRevealPath, pendingRevealReportId, busyReportId;
+    private static AlertPopup busyPopup;
     private static ButtonListMenuDef fittedMenu;
     private static Vector3 nativePosition, nativeScale;
     private static ReportRedaction redaction;
@@ -143,6 +145,7 @@ internal static class NativeReportUI
         if (exporting) return;
         DialogManager dialogs = DialogManager.Get();
         if (dialogs == null) return;
+        DismissBusyPopup();
         matchId = ClientBridge.DiagnosticMatchId ?? LocalLadder.MatchId;
         heroPowerInput = CaptureHeroPowerInput();
         reportId = NativeReportText.ReportId(DateTime.UtcNow, matchId);
@@ -168,6 +171,7 @@ internal static class NativeReportUI
         // Snapshot dry-run / browser gating synchronously inside the native release callback so TestRelease applies to async completion.
         exportDryRun = NativeReportText.DryRun(launch.LaneId);
         exportOpensBrowser = !exportDryRun && NativeHelpText.OpensBrowser(launch.LaneId);
+        if (!exportDryRun) ShowBusyPopup(reportId);
         try { BeginExport(); }
         catch (Exception failure)
         {
@@ -177,8 +181,62 @@ internal static class NativeReportUI
             ShowResultPopup(NativeReportText.ExportError(error));
         }
     });
+    private static void ShowBusyPopup(string activeId)
+    {
+        try
+        {
+            DialogManager dialogs = DialogManager.Get();
+            if (dialogs == null) return;
+            busyReportId = activeId;
+            busyShownAt = Time.realtimeSinceStartup;
+            if (!dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
+                m_id = NativeReportText.BusyPopupId,
+                m_headerText = NativeReportText.BusyHeader,
+                m_text = NativeReportText.BusyBody,
+                m_showAlertIcon = false,
+                m_iconSet = AlertPopup.PopupInfo.IconSet.None,
+                m_responseDisplay = AlertPopup.ResponseDisplay.NONE,
+                m_keyboardEscIsCancel = false
+            }, (dialog, _) => {
+                if (busyReportId != activeId) return false;
+                busyPopup = dialog as AlertPopup;
+                return true;
+            }))
+            {
+                busyReportId = null;
+                busyShownAt = -1f;
+            }
+        }
+        catch (Exception failure)
+        {
+            busyReportId = null;
+            busyShownAt = -1f;
+            Failed(failure);
+        }
+    }
+    private static void DismissBusyPopup()
+    {
+        busyReportId = null;
+        busyShownAt = -1f;
+        if (busyPopup == null)
+        {
+            DialogManager dialogs = DialogManager.Get();
+            var current = dialogs == null ? null : AccessTools.Field(typeof(DialogManager), "m_currentDialog")?.GetValue(dialogs) as AlertPopup;
+            if (current != null && current.GetInfo()?.m_id == NativeReportText.BusyPopupId)
+                busyPopup = current;
+        }
+        if (busyPopup == null) return;
+        try
+        {
+            if (busyPopup.GetInfo()?.m_id == NativeReportText.BusyPopupId)
+                busyPopup.Hide();
+            busyPopup = null;
+        }
+        catch (Exception failure) { Failed(failure); }
+    }
     private static void ShowResultPopup(string message, string header = null)
     {
+        DismissBusyPopup();
         DialogManager dialogs = DialogManager.Get();
         if (dialogs == null) return;
         dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
@@ -282,6 +340,9 @@ internal static class NativeReportUI
     }
     // Before ClientBridge.Update, so a stalled bridge never owns completion delivery.
     internal static void Update() => Guard(() => {
+        if ((busyReportId != null && Time.realtimeSinceStartup - busyShownAt >= BusyTimeoutSeconds)
+            || (busyReportId == null && busyPopup != null))
+            DismissBusyPopup();
         var done = completed;
         if (done != null)
         {
@@ -343,6 +404,7 @@ internal static class NativeReportUI
     {
         if (dryRun)
         {
+            DismissBusyPopup();
             revealMode = "dry-run";
             log?.LogInfo("REPORT_ISSUE dry-run reveal " + zipPath);
         }

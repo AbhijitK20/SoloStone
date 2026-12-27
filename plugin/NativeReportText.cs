@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 internal static class NativeReportText
 {
     internal const string PopupId = "LOCAL_SOLOSTONE_REPORT";
+    internal const string BusyPopupId = "LOCAL_SOLOSTONE_REPORT_BUSY";
     internal const string ResultPopupId = "LOCAL_SOLOSTONE_REPORT_RESULT";
     internal const string MenuId = "menu.report-issue", ExportId = "report.export", CloseId = "report.close", ResultOkId = "report.result.ok";
 
@@ -14,6 +15,8 @@ internal static class NativeReportText
 
     internal static string MenuLabel => LocalUiText.Get("menu.report-issue", "Report Bug");
     internal static string Header => LocalUiText.Get("report.title", "REPORT A BUG");
+    internal static string BusyHeader => LocalUiText.Get("report.busy.title", "EXPORTING LOGS");
+    internal static string BusyBody => LocalUiText.Get("report.busy.body", "Saving your log zip (personal info removed)\nand opening Discord...");
     internal static string ReadyHeader => LocalUiText.Get("report.ready.title", "REPORT READY");
     internal static string ExportLabel => LocalUiText.Get("report.export", "EXPORT LOGS");
 
@@ -54,19 +57,19 @@ internal static class NativeReportText
         string app = FileManagerName(isMacOs, isWine);
         string wrapped = WrapPath(path);
         return copied
-            ? LocalUiText.Format("report.exported.ready", "Log zip saved and path copied.\nTried to open Discord and {0}.\nIf they're behind the game, switch windows or paste the path in Discord's file picker:\n{1}", app, wrapped)
-            : LocalUiText.Format("report.exported.ready.manual", "Log zip saved (could not copy automatically).\nTried to open Discord and {0}.\nIf they're behind the game, switch windows or attach this file in #bug-reports:\n{1}", app, wrapped);
+            ? LocalUiText.Format("report.exported.ready", "Log zip saved (path already copied to clipboard).\nTried to open Discord and {0}.\nIf they're behind the game, switch windows, or press Paste in Discord's file picker.\n\nSaved at:\n{1}", app, wrapped)
+            : LocalUiText.Format("report.exported.ready.manual", "Log zip saved (could not copy path automatically).\nTried to open Discord and {0}.\nIf they're behind the game, switch windows or attach this file in #bug-reports.\n\nSaved at:\n{1}", app, wrapped);
     }
 
     internal static string ExportedFallback(string path, bool copied = true) =>
         copied
-            ? LocalUiText.Format("report.exported.fallback", "Log zip saved and path copied.\nAttach this file in #bug-reports on Discord:\n{0}", WrapPath(path))
-            : LocalUiText.Format("report.exported.manual", "Log zip saved (could not copy automatically).\nAttach this file in #bug-reports on Discord:\n{0}", WrapPath(path));
+            ? LocalUiText.Format("report.exported.fallback", "Log zip saved (path already copied to clipboard).\nPress Paste in Discord's file picker to attach it.\n\nSaved at:\n{0}", WrapPath(path))
+            : LocalUiText.Format("report.exported.manual", "Log zip saved (could not copy path automatically).\nAttach this file in #bug-reports on Discord.\n\nSaved at:\n{0}", WrapPath(path));
 
     internal static string ExportError(string message) =>
         LocalUiText.Format("report.error", "Export failed: {0}", message);
 
-    internal static bool IsPopupId(string id) => id == PopupId || id == ResultPopupId;
+    internal static bool IsPopupId(string id) => id == PopupId || id == BusyPopupId || id == ResultPopupId;
 
     internal static string DialogButtonId(string popupId, string button) =>
         popupId == PopupId ? (button == "confirm" ? ExportId : button == "cancel" ? CloseId : null)
@@ -103,8 +106,34 @@ internal static class NativeReportText
     internal static string WrapPath(string path)
     {
         path = path ?? "";
+        const int width = 48, maxPreferredLines = 7;
         var lines = new System.Collections.Generic.List<string>();
-        for (int start = 0; start < path.Length; start += 48) lines.Add(path.Substring(start, Math.Min(48, path.Length - start)));
+        int start = 0;
+        while (start < path.Length)
+        {
+            int remaining = path.Length - start;
+            if (remaining <= width)
+            {
+                lines.Add(path.Substring(start));
+                break;
+            }
+            int end = start + width;
+            int cut = -1;
+            for (int i = end - 1; i >= start + width / 3; i--)
+            {
+                char c = path[i];
+                if (c == '\\' || c == '/' || c == '-') { cut = i + 1; break; }
+            }
+            if (cut <= start) cut = end;
+            lines.Add(path.Substring(start, cut - start));
+            start = cut;
+        }
+        if (lines.Count > maxPreferredLines)
+        {
+            lines.Clear();
+            for (int i = 0; i < path.Length; i += width)
+                lines.Add(path.Substring(i, Math.Min(width, path.Length - i)));
+        }
         return string.Join("\n", lines);
     }
 
