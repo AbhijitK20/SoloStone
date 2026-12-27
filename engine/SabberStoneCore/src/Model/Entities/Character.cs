@@ -560,6 +560,11 @@ namespace SabberStoneCore.Model.Entities
 				game.TaskQueue.Enqueue(task, keywordSource.Controller, keywordSource, null);
 			}
 
+            bool poisonOnlyFatal = poisonSource != null && (amount < healthBefore || Health > 0);
+            if (fatalCandidate)
+                Actions.HonorableKillRules.OnDamageResolved(source, this, healthBefore, amount, combat, healthReplaced, poisonOnlyFatal, fatigue, corpseHit);
+            Actions.FrenzyRules.OnDamageSurvived(minion, source, dealt);
+
 			game.ProcessTasks();
 			game.TaskQueue.EndEvent();
 			game.CurrentEventData = temp;

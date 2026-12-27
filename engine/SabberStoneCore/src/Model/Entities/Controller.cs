@@ -619,9 +619,11 @@ namespace SabberStoneCore.Model.Entities
                         return;
                     }
                     bool chooseBoth = playable.ChooseOne && Actions.Generic.UsesChooseBoth(playable);
-                    Character[] targets = chooseBoth
-                        ? playable.ValidPlayTargets.Cast<Character>().ToArray()
-                        : GetTargets(card, playable.Card.Type);
+                    Character[] targets = Actions.PoweredAim.Dropped(playable)
+                        ? null
+                        : chooseBoth
+                            ? playable.ValidPlayTargets.Cast<Character>().ToArray()
+                            : GetTargets(card, playable.Card.Type);
                     if (targets != null && card.SourceTargetingPredicate != null)
                     {
                         var source = playable;

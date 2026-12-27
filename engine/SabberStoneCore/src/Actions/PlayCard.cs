@@ -94,6 +94,14 @@ namespace SabberStoneCore.Actions
 				// remove from hand zone
 				PayloadRules.CapturePlay(source);
                 OutcastRules.Capture(source);
+                if (playedFromHand)
+                {
+                    StayInHandRules.Capture(source);
+                    PoweredAim.CapturePlay(source);
+                }
+                var miniaturizeForms = playedFromHand && (source is Minion || source is Weapon)
+                    ? MiniaturizeRules.FormsFor(source.Card.Id) : Array.Empty<string>();
+                int miniaturizeCreator = source.Id;
                 CardSets.Client.Sets.DragonSoulShattered.Capture(source);
 				if (!RemoveFromZone.Invoke(c, source))
                 {
@@ -161,6 +169,16 @@ namespace SabberStoneCore.Actions
 						break;
 				}
 
+                if (miniaturizeForms.Count > 0 && game.State != State.COMPLETE)
+                {
+                    // If a Battlecry Discover is pending, defer granting Mini/Giant until ResumeDecisionPlay
+                    // so the Mini/Giant does not take the hand slot needed by the Discover pick.
+                    if (HasDecisionPlay(c))
+                        c[MiniaturizeRules.PendingFormsTag] = source.Card.AssetId;
+                    else
+                        MiniaturizeRules.GiveForms(c, miniaturizeCreator, miniaturizeForms);
+                }
+
                 if (source is Spell && source.Power?.PowerTask is DecisionSpellTask) c[DecisionEcho] = 0;
                 if (HasDecisionPlay(c) || HasDecisionSpell(c))
                 {
@@ -177,6 +195,8 @@ namespace SabberStoneCore.Actions
         {
             PayloadRules.FinishPlay(c, source);
             OutcastRules.EndPrimary(source);
+            StayInHandRules.Finish(source);
+            PoweredAim.FinishPlay(source);
             source[RepeatRules.PlayedCost] = 0;
             var game = c.Game;
             bool history = game.History;
