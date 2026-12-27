@@ -260,11 +260,16 @@ internal static class SummonTimingProof
         var g = Fixture();
         var owner = seat == 1 ? g.Player1 : g.Player2;
         var summoner = enemy ? owner.Opponent : owner;
-        var source = Install(g, owner, card);
-        if (source == null) return (-1, -1, null);
-        g.DeathProcessingAndAuraUpdate();
-        int from = g.PowerHistory.Full.Count;
-        if (mode == Mode.Direct) Summon(summoner, candidate);
+        IEntity source;
+        int from;
+        if (mode == Mode.Direct)
+        {
+            source = Install(g, owner, card);
+            if (source == null) return (-1, -1, null);
+            g.DeathProcessingAndAuraUpdate();
+            from = g.PowerHistory.Full.Count;
+            Summon(summoner, candidate);
+        }
         else
         {
             var carriers = new List<Minion>();
@@ -280,6 +285,9 @@ internal static class SummonTimingProof
             foreach (var carrier in carriers.Take(mode == Mode.MassDeath ? 2 : 1))
                 if (mode == Mode.Reborn) carrier[GameTag.REBORN] = 1;
                 else new AddEnchantmentTask("CS2_038e", EntityType.TARGET).Process(g, summoner, carrier, carrier);
+            source = Install(g, owner, card);
+            if (source == null) return (-1, -1, null);
+            g.DeathProcessingAndAuraUpdate();
             if (source is Spell q && q.Card.IsQuest) q.QuestProgress = 0;
             from = g.PowerHistory.Full.Count;
             foreach (var carrier in carriers) carrier.ToBeDestroyed = true;
