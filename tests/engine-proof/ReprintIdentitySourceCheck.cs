@@ -37,6 +37,7 @@ internal static class ReprintIdentitySourceCheck
         ("Actions/QuestRules.cs", "c.Card.Id == pair.", "quest component pair by literal ids"),
         ("Actions/DeckbuildingRules.cs", "p.Card.Id == Beatrix", "literal id of one card with no reprint"),
         ("Actions/DeckbuildingRules.cs", "p.Card.Id == offer.Card.Id", "pairs one offered entity with its Underbelly slot; the offer is a slot's own card"),
+        ("Actions/DeckbuildingRules.cs", "Cards.FromId(id).Identity).Distinct()", "already identity keys"),
         ("Actions/RepeatRules.cs", "entity.Card.AssetId == owner[PowerTargetDefinition]", "witness of the exact definition a repeat recorded"),
         ("Actions/RepeatRules.cs", "entity.Card.AssetId != spell[TargetDefinition]", "witness of the exact definition a repeat recorded"),
         ("Actions/StartOfGameRules.cs", "NeverOpening.Contains(e.Card.AssetId)", "catalog of dbfs, a lookup by id"),
