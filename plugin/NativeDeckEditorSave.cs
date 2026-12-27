@@ -42,6 +42,7 @@ internal static partial class NativeUIProbe
             harmony.Patch(AccessTools.Method(typeof(DeckRule_SideboardSubset), hook.Item1)
                 ?? throw new MissingMethodException(nameof(DeckRule_SideboardSubset), hook.Item1),
                 prefix: new HarmonyMethod(typeof(NativeUIProbe), hook.Item2));
+        NativeZilliaxHistory.Initialize(harmony);
     }
 
     private static bool LocalSubsetOwner(SideboardDeck side, out string owner, out bool ignoresClassRule)
@@ -516,4 +517,73 @@ internal static partial class NativeUIProbe
         target.RandomPetUseFavorite = source.RandomPetUseFavorite;
     }
 
+}
+
+// Live 2026-12-27: ZilliaxDeckSideboardTray.Awake requests packet 708 (GetCustomizedCardHistoryRequest) and leaves
+// m_savedZilliaxResponse null offline; Hide() after GLUE_ZILLIAX_BUILD unconditionally dereferences
+// m_savedZilliaxResponse.Cards.Count (NullReferenceException), aborting base.Hide(). Serve an initialized in-session
+// response offline and record UpdateCustomizedCard updates locally.
+internal static class NativeZilliaxHistory
+{
+    private static readonly List<PegasusUtil.CustomizedCard> history = new List<PegasusUtil.CustomizedCard>();
+    private const int HistoryCap = 8;
+
+    internal static void Initialize(Harmony harmony)
+    {
+        harmony.Patch(AccessTools.Method(typeof(Network), nameof(Network.GetCustomizedCardHistoryRequest), new[] { typeof(uint) })
+            ?? throw new MissingMethodException(nameof(Network), nameof(Network.GetCustomizedCardHistoryRequest)),
+            prefix: new HarmonyMethod(typeof(NativeZilliaxHistory), nameof(OnHistoryRequest)));
+        harmony.Patch(AccessTools.Method(typeof(Network), nameof(Network.GetCustomizedCardHistoryResponse), Type.EmptyTypes)
+            ?? throw new MissingMethodException(nameof(Network), nameof(Network.GetCustomizedCardHistoryResponse)),
+            prefix: new HarmonyMethod(typeof(NativeZilliaxHistory), nameof(OnHistoryResponse)));
+        harmony.Patch(AccessTools.Method(typeof(Network), nameof(Network.UpdateCustomizedCard), new[] { typeof(PegasusUtil.CustomizedCard) })
+            ?? throw new MissingMethodException(nameof(Network), nameof(Network.UpdateCustomizedCard)),
+            prefix: new HarmonyMethod(typeof(NativeZilliaxHistory), nameof(OnUpdateCustomizedCard)));
+    }
+
+    private static bool OnHistoryRequest(uint __0)
+    {
+        if (!NativeUIProbe.Active) return true;
+        // ZilliaxDeckSideboardTray.Awake registers handler 708 immediately before sending this request.
+        Network.Get()?.FakeHandleType((int)PegasusUtil.GetCustomizedCardHistoryResponse.PacketID.ID);
+        return false;
+    }
+
+    private static bool OnHistoryResponse(ref PegasusUtil.GetCustomizedCardHistoryResponse __result)
+    {
+        if (!NativeUIProbe.Active) return true;
+        var response = new PegasusUtil.GetCustomizedCardHistoryResponse { Cards = new List<PegasusUtil.CustomizedCard>() };
+        foreach (var card in history)
+            response.Cards.Add(new PegasusUtil.CustomizedCard
+            {
+                ModuleCardId1 = card.ModuleCardId1,
+                ModuleCardId2 = card.ModuleCardId2,
+                PortraitCardId = card.PortraitCardId
+            });
+        __result = response;
+        return false;
+    }
+
+    private static bool OnUpdateCustomizedCard(PegasusUtil.CustomizedCard __0)
+    {
+        if (!NativeUIProbe.Active) return true;
+        if (__0 != null)
+        {
+            bool duplicate = history.Any(existing =>
+                existing.PortraitCardId == __0.PortraitCardId
+                && ((existing.ModuleCardId1 == __0.ModuleCardId1 && existing.ModuleCardId2 == __0.ModuleCardId2)
+                    || (existing.ModuleCardId1 == __0.ModuleCardId2 && existing.ModuleCardId2 == __0.ModuleCardId1)));
+            if (!duplicate)
+            {
+                if (history.Count >= HistoryCap) history.RemoveAt(history.Count - 1);
+                history.Insert(0, new PegasusUtil.CustomizedCard
+                {
+                    ModuleCardId1 = __0.ModuleCardId1,
+                    ModuleCardId2 = __0.ModuleCardId2,
+                    PortraitCardId = __0.PortraitCardId
+                });
+            }
+        }
+        return false;
+    }
 }
