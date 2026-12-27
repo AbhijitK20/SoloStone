@@ -36,6 +36,7 @@ if (args.Contains("--wrathspike-only")) { StandardSetsProof.Run(selectedProofs: 
 if (args.Contains("--scorching-winds-only")) { StandardSetsProof.Run(selectedProofs: new Action[] { ScorchingWindsProof.Run }); return; }
 if (args.Contains("--nefarian-only")) { NefarianRisesProof.Run(); return; }
 if (args.Contains("--league-revival-only")) { LeagueRevivalProof.Run(); return; }
+if (args.Contains("--blackrock-crash-only")) { BlackrockCrashProof.Run(); return; }
 if (args.Contains("--brawl-only")) { BrawlProof.Run(); return; }
 if (args.Contains("--classic-legacy-fixtures")) { WildSetsProof.RunClassic(); return; }
 if (args.Contains("--uldum")) { UldumProof.Run(); return; }
@@ -44,10 +45,16 @@ if (args.Contains("--wild-greatest-hits")) { WildGreatestHitsProof.Run(); return
 if (args.Contains("--stormwind-low-risk-only")) { StormwindLowRiskProof.Run(); return; }
 if (args.Contains("--barrens-ranked-only")) { BarrensRankedSpellsProof.Run(); return; }
 if (args.Contains("--black-temple")) { BlackTempleProof.Run(); return; }
+if (args.Contains("--duels-primitives")) { DuelsEnginePrimitivesProof.Run(); return; }
+if (args.Contains("--duels-heroes")) { DuelsHeroesProof.Run(); return; }
+if (args.Contains("--duels-treasures")) { DuelsTreasuresProof.Run(); return; }
+if (args.Contains("--duels-season1")) { DuelsSeason1Proof.Run(); return; }
+if (args.Contains("--darkmoon")) { DarkmoonFaireProof.Run(); return; }
 if (args.Contains("--dragons")) { DragonsProof.Run(); return; }
 if (args.Contains("--wild-quick-wins")) { WildQuickWinsProof.Run(); return; }
 if (args.Contains("--barrens-battlecries")) { BarrensBattlecriesProof.Run(); return; }
 if (args.Contains("--wild-nathria-low-risk")) { WildNathriaLowRiskProof.Run(); return; }
+if (args.Contains("--wild-sc-only")) { StarcraftNonStarshipProof.Run(); return; }
 if (args.Contains("--early-wild")) { SabberStoneCore.EngineProof.EarlyWildNaxxBrmLoeProof.Run(); EarlyWildGvgProof.Run(); return; }
 if (args.Contains("--kraken")) { KrakenOgProof.Run(); KrakenKaraGangsProof.Run(); return; }
 if (args.Contains("--tgt-completion")) { TgtCompletionProof.Run(); return; }
@@ -688,6 +695,7 @@ Console.WriteLine("PASS parallel seeded game isolation");
 DeathAuraTimingProof.Run();
 NefarianRisesProof.Run();
 LeagueRevivalProof.Run();
+BlackrockCrashProof.Run();
 BrawlProof.Run();
 PoisonousDamageProof.Run();
 TargetingRulesProof.Run();
@@ -719,6 +727,11 @@ UldumProof.Run();
 WildSetsProof.Run();
 WildGreatestHitsProof.Run();
 BlackTempleProof.Run();
+DuelsEnginePrimitivesProof.Run();
+DuelsHeroesProof.Run();
+DuelsTreasuresProof.Run();
+DuelsSeason1Proof.Run();
+DarkmoonFaireProof.Run();
 DragonsProof.Run();
 WildQuickWinsProof.Run();
 BarrensBattlecriesProof.Run();

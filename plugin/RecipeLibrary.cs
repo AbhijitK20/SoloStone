@@ -284,9 +284,15 @@ public sealed class RecipeLibrary
         {
             var heroClass = LocalDecks.HeroClass(recipe.Hero);
             var cards = registered.Select(FindCard).ToArray();
-            if (cards.Any(card => !LocalDecks.IsAllowedInDeck(card, heroClass))) error("Card does not belong to selected class.");
+            var touristClass = SabberStoneCore.Enums.CardClass.INVALID;
             if (!classic)
-                try { LocalDecks.ValidateRunes(cards, heroClass); } catch (InvalidOperationException ex) { error(ex.Message); }
+            {
+                try { touristClass = LocalDecks.TouristClass(cards, heroClass); }
+                catch (InvalidOperationException ex) { error(ex.Message); }
+            }
+            if (cards.Any(card => !LocalDecks.IsAllowedInDeck(card, heroClass, touristClass))) error("Card does not belong to selected class.");
+            if (!classic)
+                try { LocalDecks.ValidateRunes(cards, heroClass, touristClass); } catch (InvalidOperationException ex) { error(ex.Message); }
         }
         if (!known) return errors.AsReadOnly();
         var ids = Expand(rows).ToArray();

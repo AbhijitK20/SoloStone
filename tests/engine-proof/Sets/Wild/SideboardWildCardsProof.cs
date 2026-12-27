@@ -457,12 +457,16 @@ internal static class SideboardWildCardsProof
             new Dictionary<string, string[]> { [DeckbuildingRules.EtcBandManager] = new[] { "CS2_029", "CS2_032", "EX1_012" } },
             FormatType.FT_WILD, complete: true, drafted: false, heroClass: CardClass.MAGE);
 
-        // Tourist seam: Warrior without Tourist cannot take Druid card; with Tourist visited class Druid, can.
-        var druidCard = Cards.FromId("CS2_012"); // Swipe
-        Check(!DeckbuildingRules.Eligible(DeckbuildingRules.EtcBandManager, druidCard, FormatType.FT_WILD, CardClass.WARRIOR),
-            "Warrior ETC band rejects Druid card without Tourist");
-        Check(DeckbuildingRules.Eligible(DeckbuildingRules.EtcBandManager, druidCard, FormatType.FT_WILD, CardClass.WARRIOR, CardClass.DRUID),
-            "Warrior ETC band accepts Druid card via Tourist visited class seam");
+        // Tourist seam: Mage without Tourist cannot take Paladin 1905 card VAC_558; with Tourist visited class Paladin, can.
+        // Non-1905 visited-class cards (CS2_012 for Warrior with Druid Tourist) stay rejected.
+        var paladin1905 = Cards.FromId("VAC_558"); // Sea Shanty (Paladin, set 1905)
+        Check(!DeckbuildingRules.Eligible(DeckbuildingRules.EtcBandManager, paladin1905, FormatType.FT_WILD, CardClass.MAGE),
+            "Mage ETC band rejects Paladin 1905 card without Tourist");
+        Check(DeckbuildingRules.Eligible(DeckbuildingRules.EtcBandManager, paladin1905, FormatType.FT_WILD, CardClass.MAGE, CardClass.PALADIN),
+            "Mage ETC band accepts Paladin 1905 card via Tourist visited class seam");
+        var nonParadiseDruid = Cards.FromId("CS2_012"); // Swipe (non-1905)
+        Check(!DeckbuildingRules.Eligible(DeckbuildingRules.EtcBandManager, nonParadiseDruid, FormatType.FT_WILD, CardClass.WARRIOR, CardClass.DRUID),
+            "Warrior ETC band rejects non-1905 Druid card even with Druid Tourist");
 
         // Duplicates inside band rejected (same printing and Core + original printing pair sharing CardIdentity).
         Reject(() => DeckbuildingRules.Validate(

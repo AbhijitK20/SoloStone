@@ -23,7 +23,6 @@ namespace SabberStoneCore.Actions
         public const GameTag ZilliaxLinkedCosmeticModuleTag = (GameTag)3450;
         private const GameTag StartOfGameKeywordTag = (GameTag)968;
         private const GameTag DeckRuleModDeckSizeTag = (GameTag)997;
-        private const GameTag TouristTag = (GameTag)3228;
 
         private static readonly Lazy<string[]> LazyZilliaxFunctionalModules = new Lazy<string[]>(() =>
             Cards.All.Where(c => c[ZilliaxFunctionalModuleTag] != 0)
@@ -66,7 +65,7 @@ namespace SabberStoneCore.Actions
             if (card[StartOfGameKeywordTag] != 0 || StartOfGameRules.HasEffect(card)) return true;
             if (card[DeckRuleModDeckSizeTag] != 0) return true;
             if (card[GenerationBans.GalakrondHeroCard] != 0) return true;
-            if (card[TouristTag] != 0) return true;
+            if (CardClassRules.IsTourist(card)) return true;
             if (FabledRules.IsFabled(card.Id) || FabledRules.IsCompanion(card.Id)) return true;
             return false;
         }
@@ -83,8 +82,7 @@ namespace SabberStoneCore.Actions
                 if (format != FormatType.FT_WILD || !Cards.IsFormatLegal(card, FormatType.FT_WILD) || IsBannedFromEtcBand(card))
                     return false;
                 if (heroClass == CardClass.INVALID) return true;
-                return CardClassRules.IsAllowedInDeck(card, heroClass)
-                    || (touristClass != CardClass.INVALID && CardClassRules.IsAllowedInDeck(card, touristClass));
+                return CardClassRules.IsAllowedInDeck(card, heroClass, touristClass);
             }
             if (!card.Collectible || card.Type != CardType.MINION) return false;
             if (format != FormatType.FT_WILD && (format != FormatType.FT_STANDARD || !StandardSets.CollectibleIds.Contains(card.Id))) return false;
@@ -119,8 +117,32 @@ namespace SabberStoneCore.Actions
                 }
                 return;
             }
+            if (ids.Any(FabledRules.IsPrebuiltDeckCard))
+            {
+                if (ids.Length != 1)
+                    throw new InvalidOperationException("Prebuilt deck cards must be the only card in the deck.");
+                if (sideboards != null && sideboards.Count != 0)
+                    throw new InvalidOperationException("Prebuilt decks cannot have sideboards.");
+                return;
+            }
             if (ids.Any(IsZilliaxModule))
                 throw new InvalidOperationException("Zilliax modules cannot appear in the main deck.");
+            if (!drafted) ValidateTourists(ids, sideboards);
+            if (touristClass == CardClass.INVALID && heroClass != CardClass.INVALID && format != FormatType.FT_CLASSIC)
+            {
+                var mainCards = ids.Select(id => id != null && Cards.TryFromId(id, out var card) ? card : null).ToArray();
+                if (!mainCards.Any(c => c == null))
+                {
+                    if (!drafted)
+                        touristClass = CardClassRules.ResolveTouristClass(mainCards, heroClass);
+                    else
+                    {
+                        var tourist = mainCards.FirstOrDefault(CardClassRules.IsTourist);
+                        if (tourist != null && CardClassRules.IsAllowedInDeck(tourist, heroClass))
+                            touristClass = CardClassRules.TouristClass(tourist);
+                    }
+                }
+            }
             foreach (var row in sideboards ?? new Dictionary<string, string[]>())
             {
                 if (!HasSideboard(row.Key) || !ids.Contains(row.Key) || row.Value == null || row.Value.Length > SlotCount(row.Key)
@@ -140,12 +162,9 @@ namespace SabberStoneCore.Actions
                 {
                     if (row.Value.Select(id => Cards.FromId(id).Identity).Distinct().Count() != row.Value.Length)
                         throw new InvalidOperationException("E.T.C.'s band cannot contain duplicate cards.");
-                    if (heroClass == CardClass.DEATHKNIGHT)
-                    {
-                        var runes = RuneRules.FromCards(ids.Concat(row.Value).Select(Cards.FromId));
-                        if (runes.Blood + runes.Frost + runes.Unholy > 3)
-                            throw new InvalidOperationException("Death Knight deck and E.T.C. band exceed the three-rune limit.");
-                    }
+                    if (heroClass != CardClass.INVALID
+                        && !RuneRules.IsLegalForClass(RuneRules.FromCards(ids.Concat(row.Value).Select(Cards.FromId)), heroClass, touristClass))
+                        throw new InvalidOperationException("Death Knight deck and E.T.C. band exceed the three-rune limit.");
                     continue;
                 }
                 if (row.Value.GroupBy(id => id).Any(g => g.Count() > (Cards.FromId(g.Key).Rarity == Rarity.LEGENDARY ? 1 : 2)))
@@ -169,6 +188,37 @@ namespace SabberStoneCore.Actions
                         throw new InvalidOperationException("Missing sideboard selections for " + source);
                 }
         }
+        public static void Validate(IEnumerable<string> main, CardClass heroClass,
+            IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool complete = true, bool drafted = false)
+        {
+            var ids = main.ToArray();
+            Validate(ids, sideboards, format, complete, drafted, heroClass);
+            if (format != FormatType.FT_CLASSIC && ids.Any(FabledRules.IsPrebuiltDeckCard)) return;
+            var cards = ids.Select(id => id != null && Cards.TryFromId(id, out var card) ? card : null).ToArray();
+            if (cards.Any(card => card == null))
+                throw new InvalidOperationException("Unknown deck card.");
+            CardClass touristClass = format == FormatType.FT_CLASSIC
+                ? CardClass.INVALID
+                : CardClassRules.ResolveTouristClass(cards, heroClass);
+            if (cards.Any(card => !CardClassRules.IsAllowedInDeck(card, heroClass, touristClass)))
+                throw new InvalidOperationException("Card does not belong to the selected class.");
+            if (format != FormatType.FT_CLASSIC && !RuneRules.IsLegalForClass(RuneRules.FromCards(cards), heroClass, touristClass))
+                throw new InvalidOperationException("Death Knight decks may require at most three runes.");
+        }
+
+        private static void ValidateTourists(IEnumerable<string> main, IReadOnlyDictionary<string, string[]> sideboards)
+        {
+            int tourists = 0;
+            foreach (string id in main.Concat((sideboards ?? new Dictionary<string, string[]>()).SelectMany(row => row.Value ?? Array.Empty<string>())))
+            {
+                if (id != null && Cards.TryFromId(id, out var card) && CardClassRules.IsTourist(card))
+                {
+                    tourists++;
+                    if (tourists > 1)
+                        throw new InvalidOperationException("A deck may contain at most one Tourist card.");
+                }
+            }
+        }
 
         internal static Card ResolveZilliax(IEnumerable<Card> deck, IReadOnlyDictionary<string, string[]> sideboards, FormatType format)
         {
@@ -182,14 +232,24 @@ namespace SabberStoneCore.Actions
                 cosmeticId != null ? Cards.FromId(cosmeticId) : null);
         }
 
-        internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted)
+        internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted, bool enforceConstructedClasses = true)
         {
-            Validate(owner.DeckCards.Select(c => GeneratedDefinitionRules.IsZilliaxComposed(c) ? Zilliax : c.Id),
-                sideboards, format, complete: true, drafted: drafted, heroClass: owner.BaseClass);
-            if (format == FormatType.FT_CLASSIC &&
-                (!Cards.HeroClasses.Contains(owner.BaseClass) ||
-                 owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass))))
-                throw new InvalidOperationException("Invalid class for Classic deck.");
+            var mainIds = owner.DeckCards.Select(c => GeneratedDefinitionRules.IsZilliaxComposed(c) ? Zilliax : c.Id).ToArray();
+            if (format == FormatType.FT_CLASSIC)
+            {
+                Validate(mainIds, sideboards, format, drafted: drafted);
+                if (!Cards.HeroClasses.Contains(owner.BaseClass) ||
+                    owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass)))
+                    throw new InvalidOperationException("Invalid class for Classic deck.");
+            }
+            else if (enforceConstructedClasses && !drafted && Cards.HeroClasses.Contains(owner.BaseClass))
+            {
+                Validate(mainIds, owner.BaseClass, sideboards, format, complete: true, drafted: false);
+            }
+            else
+            {
+                Validate(mainIds, sideboards, format, complete: true, drafted: drafted, heroClass: owner.BaseClass);
+            }
             if (sideboards == null) return;
             foreach (var row in sideboards.OrderBy(row => row.Key, StringComparer.Ordinal))
             {

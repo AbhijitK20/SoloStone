@@ -768,3 +768,15 @@ site NativeLoanerPicker.Initialize | Method | DeckPickerTrayDisplay.SetupDeckPag
 site NativeLoanerPicker.Initialize | Enumerate | LoanerDeckDisplay.(members chosen at run time) # Awake can inline the timer factory, so also patch the iterator
 site NativeLoanerPicker.Initialize | Field | (unknown type) # the timer iterator's <>4__this
 site NativeLoanerPicker.Initialize | Method | (unknown type) # the timer iterator's MoveNext
+
+# NativeDuels*
+row M CollectionDeck RemoveCard # NativeDuelsDeck.PatchAllOverloads protects the signature treasure slot
+row M CollectionDeckTray RemoveCard # NativeDuelsDeck.PatchAllOverloads protects the signature treasure slot
+site ClientBridge.Initialize | Enumerate | CollectionDeck.(members chosen at run time) # NativeDuelsDeck.PatchAllOverloads for CollectionDeck.RemoveCard
+site ClientBridge.Initialize | Enumerate | CollectionDeckTray.(members chosen at run time) # NativeDuelsDeck.PatchAllOverloads for CollectionDeckTray.RemoveCard
+site NativeDuelsDeck.Install | Patch | (target not known from the IL) # patches NativeClientApi.AddCardMethod (covered by the CollectionDeck AddCard either row)
+site NativeDuelsDeck.PatchAllOverloads | Patch | (target not known from the IL) # patches the RemoveCard overloads rowed above
+site NativeDuelsDeck.Close | Method | (unknown type) # Remove(long) on CollectionManager.m_decks and m_baseDecks maps
+site NativeDuelsDeck.PutDeckMap | Method | (unknown type) # set_Item on CollectionManager.m_decks and m_baseDecks maps
+site NativeDuelsMode.HeroPickerConfirmed | Method | (unknown type) # AbsDeckPickerTrayDisplay.PlayGame virtual dispatch on GuestHeroPickerTrayDisplay (already in client-bindings.txt)
+site NativeDuelsVaultUI.TryLayout | Property | (unknown type) # PlayMakerFSM.Fsm.Started (outside references/game); cosmetic vault layout wait, null-safe

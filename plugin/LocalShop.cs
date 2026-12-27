@@ -259,11 +259,11 @@ internal static class AchievementExclusiveCosmetics
 
 public sealed class LocalShop
 {
-    // Recipe/Deck NativeId bound: 72 recipes in the catalogue (2026-10-29), room for 141. Ranges it must fit:
+    // Recipe/Deck NativeId bound. Ranges it must fit:
     // PMT 1930000000/1940000000 + NativeId (each block reserves 10,000,000 ids; NativeShop.IsLocalPmtId);
     // synthetic DBF NativeShopDecks: Deck/DeckTemplate/SellableDeck FirstId + NativeId (+10000 for decks), so NativeId < 10000;
     // DeckCard/SideboardCard FirstId + (NativeId (+10000)) * 1000 + 0..999, below LastId (FirstId + 20,000,000).
-    internal const int MaxDeckNativeId = 141;
+    internal const int MaxDeckNativeId = 147;
     // Owner-chosen ranked-themed backs (2026-10-25); generated catalogue excludes them (tools/gen_shop_cosmetics.py).
     public static IReadOnlyDictionary<string, int> LadderExclusiveCardBacks { get; } =
         new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(new Dictionary<string, int> {
@@ -703,13 +703,17 @@ public sealed class LocalShop
         var cards = ids?.ToArray() ?? throw new InvalidOperationException("Missing deck cards.");
         if (string.IsNullOrWhiteSpace(name) || name.Length > 32 || name.Any(char.IsControl) || !LocalCoreProgression.Heroes.Contains(hero)
             || cards.Length > (complete ? LocalDecks.DeckSize(cards) : LocalDecks.DraftLimit(cards)) || (complete && cards.Length != LocalDecks.DeckSize(cards))
-            || cards.Any(id => !LocalProfile.KnownLedgerCard(id))
-            // A stored deck may hold copies allowed under an older rarity; play and saving enforce today's limit.
-            || cards.GroupBy(id => id).Any(group => group.Count() > (stored ? LocalEconomy.MaximumPlayset : LocalEconomy.PlayableCap(Cards.FromId(group.Key))))
-            || (!stored && !LocalCardCatalog.WithinCopyLimits(cards))
-            || cards.Any(id => (standardOnly && !IsStandardCard(Cards.FromId(id))) || !LocalDecks.IsAllowedInDeck(Cards.FromId(id), LocalDecks.HeroClass(hero))))
+            || cards.Any(id => !LocalProfile.KnownLedgerCard(id)))
             throw new InvalidOperationException((standardOnly ? "Invalid Standard recipe deck: " : "Invalid local deck: ") + name);
-        LocalDecks.ValidateRunes(cards.Select(Cards.FromId), LocalDecks.HeroClass(hero));
+        var heroClass = LocalDecks.HeroClass(hero);
+        var cardDefs = cards.Select(Cards.FromId).ToArray();
+        var touristClass = LocalDecks.TouristClass(cardDefs, heroClass);
+        if (// A stored deck may hold copies allowed under an older rarity; play and saving enforce today's limit.
+            cards.GroupBy(id => id).Any(group => group.Count() > (stored ? LocalEconomy.MaximumPlayset : LocalEconomy.PlayableCap(Cards.FromId(group.Key))))
+            || (!stored && !LocalCardCatalog.WithinCopyLimits(cards))
+            || cardDefs.Any(card => (standardOnly && !IsStandardCard(card)) || !LocalDecks.IsAllowedInDeck(card, heroClass, touristClass)))
+            throw new InvalidOperationException((standardOnly ? "Invalid Standard recipe deck: " : "Invalid local deck: ") + name);
+        LocalDecks.ValidateRunes(cardDefs, heroClass, touristClass);
         new LocalDeck(name, hero, cards).WithSideboards(sideboards, complete);
     }
     private void Validate() {
@@ -1247,6 +1251,7 @@ public sealed partial class LocalProfile
     }
     private static readonly Lazy<EngineCard[]> ledgerCards = new Lazy<EngineCard[]>(() => LocalCardCatalog.Current
         .Concat(LocalShop.StandardCollectionCards).Concat(LocalDecks.ClassicLedger.Value.Values).Concat(LocalDecks.WildCards.Value)
+        .Concat(LocalDecks.FreeLegacyCards.Value)
 #if ENGINE_SOURCE
         // Fabled companions are deck cards outside the collectible pack pool.
         .Concat(SabberStoneCore.CardSets.Client.StandardSets.CollectibleIds
@@ -1263,6 +1268,7 @@ public sealed partial class LocalProfile
     // cheat put hidden and Legacy Core copies in CoreGrants, and a Legend deck snapshot can name it), and must keep loading.
     internal static bool KnownLedgerCard(string id) => !LocalDecks.HiddenClassicCard(id) && KnownStoredCard(id);
     private static bool KnownStoredCard(string id) => id != null && (LedgerCardIndex.ContainsKey(id) || LocalCoreProgression.IsAvailable(id)
+        || LocalDecks.IsTestAdmittedWildCard(id) && IsCollectibleCard(id)
         || id.StartsWith("CORE_", StringComparison.OrdinalIgnoreCase) && IsCollectibleCard(id));
     // Premium receipts must keep loading after a meta change: any collectible definition is a valid sold card.
     private static bool IsCollectibleCard(string id) {

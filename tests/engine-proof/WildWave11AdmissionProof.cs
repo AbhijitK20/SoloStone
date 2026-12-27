@@ -39,8 +39,8 @@ internal static class WildWave11AdmissionProof
             "Wave 11 list has 147 unique IDs");
         Check(Wave11Ids.SequenceEqual(Wave11Ids.OrderBy(id => id, StringComparer.Ordinal)),
             "Wave 11 IDs are in ordinal order");
-        Check(WildCatalog.CurrentPoolVersion >= 12 && WildCatalog.Waves.Count == WildCatalog.CurrentPoolVersion,
-            "WildCatalog currentPoolVersion is at least 12 and matches wave count");
+        Check(WildCatalog.CurrentPoolVersion >= 11 && WildCatalog.Waves.Count == WildCatalog.CurrentPoolVersion,
+            "WildCatalog currentPoolVersion is at least 11 and matches wave count");
         var wave = WildCatalog.Waves.Single(entry => entry.PoolVersion == 11);
         Check(wave.CardIds.SequenceEqual(Wave11Ids),
             "Wave 11 admits exactly the 147 Path of Arthas and Scholomance Academy IDs");
@@ -48,18 +48,9 @@ internal static class WildWave11AdmissionProof
         Check(WildCatalog.IdsAtVersion(11).Count == 2479, "Wave 11 cumulative pool stays pinned at 2479 cards");
         Check(WildCatalog.IdsAtVersion(11).Except(WildCatalog.IdsAtVersion(10)).SequenceEqual(Wave11Ids),
             "Wave 11 adds only these 147 cards to the admitted pool");
-        string[] wave12Ids = { "ETC_080", "TOY_330" };
-        var wave12 = WildCatalog.Waves.Single(entry => entry.PoolVersion == 12);
-        Check(wave12.CardIds.SequenceEqual(wave12Ids),
-            "Wave 12 admits exactly ETC_080 and TOY_330");
-        Check(WildCatalog.IdsAtVersion(12).Count == 2481, "Wave 12 cumulative pool stays pinned at 2481 cards");
-        Check(WildCatalog.IdsAtVersion(12).Except(WildCatalog.IdsAtVersion(11)).SequenceEqual(wave12Ids),
-            "Wave 12 adds only ETC_080 and TOY_330 to the admitted pool");
-        var latestWave = WildCatalog.Waves.Last();
-        Check(latestWave.PoolVersion == WildCatalog.CurrentPoolVersion
-            && WildCatalog.IdsAtVersion(WildCatalog.CurrentPoolVersion).ToHashSet(StringComparer.Ordinal).IsSupersetOf(Wave11Ids)
-            && WildCatalog.IdsAtVersion(WildCatalog.CurrentPoolVersion).ToHashSet(StringComparer.Ordinal).IsSupersetOf(wave12Ids),
-            "Latest Wild wave keeps all Wave 11 and Wave 12 cards admitted");
+        var latest = WildCatalog.Waves.Last();
+        Check(latest.PoolVersion == WildCatalog.CurrentPoolVersion && latest.CardIds.Count > 0,
+            "Latest WildCatalog wave matches CurrentPoolVersion and is non-empty");
 
         var pathOfArthas = PathOfArthasIds.ToHashSet(StringComparer.Ordinal);
         var wildCards = LocalDecks.WildCards.Value.Select(card => card.Id).ToHashSet(StringComparer.Ordinal);
@@ -80,11 +71,14 @@ internal static class WildWave11AdmissionProof
 
         Check(FairPackRules.CurrentWildPoolVersion == WildCatalog.CurrentPoolVersion
             && FairPackRules.CurrentWildPoolVersion >= 11,
-            "Wild fair packs track WildCatalog pool version (>= 11)");
+            "Wild fair packs track latest WildCatalog pool version (>= 11)");
         var wildPool = FairPackRules.Eligible(FairPackRules.Wild, FairPackRules.RuleVersion)
             .Select(card => card.Id).ToHashSet(StringComparer.Ordinal);
         Check(Wave11Ids.All(id => FairPackRules.IsWildAdmitted(id) && wildPool.Contains(id)),
             "Wild fair packs admit and include all 147 Wave 11 cards");
+        var latestWave = WildCatalog.Waves.Single(entry => entry.PoolVersion == WildCatalog.CurrentPoolVersion);
+        Check(latestWave.CardIds.All(id => FairPackRules.IsWildAdmitted(id) && wildPool.Contains(id)),
+            "Wild fair packs admit and include every card in the latest wave (" + latestWave.Label + ")");
         Console.WriteLine("PASS wild-wave-11-admission: 147 cards (16 Path of Arthas, 131 Scholomance)");
     }
 

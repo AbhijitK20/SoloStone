@@ -103,12 +103,61 @@ public static class LocalDecks
         ["JAIL_430"] = 20, ["REV_018"] = 40, ["TIME_005"] = 40
     };
 
+    public static bool IsPrebuiltDeckCard(string id)
+    {
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.FabledRules.IsPrebuiltDeckCard(id);
+#else
+        return id == "BOT_914" || id == "DAL_800" || id == "TOY_700";
+#endif
+    }
+
+    internal static bool IsPrebuiltDeck(IEnumerable<string> ids)
+    {
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.FabledRules.IsPrebuiltDeck(ids);
+#else
+        if (ids == null) return false;
+        string single = null;
+        foreach (string id in ids)
+        {
+            if (single != null || !IsPrebuiltDeckCard(id)) return false;
+            single = id;
+        }
+        return single != null;
+#endif
+    }
+
+    internal static string PrebuiltDeckHeroOverride(IEnumerable<string> ids)
+    {
+        if (ids == null) return null;
+        string single = null;
+        foreach (string id in ids)
+        {
+            if (single != null || !IsPrebuiltDeckCard(id)) return null;
+            single = id;
+        }
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.FabledRules.PrebuiltDeckHeroOverride(single);
+#else
+        switch (single)
+        {
+            case "BOT_914": return "BOT_914h";
+            case "DAL_800": return "DAL_800h";
+            case "TOY_700": return "TOY_700h";
+            default: return null;
+        }
+#endif
+    }
+
     public static int DeckSize(IEnumerable<string> ids)
     {
 #if ENGINE_SOURCE
         return SabberStoneCore.Actions.FabledRules.DeckSize(ids);
 #else
-        int size = ids.Where(VendorDeckSizes.ContainsKey).Select(id => VendorDeckSizes[id]).FirstOrDefault();
+        var list = ids as IReadOnlyCollection<string> ?? ids.ToArray();
+        if (list.Any(IsPrebuiltDeckCard)) return 1;
+        int size = list.Where(VendorDeckSizes.ContainsKey).Select(id => VendorDeckSizes[id]).FirstOrDefault();
         return size > 0 ? size : 30;
 #endif
     }
@@ -219,15 +268,59 @@ public static class LocalDecks
     );
     private static readonly Lazy<HashSet<string>> wildIds = new Lazy<HashSet<string>>(() =>
         new HashSet<string>(WildCards.Value.Select(c => c.Id), StringComparer.Ordinal));
+    [ThreadStatic]
+    private static HashSet<string> testAdmittedWildIds;
+    internal static IDisposable WithTestAdmittedWildCards(params string[] ids)
+    {
+        var previous = testAdmittedWildIds;
+        testAdmittedWildIds = new HashSet<string>(ids ?? Array.Empty<string>(), StringComparer.Ordinal);
+        return new TestAdmissionScope(() => testAdmittedWildIds = previous);
+    }
+    private sealed class TestAdmissionScope : IDisposable
+    {
+        private Action onDispose;
+        public TestAdmissionScope(Action onDispose) { this.onDispose = onDispose; }
+        public void Dispose() { onDispose?.Invoke(); onDispose = null; }
+    }
+    internal static bool IsTestAdmittedWildCard(string id) => id != null && testAdmittedWildIds != null && testAdmittedWildIds.Contains(id);
+    internal static IEnumerable<EngineCard> WildDeckbuildingCards()
+    {
+        var baseWild = CustomCards.Concat(WildCards.Value)
+            .Concat(LocalCardCatalog.Current.Where(card => card.Collectible && !HiddenClassicCard(card.Id)));
+        if (testAdmittedWildIds != null && testAdmittedWildIds.Count != 0)
+            baseWild = baseWild.Concat(testAdmittedWildIds.Select(StoredCard).Where(card => card != null && card.Collectible));
+        return baseWild.GroupBy(card => card.Id, StringComparer.Ordinal).Select(group => group.First());
+    }
     internal static Lazy<EngineCard[]> WildCards => wildCards;
-    public static bool IsAdmittedWildCard(string id) => id != null && wildIds.Value.Contains(id);
+    public static bool IsAdmittedWildCard(string id) => id != null && (wildIds.Value.Contains(id) || IsTestAdmittedWildCard(id));
     // The Legacy manifest excludes quarantined cards. Admit its collectible, ledger-backed cards to Wild.
     // Every LocalCardCatalog.Current id is in LocalProfile's ledger index, so LocalProfile.KnownLedgerCard reduces
     // here to !HiddenClassicCard (see LocalShop.KnownStoredCard); spelled out so standalone projects compile too.
+    // L01: Collectible FREE Basic/Legacy cards (52 non-Current Basic/Legacy + 10 DH BT_* + 3 Basic Priest cards without
+    // VAN_ printings) not covered by LocalDecks.ClassicCards + LocalCardCatalog.Current. Never added to Wild packs.
+    internal static readonly string[] FreeLegacyIds = {
+        "BT_035", "BT_036", "BT_142", "BT_235", "BT_323", "BT_352", "BT_495", "BT_512", "BT_740", "BT_921",
+        "CS2_005", "CS2_007", "CS2_008", "CS2_009", "CS2_011", "CS2_012", "CS2_013",
+        "CS2_037", "CS2_039", "CS2_041", "CS2_042", "CS2_045", "CS2_046",
+        "CS2_057", "CS2_061", "CS2_062", "CS2_063", "CS2_064", "CS2_065",
+        "CS2_072", "CS2_074", "CS2_075", "CS2_076", "CS2_077", "CS2_080", "CS2_084",
+        "CS2_232", "CS2_235", "CS2_236", "CS2_237",
+        "DS1_070", "DS1_175", "DS1_178", "DS1_183", "DS1_184", "DS1_185",
+        "EX1_129", "EX1_169", "EX1_173", "EX1_191", "EX1_192", "EX1_193", "EX1_194",
+        "EX1_244", "EX1_246", "EX1_278", "EX1_302", "EX1_306", "EX1_308",
+        "EX1_539", "EX1_565", "EX1_581", "EX1_587", "NEW1_003", "NEW1_031"
+    };
+    private static readonly HashSet<string> FreeLegacyIdSet =
+        new HashSet<string>(FreeLegacyIds, StringComparer.Ordinal);
+    internal static bool IsFreeLegacyCard(string id) => id != null && FreeLegacyIdSet.Contains(id);
+    internal static readonly Lazy<EngineCard[]> FreeLegacyCards = new Lazy<EngineCard[]>(() =>
+        FreeLegacyIds.Select(Cards.FromId).Where(c => c != null).ToArray());
+
     private static readonly Lazy<HashSet<string>> legacyIds = new Lazy<HashSet<string>>(() =>
         new HashSet<string>(LocalCardCatalog.Current.Where(card => card.Collectible && !HiddenClassicCard(card.Id))
             .Select(card => card.Id), StringComparer.Ordinal));
-    internal static bool IsWildCollectionCard(string id) => id != null && (legacyIds.Value.Contains(id) || IsAdmittedWildCard(id));
+    internal static bool IsWildCollectionCard(string id) => id != null
+        && (legacyIds.Value.Contains(id) || IsAdmittedWildCard(id) || IsFreeLegacyCard(id));
     internal static IEnumerable<EngineCard> HallOfFameCollectionCards => LocalCardCatalog.Current
         .Where(card => card.Set == SabberStoneCore.Enums.CardSet.HOF && IsWildCollectionCard(card.Id));
     public static bool IsLegalWildCard(string id) => id != null && !StoredClassicCard(id)
@@ -1452,14 +1545,19 @@ public static class LocalDecks
         if (cards.Length > DraftLimit(cards)) throw new InvalidOperationException("Local draft exceeds its deck-size limit.");
         CreateCustom(name, hero, cards.Where(id => !LocalCardCatalog.IsCore(id)),
             LocalCoreProgression.Heroes, storedCardIds.Value, false, true);
+        var available = cards.Where(id => !LocalCardCatalog.IsCore(id) || LocalCoreProgression.IsAvailable(id))
+            .Select(Cards.FromId).ToArray();
+        var touristClass = SabberStoneCore.Enums.CardClass.INVALID;
         if (PlayerHeroes.Contains(hero))
-            ValidateRunes(cards.Where(id => !LocalCardCatalog.IsCore(id) || LocalCoreProgression.IsAvailable(id))
-                .Select(Cards.FromId), HeroClass(hero));
+        {
+            touristClass = TouristClass(available, HeroClass(hero));
+            ValidateRunes(available, HeroClass(hero), touristClass);
+        }
         // Current Core metadata may change. Legality must never become a profile-load exception.
         return PlayerHeroes.Contains(hero) && cards.Where(id => !LocalCardCatalog.IsCore(id)).All(id => LocalCardCatalog.InActiveMeta(Cards.FromId(id)))
             && cards.Where(LocalCoreProgression.ById.ContainsKey).All(id => {
             CoreUnlock card = LocalCoreProgression.ById[id];
-            return LocalCoreProgression.IsAvailable(id) ? IsAllowedInDeck(Cards.FromId(id), HeroClass(hero))
+            return LocalCoreProgression.IsAvailable(id) ? IsAllowedInDeck(Cards.FromId(id), HeroClass(hero), touristClass)
                 : card.Hero.Length == 0 || card.Hero == hero;
         }) && cards.All(id => !LocalCardCatalog.IsCore(id) || LocalCoreProgression.ById.ContainsKey(id))
             && LocalCardCatalog.WithinCopyLimits(cards);
@@ -1494,9 +1592,10 @@ public static class LocalDecks
         var cards = cardIds.Select(id => known.Contains(id) ? (classic ? StoredCard(id) : Cards.FromId(id)) : null).ToArray();
         if (cards.Any(card => card == null)) throw new InvalidOperationException("Unknown local card.");
         var selectedClass = HeroClass(hero);
-        if (cards.Any(card => !IsAllowedInDeck(card, selectedClass)))
+        var touristClass = classic ? SabberStoneCore.Enums.CardClass.INVALID : TouristClass(cards, selectedClass);
+        if (cards.Any(card => !IsAllowedInDeck(card, selectedClass, touristClass)))
             throw new InvalidOperationException("Card does not belong to the selected class.");
-        ValidateRunes(cards, selectedClass);
+        ValidateRunes(cards, selectedClass, touristClass);
         if (cards.GroupBy(card => card.Id).Any(group => group.Count() > (group.First().Rarity == SabberStoneCore.Enums.Rarity.LEGENDARY ? 1 : 2)))
             throw new InvalidOperationException("Deck exceeds the playable copy limit.");
         if (!classic && !allowStoredCopyOverflow && !LocalCardCatalog.WithinCopyLimits(cardIds))
@@ -1515,6 +1614,129 @@ public static class LocalDecks
         if (string.IsNullOrEmpty(hero) || !LocalCoreProgression.Heroes.Contains(hero))
             return SabberStoneCore.Enums.CardClass.INVALID;
         return HeroClass(hero);
+    }
+
+    internal static SabberStoneCore.Enums.CardClass TouristClass(EngineCard card)
+    {
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.CardClassRules.TouristClass(card);
+#else
+        if (card == null) return SabberStoneCore.Enums.CardClass.INVALID;
+        int visited = card[(SabberStoneCore.Enums.GameTag)3228];
+        return visited > 0 ? (SabberStoneCore.Enums.CardClass)visited : SabberStoneCore.Enums.CardClass.INVALID;
+#endif
+    }
+
+    internal static bool IsTourist(EngineCard card) => TouristClass(card) != SabberStoneCore.Enums.CardClass.INVALID;
+
+    internal static SabberStoneCore.Enums.CardClass TouristClass(IEnumerable<EngineCard> cards, SabberStoneCore.Enums.CardClass heroClass)
+    {
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.CardClassRules.ResolveTouristClass(cards, heroClass);
+#else
+        if (cards == null) return SabberStoneCore.Enums.CardClass.INVALID;
+        EngineCard tourist = null;
+        foreach (var card in cards)
+        {
+            if (!IsTourist(card)) continue;
+            if (tourist != null) throw new InvalidOperationException("A deck may contain at most one Tourist card.");
+            tourist = card;
+        }
+        return tourist != null && IsAllowedInDeck(tourist, heroClass) ? TouristClass(tourist) : SabberStoneCore.Enums.CardClass.INVALID;
+#endif
+    }
+
+    internal static bool TryGetCard(string id, out EngineCard card)
+    {
+        card = null;
+        if (string.IsNullOrEmpty(id)) return false;
+        try { card = Cards.FromId(id); return card != null; }
+        catch (KeyNotFoundException) { return false; }
+    }
+
+    internal static int CountNativeTourists(IEnumerable<string> ids)
+    {
+        if (ids == null) return 0;
+        int count = 0;
+        foreach (string id in ids)
+            if (TryGetCard(id, out var card) && IsTourist(card)) count++;
+        return count;
+    }
+
+    internal static SabberStoneCore.Enums.CardClass ResolveActiveTourist(IEnumerable<string> ids,
+        SabberStoneCore.Enums.CardClass heroClass, out int touristCount)
+    {
+        touristCount = 0;
+        if (ids == null) return SabberStoneCore.Enums.CardClass.INVALID;
+        var visited = SabberStoneCore.Enums.CardClass.INVALID;
+        foreach (string id in ids)
+        {
+            if (!TryGetCard(id, out var card) || !IsTourist(card)) continue;
+            touristCount++;
+            if (visited == SabberStoneCore.Enums.CardClass.INVALID && IsAllowedInDeck(card, heroClass))
+                visited = TouristClass(card);
+        }
+        return visited;
+    }
+
+    internal static bool AllowsNativeCollectionCard(string hero, IEnumerable<string> deckCardIds, string cardId,
+        int nativeCardSet, IEnumerable<int> nativeCardClasses, int nativeTouristTag, bool allowOffClassTouristForFilter)
+    {
+        if (string.IsNullOrEmpty(hero) || !PlayerHeroes.Contains(hero)) return true;
+        var heroClass = HeroClass(hero);
+        var touristClass = ResolveActiveTourist(deckCardIds, heroClass, out _);
+        if (TryGetCard(cardId, out var card))
+        {
+            if (IsAllowedInDeck(card, heroClass)) return true;
+            if (touristClass == SabberStoneCore.Enums.CardClass.INVALID || touristClass == SabberStoneCore.Enums.CardClass.NEUTRAL)
+                return false;
+            if ((int)card.Set != 1905) return false;
+            if (!allowOffClassTouristForFilter && IsTourist(card)) return false;
+            return (card.Class != SabberStoneCore.Enums.CardClass.NEUTRAL || card[(SabberStoneCore.Enums.GameTag)476] != 0 || card.MultiClassGroup != 0)
+                && IsAllowedInDeck(card, touristClass);
+        }
+        if (nativeCardClasses == null) return true;
+        bool matchesTourist = false;
+        foreach (int cls in nativeCardClasses)
+        {
+            if (cls == (int)SabberStoneCore.Enums.CardClass.NEUTRAL || cls == (int)heroClass) return true;
+            if (touristClass != SabberStoneCore.Enums.CardClass.INVALID && cls == (int)touristClass) matchesTourist = true;
+        }
+        if (!matchesTourist || nativeCardSet != 1905) return false;
+        return allowOffClassTouristForFilter || nativeTouristTag <= 0;
+    }
+
+    internal static bool ExceedsNativeTouristLimit(IEnumerable<string> deckCardIds, string candidateCardId, int candidateTouristTag)
+    {
+        bool isTourist = candidateTouristTag > 0 || (TryGetCard(candidateCardId, out var card) && IsTourist(card));
+        return isTourist && CountNativeTourists(deckCardIds) >= 1;
+    }
+
+    internal static SabberStoneCore.Enums.CardClass TouristClass(IEnumerable<string> ids, SabberStoneCore.Enums.CardClass heroClass)
+    {
+        if (ids == null) return SabberStoneCore.Enums.CardClass.INVALID;
+        var resolved = new List<EngineCard>();
+        foreach (string id in ids)
+        {
+            if (string.IsNullOrEmpty(id)) continue;
+            try { var card = Cards.FromId(id); if (card != null) resolved.Add(card); }
+            catch (KeyNotFoundException) { }
+        }
+        return TouristClass(resolved, heroClass);
+    }
+
+    internal static bool IsAllowedInDeck(EngineCard card, SabberStoneCore.Enums.CardClass heroClass, SabberStoneCore.Enums.CardClass touristClass)
+    {
+#if ENGINE_SOURCE
+        return SabberStoneCore.Actions.CardClassRules.IsAllowedInDeck(card, heroClass, touristClass);
+#else
+        if (IsAllowedInDeck(card, heroClass)) return true;
+        return card != null && touristClass != SabberStoneCore.Enums.CardClass.INVALID
+            && touristClass != SabberStoneCore.Enums.CardClass.NEUTRAL
+            && (int)card.Set == 1905 && !IsTourist(card)
+            && (card.Class != SabberStoneCore.Enums.CardClass.NEUTRAL || card[(SabberStoneCore.Enums.GameTag)476] != 0 || card.MultiClassGroup != 0)
+            && IsAllowedInDeck(card, touristClass);
+#endif
     }
 
     internal static bool IsAllowedInDeck(EngineCard card, SabberStoneCore.Enums.CardClass heroClass)
@@ -1633,13 +1855,14 @@ public static class LocalDecks
     internal static bool SideboardEligible(string owner, string cardId) =>
         SideboardEligible(owner, cardId, SabberStoneCore.Enums.CardClass.INVALID);
 
-    internal static bool SideboardEligible(string owner, string cardId, SabberStoneCore.Enums.CardClass heroClass)
+    internal static bool SideboardEligible(string owner, string cardId, SabberStoneCore.Enums.CardClass heroClass,
+        SabberStoneCore.Enums.CardClass touristClass = SabberStoneCore.Enums.CardClass.INVALID)
     {
 #if ENGINE_SOURCE
         if (!SabberStoneCore.Actions.DeckbuildingRules.HasSideboard(owner) || cardId == null) return false;
         EngineCard card;
         try { card = Cards.FromId(cardId); } catch (KeyNotFoundException) { return false; }
-        if (card == null || !SabberStoneCore.Actions.DeckbuildingRules.Eligible(owner, card, SabberStoneCore.Enums.FormatType.FT_WILD, heroClass))
+        if (card == null || !SabberStoneCore.Actions.DeckbuildingRules.Eligible(owner, card, SabberStoneCore.Enums.FormatType.FT_WILD, heroClass, touristClass))
             return false;
         if (owner == SabberStoneCore.Actions.DeckbuildingRules.Zilliax) return true;
         if (owner == SabberStoneCore.Actions.DeckbuildingRules.EtcBandManager) return IsLegalWildCard(cardId);
@@ -1687,6 +1910,11 @@ public static class LocalDecks
 #if ENGINE_SOURCE
         string error = SabberStoneCore.Actions.FabledRules.DeckErrors(ids).FirstOrDefault();
         if (error != null) throw new InvalidOperationException(error);
+#else
+        var list = ids.ToArray();
+        var prebuilt = list.Where(IsPrebuiltDeckCard).Distinct(StringComparer.Ordinal).ToArray();
+        if (prebuilt.Length > 0 && (prebuilt.Length > 1 || list.Length != 1))
+            throw new InvalidOperationException("Prebuilt deck cards (" + string.Join(", ", prebuilt) + ") must be the only card in the deck.");
 #endif
     }
 
@@ -1707,9 +1935,11 @@ public static class LocalDecks
 #endif
     }
 
-    internal static void ValidateRunes(IEnumerable<EngineCard> cards, SabberStoneCore.Enums.CardClass heroClass)
+    internal static void ValidateRunes(IEnumerable<EngineCard> cards, SabberStoneCore.Enums.CardClass heroClass,
+        SabberStoneCore.Enums.CardClass touristClass = SabberStoneCore.Enums.CardClass.INVALID)
     {
-        if (heroClass == SabberStoneCore.Enums.CardClass.DEATHKNIGHT && RuneCounts(cards).Sum() > 3)
+        if ((heroClass == SabberStoneCore.Enums.CardClass.DEATHKNIGHT || touristClass == SabberStoneCore.Enums.CardClass.DEATHKNIGHT)
+            && RuneCounts(cards).Sum() > 3)
             throw new InvalidOperationException("Death Knight decks may require at most three runes.");
     }
 

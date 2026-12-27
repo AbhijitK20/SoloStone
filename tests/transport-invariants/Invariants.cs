@@ -127,7 +127,9 @@ internal static class Invariants
         || DormantRules.IsPrivateTag(tag) || TemporaryRules.IsPrivateTag(tag) || PlayLockRules.IsPrivateTag(tag) || BossRules.IsInternalTag(tag) || CoopRules.IsInternalTag(tag)
         || PayloadRules.IsInternalTag(tag) || AuraSpellRules.IsInternalTag(tag) || HealingRules.IsInternalTag(tag)
         || ShatterRules.IsInternalTag(tag) || HandProgressRules.IsInternalTag(tag) || CthunRules.IsInternalTag(tag)
-        || OldGodRules.IsInternalTag(tag) || AutonomousTurnRules.IsInternalTag(tag) || DiscoverRealRules.IsInternalTag(tag);
+        || OldGodRules.IsInternalTag(tag) || AutonomousTurnRules.IsInternalTag(tag) || DiscoverRealRules.IsInternalTag(tag)
+        || tag == Playable.SequentialChooseBothTag || SpellDamageRules.IsInternalTag(tag)
+        || SabberStoneCore.CardSets.Client.Adventures.Duels.DuelsHeroesBatch1.IsInternalTag(tag);
 
     // The native actor is chosen when the client processes the zone move; a nameless card moved into a public zone
     // stays a Card_Hidden placeholder (bodyless, untargetable) even after a later SHOW names it. GRAVEYARD renders no

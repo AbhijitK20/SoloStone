@@ -201,6 +201,7 @@ internal static class LocalLadder
             // A run fight marker the save refused to roll back would refuse this start ("A run fight is under way") until a
             // relaunch: it is rolled back first, as soon as the save takes it.
             NativeRunModes.FlushFailedStart();
+            NativeDuelsMode.FlushFailedStart();
             // Every check that can refuse runs first: Begin commits Pending only for a match that is ready to stage.
             string lastMode = rematch ? profile.History.LastOrDefault()?.Mode : null;
             bool classic = rematch ? lastMode == CasualRules.ClassicRanked
