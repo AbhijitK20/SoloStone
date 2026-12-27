@@ -29,6 +29,7 @@ namespace SabberStoneCore.Actions
             owner[GameTag.SPELLBURST] <= 0 ? false
                 : owner is Minion m ? m.Zone == m.Controller.BoardZone && !m.ToBeDestroyed && !m.Untouchable && !m.IsSilenced
                 : owner is BoardObject loc ? loc.Zone == loc.Controller.BoardZone && !loc.ToBeDestroyed
+                : owner is Enchantment e ? e.Target is Minion host && host.Zone == host.Controller.BoardZone && !host.ToBeDestroyed && !host.Untouchable && !host.IsSilenced
                 : owner is Weapon w && w.Controller.Hero.Weapon == w);
 
         /// <summary>
@@ -45,7 +46,13 @@ namespace SabberStoneCore.Actions
                 OwnerCondition = ListenerLive,
                 SingleTask = ComplexTask.Create(
                     // Spend before the effect: the glow clears even when the effect does nothing (full hand, no targets).
-                    new CustomTask((g, c, s, t, stack) => s[GameTag.SPELLBURST] = 0),
+                    new CustomTask((g, c, s, t, stack) =>
+                    {
+                        s[GameTag.SPELLBURST] = 0;
+                        if (s is Enchantment e && e.Target is Minion host
+                            && (host.AppliedEnchantments == null || !host.AppliedEnchantments.Exists(a => a != e && a[GameTag.SPELLBURST] > 0)))
+                            host[GameTag.SPELLBURST] = 0;
+                    }),
                     effect)
             };
         }

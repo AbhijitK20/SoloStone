@@ -147,6 +147,9 @@ namespace SabberStoneCore.Model
 
 		public void SetRandomSeed(long seed) => Random.SetSeed(seed);
 
+		/// <summary>Random numbers drawn since the last seeding.</summary>
+		public long RandomDraws => Random.DrawCount;
+
 		///// <summary>
 		///// Gets or sets the list of splitted (and fully resolved) games, derived from this game.
 		///// The values hold the derived game instances and split meta information.
@@ -621,6 +624,9 @@ namespace SabberStoneCore.Model
             if (gameTask is ActivateTitanTask titanActivation &&
                 (titanActivation.Game != this || titanActivation.DecisionId != _optionsDecisionId ||
                  !TitanRules.CanUse(titanActivation.Controller,titanActivation.Source as Minion,titanActivation.ChooseOne,titanActivation.ActionTarget))) return false;
+            if (gameTask is LaunchStarshipTask starshipLaunch &&
+                (starshipLaunch.Game != this || starshipLaunch.DecisionId != _optionsDecisionId ||
+                 !StarshipRules.CanLaunch(starshipLaunch.Controller, starshipLaunch.Source as Minion))) return false;
             if (gameTask is ActivateOldGodTask godActivation &&
                 (godActivation.Game != this || godActivation.DecisionId != _optionsDecisionId ||
                  !(godActivation.Source is Minion god) || !OldGodRules.CanActivate(godActivation.Controller, god))) return false;
@@ -1304,7 +1310,12 @@ namespace SabberStoneCore.Model
 		/// decision (PendingStart == 2) is answered.
 		/// </summary>
 		public void FinishMainStartTriggers()
-        {
+		{
+            if (!Actions.StartOfTurnDecisionRules.Run(CurrentPlayer))
+            {
+                if (Resolution.HasSuspendedEffect) this[Objectives.ObjectiveState.PendingStart] = 2;
+                return;
+            }
             if (Actions.LichKingGuessRules.OpenNext(CurrentPlayer))
             {
                 this[Objectives.ObjectiveState.PendingStart] = 2;
@@ -1673,31 +1684,7 @@ namespace SabberStoneCore.Model
 					minion.LastBoardPosition = minion.ZonePosition;
 				var deathCosts = DeadMinions.ToDictionary(m => m.Id, m => m.Cost);
 				foreach (Minion minion in DeadMinions)
-				{
-					Log(LogLevel.INFO, BlockType.PLAY, "Game", !Logging ? "" : $"{minion} is Dead! Graveyard say 'Hello'!");
-					Actions.CorpseRules.RecordDeath(minion);
-					// Death event created
-					Facts.Died(minion, deathCosts[minion.Id]);
-					TriggerManager.OnDeathTrigger(minion);
-					bool reborn = minion[GameTag.REBORN] == 1 && minion[GameTag.HAS_BEEN_REBORN] == 0;
-
-					minion.Zone.Remove(minion);
-
-					if (minion.HasDeathrattle)
-						minion.ActivateTask(PowerActivation.DEATHRATTLE);
-
-					minion.Controller.GraveyardZone.Add(minion);
-					minion.Controller.NumFriendlyMinionsThatDiedThisTurn++;
-					CurrentPlayer.NumMinionsPlayerKilledThisTurn++;
-					NumMinionsKilledThisTurn++;
-					if (reborn)
-						_rebornMinions.Add(minion);
-
-					//minion.Damage = 0;
-					//minion.IsExhausted = false;
-
-					// should remove tags of dead cards for faster cloning
-				}
+					ProcessDeadMinion(minion, deathCosts[minion.Id]);
 
 				if (History)
 					PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
@@ -1706,6 +1693,31 @@ namespace SabberStoneCore.Model
 			}
 
             CheckDeadHeroes();
+		}
+
+		private void ProcessDeadMinion(Minion minion, int deathCost)
+		{
+			Log(LogLevel.INFO, BlockType.PLAY, "Game", !Logging ? "" : $"{minion} is Dead! Graveyard say 'Hello'!");
+			Actions.CorpseRules.RecordDeath(minion);
+			// Death event created
+			Facts.Died(minion, deathCost);
+			TriggerManager.OnDeathTrigger(minion);
+			bool reborn = minion[GameTag.REBORN] == 1 && minion[GameTag.HAS_BEEN_REBORN] == 0;
+
+			minion.Zone.Remove(minion);
+
+			if (Actions.StarshipRules.IsStarshipPiece(minion))
+				Actions.StarshipRules.EnqueuePieceDeath(this, minion);
+
+			if (minion.HasDeathrattle)
+				minion.ActivateTask(PowerActivation.DEATHRATTLE);
+
+			minion.Controller.GraveyardZone.Add(minion);
+			minion.Controller.NumFriendlyMinionsThatDiedThisTurn++;
+			CurrentPlayer.NumMinionsPlayerKilledThisTurn++;
+			NumMinionsKilledThisTurn++;
+			if (reborn)
+				_rebornMinions.Add(minion);
 		}
 
 		private void ResolveReborns()
@@ -1759,6 +1771,7 @@ namespace SabberStoneCore.Model
             Actions.DormantRules.CheckConditions(this);
             Actions.CombatRules.RefreshIgnoreTaunt(this);
             Actions.TitanRules.Refresh(this);
+            Actions.StarshipRules.Refresh(this);
             RefreshHistoryDisplays();
         }
 

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 12,
+  "currentPoolVersion": 14,
   "boosterId": 714,
   "expansions": [
     {
@@ -2491,7 +2491,27 @@
     },
     {
       "poolVersion": 12,
-      "label": "wave-12-great-dark-beyond",
+      "label": "wave-12-heroes-of-starcraft",
+      "cards": [
+        "SC_000", "SC_001", "SC_002", "SC_003", "SC_004", "SC_008", "SC_009", "SC_010", "SC_011", "SC_012",
+        "SC_013", "SC_015", "SC_018", "SC_019", "SC_020", "SC_021", "SC_022", "SC_023", "SC_750", "SC_751",
+        "SC_752", "SC_753", "SC_754", "SC_755", "SC_756", "SC_757", "SC_758", "SC_759", "SC_760", "SC_761",
+        "SC_762", "SC_763", "SC_764", "SC_765", "SC_783"
+      ]
+    },
+    {
+      "poolVersion": 13,
+      "label": "wave-13-starships",
+      "cards": [
+        "GDB_100", "GDB_101", "GDB_102", "GDB_103", "GDB_104", "GDB_105", "GDB_106", "GDB_107", "GDB_108", "GDB_109",
+        "GDB_110", "GDB_111", "GDB_112", "GDB_120", "GDB_124", "GDB_130", "GDB_340", "GDB_465", "GDB_466", "GDB_474",
+        "GDB_476", "GDB_845", "GDB_856", "GDB_876", "SC_400", "SC_401", "SC_403", "SC_404", "SC_405", "SC_406",
+        "SC_407", "SC_408", "SC_409", "SC_410", "SC_411", "SC_412", "SC_413", "SC_414"
+      ]
+    },
+    {
+      "poolVersion": 14,
+      "label": "wave-14-great-dark-beyond",
       "cards": [
         "GDB_113", "GDB_116", "GDB_117", "GDB_118", "GDB_119", "GDB_121", "GDB_122", "GDB_123", "GDB_125", "GDB_126",
         "GDB_127", "GDB_128", "GDB_129", "GDB_131", "GDB_132", "GDB_133", "GDB_134", "GDB_135", "GDB_136", "GDB_137",

@@ -156,6 +156,25 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.CastleNathriaLowRiskCards.Apply(register);
             Sets.Wild.ThroneOfTheTidesDredge.Apply(register);
             Sets.Wild.BarrensRankedSpells.Apply(register);
+            Sets.Wild.BadlandsQuickdrawCards.Apply(register);
+            Sets.Wild.BadlandsRogueDemonHunterCards.Apply(register);
+            Sets.Wild.BadlandsExcavateCards.Apply(register);
+            Sets.Wild.BadlandsExcavateCollectibles.Apply(register);
+            Sets.Wild.BadlandsDeathKnightWarriorCards.Apply(register);
+            Sets.Wild.BadlandsDruidHunterCards.Apply(register);
+            Sets.Wild.BadlandsGuardianCards.Apply(register);
+            Sets.Wild.BadlandsDruidHunterHighlanderCards.Apply(register);
+            Sets.Wild.BadlandsCrossExpansionCards.Apply(register);
+            Sets.Wild.BadlandsReviewCards.Apply(register);
+            Sets.Wild.BadlandsDestructionCards.Apply(register);
+            Sets.Wild.BadlandsSmallCards.Apply(register);
+            Sets.Wild.BadlandsMageCards.Apply(register);
+            Sets.Wild.BadlandsNeutralCards.Apply(register);
+            Sets.Wild.BadlandsShamanWarlockCards.Apply(register);
+            Sets.Wild.BadlandsPriestPaladinCards.Apply(register);
+            Sets.Wild.BadlandsHighlanderCards.Apply(register);
+            Sets.Wild.BadlandsGangCards.Apply(register);
+            Sets.Wild.BadlandsHandCards.Apply(register);
             Sets.Wild.ScholomanceSpellburstPilot.Apply(register);
             Sets.Wild.ScholomanceSpellburst.Apply(register);
             Sets.Wild.ScholomanceDemonHunterCards.Apply(register);
@@ -165,6 +184,8 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
+            Sets.Wild.StarcraftNonStarshipCards.Apply(register);
+            Sets.Wild.StarshipsCards.Apply(register);
             Sets.Wild.GreatDarkBeyond.GdbCards.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
