@@ -56,18 +56,20 @@ internal static class ClassicHof24AdmissionProof
         Check(All24Ids.Distinct(StringComparer.Ordinal).Count() == 24,
             "All 24 IDs are unique");
 
-        // Exact Wave 12 admission contract (label, delta over Wave 11, cumulative count).
-        var wave12 = WildCatalog.Waves.Single(entry => entry.PoolVersion == 12);
-        Check(wave12.Label == "wave-12-classic-hof-24",
-            "Wave 12 label is wave-12-classic-hof-24, got " + wave12.Label);
-        Check(wave12.CardIds.SequenceEqual(All24Ids),
-            "Wave 12 admits exactly the 24 Classic/HoF IDs in ordinal order");
+        // Exact Wave 25 admission contract (label, delta over Wave 24, cumulative count).
+        var wave25 = WildCatalog.Waves.Single(entry => entry.PoolVersion == 25);
+        Check(wave25.Label == "wave-25-classic-hof-24",
+            "Wave 25 label is wave-25-classic-hof-24, got " + wave25.Label);
+        Check(wave25.CardIds.SequenceEqual(All24Ids),
+            "Wave 25 admits exactly the 24 Classic/HoF IDs in ordinal order");
         Check(WildCatalog.IdsAtVersion(11).Count == 2479,
             "Wave 11 cumulative pool stays pinned at 2479");
-        Check(WildCatalog.IdsAtVersion(12).Count == 2503,
-            "Wave 12 cumulative pool is exactly 2503");
-        Check(WildCatalog.IdsAtVersion(12).Except(WildCatalog.IdsAtVersion(11)).SequenceEqual(All24Ids),
-            "Wave 12 delta over Wave 11 is exactly the 24 Classic/HoF IDs");
+        Check(WildCatalog.IdsAtVersion(24).Count == 4327,
+            "Wave 24 cumulative pool stays pinned at 4327");
+        Check(WildCatalog.IdsAtVersion(25).Count == 4351,
+            "Wave 25 cumulative pool is exactly 4351");
+        Check(WildCatalog.IdsAtVersion(25).Except(WildCatalog.IdsAtVersion(24)).SequenceEqual(All24Ids),
+            "Wave 25 delta over Wave 24 is exactly the 24 Classic/HoF IDs");
 
         // Legacy manifest and quarantine invariants must stay untouched.
         Check(LocalCardCatalog.Current.Count == 252
@@ -577,7 +579,7 @@ internal static class ClassicHof24AdmissionProof
             (
                 "Rogue+SI7 vs Druid+Claw (s505)",
                 CardClass.ROGUE,
-                Enumerable.Repeat("EX1_134", 12).Concat(Enumerable.Repeat("EX1_131", 8)).Concat(Enumerable.Repeat("EX1_145", 4)).ToArray(),
+                Enumerable.Repeat("EX1_134", 8).Concat(Enumerable.Repeat("EX1_131", 8)).Concat(Enumerable.Repeat("EX1_145", 4)).Concat(Enumerable.Repeat("EX1_182", 4)).ToArray(),
                 CardClass.DRUID,
                 Enumerable.Repeat("EX1_165", 14).Concat(Enumerable.Repeat("NEW1_008", 6)).ToArray(),
                 505, 6
