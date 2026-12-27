@@ -257,8 +257,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     {
                         if (!(s is Minion me) || !Alive(me) || !(t is Minion pirate)
                             || pirate[CombatRules.ScratchTag1] == me.Id || c.BoardZone.IsFull) return;
-                        if (!(Generic.Copy(c, s, pirate, Zone.PLAY) is Minion copy) || !Alive(copy)) return;
-                        copy[CombatRules.ScratchTag1] = me.Id;
+                        if (!(Generic.Copy(c, s, pirate, Zone.PLAY, initialize: p => p[CombatRules.ScratchTag1] = me.Id) is Minion copy) || !Alive(copy)) return;
                         var enemy = Pick(g, AttackableEnemies(c));
                         if (enemy != null) Generic.ForcedAttack(c, copy, enemy);
                         if (Alive(copy)) copy.Destroy();

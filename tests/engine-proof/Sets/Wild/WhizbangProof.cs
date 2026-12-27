@@ -1803,6 +1803,63 @@ internal static class WhizbangProof
             var m1 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Id != doc.Id && m.Card.Cost == 1);
             Check(m1 != null, "P3-3: copied chain 3rd Deathrattle summoned 1-Cost minion");
         }
+
+        // P4-1. Shoplifter Goldbeard (TOY_511): initialize marks copy before board entry -> exactly ONE attack (no recursion)
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            Board(g.Player1, "TOY_511");
+            int hp0 = g.Player2.Hero.Health;
+            int attacksBefore = g.HistoryFacts.Query.CombatStarts().Count();
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_522t")), "P4-1: summon 1/1 Pirate with Goldbeard on board");
+            int attacksDelta = g.HistoryFacts.Query.CombatStarts().Count() - attacksBefore;
+            Check(attacksDelta == 1, $"P4-1: Goldbeard copy attacked exactly once (attacks={attacksDelta})");
+            Check(g.Player2.Hero.Health == hp0 - 1, $"P4-1: enemy hero took exactly 1 damage (delta={hp0 - g.Player2.Hero.Health})");
+            Check(g.Player1.BoardZone.CountInteractable() == 2, $"P4-1: no recursive copies left on board (count={g.Player1.BoardZone.CountInteractable()})");
+        }
+
+        // P4-2A. Nesting Golem (TOY_893): default board copy (MIS_302) preserves progression (copied 3/2 -> 2/1 -> gone)
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            var g1 = Board(g.Player1, "TOY_893"); // 4/3
+            g1.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var g32 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "TOY_893");
+            Check(g32 != null && g32.AttackDamage == 3 && g32.Health == 2, "P4-2A: 1st death resummoned 3/2 Golem");
+            Check(Play(g.Player1, Hand(g.Player1, "MIS_302"), g32), "P4-2A: MIS_302 copies 3/2 Golem on board");
+            var copied32 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "TOY_893" && m.Id != g32.Id);
+            Check(copied32 != null && copied32.AttackDamage == 3 && copied32.Health == 2, "P4-2A: copied Golem is 3/2");
+            copied32.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var g21 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "TOY_893" && m.Id != g32.Id);
+            Check(g21 != null && g21.AttackDamage == 2 && g21.Health == 1,
+                $"P4-2A: copied 3/2 Golem resummoned as 2/1 (got {g21?.AttackDamage}/{g21?.Health})");
+            g21.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.BoardZone.CountInteractable(m => m.Card.Id == "TOY_893") == 1, "P4-2A: 2/1 Golem did not resummon");
+        }
+
+        // P4-2B. Floppy Hydra (TOY_897): default board copy (MIS_302) preserves progression (copied 4/8 -> shuffles 8/16)
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            foreach (var x in g.Player1.DeckZone.ToArray()) g.Player1.DeckZone.Remove(x);
+            var h1 = Board(g.Player1, "TOY_897"); // 2/4
+            h1.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var h48 = g.Player1.DeckZone.OfType<Minion>().FirstOrDefault(m => m.Card.Id == "TOY_897");
+            Check(h48 != null && h48.AttackDamage == 4 && h48.Health == 8, "P4-2B: 1st death shuffled 4/8 Hydra");
+            Generic.Draw(g.Player1, h48);
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, h48), "P4-2B: 4/8 Hydra played from hand");
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "MIS_302"), h48), "P4-2B: MIS_302 copies 4/8 Hydra on board");
+            var copied48 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "TOY_897" && m.Id != h48.Id);
+            Check(copied48 != null && copied48.AttackDamage == 4 && copied48.Health == 8, "P4-2B: copied Hydra is 4/8");
+            copied48.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var h816 = g.Player1.DeckZone.OfType<Minion>().FirstOrDefault(m => m.Card.Id == "TOY_897");
+            Check(h816 != null && h816.AttackDamage == 8 && h816.Health == 16,
+                $"P4-2B: copied 4/8 Hydra shuffled 8/16 (got {h816?.AttackDamage}/{h816?.Health})");
+        }
     }
 
     private static void Check(bool condition, string message) =>

@@ -25,6 +25,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         };
 
         private static readonly string[] RpsOptions = { "MIS_916a", "MIS_916b", "MIS_916c" };
+        private const int NestingGolemKey = 105490;
+        private const int FloppyHydraAtkKey = 105495;
+        private const int FloppyHydraHpKey = 105496;
 
         private static readonly CustomTask ProGamerResolveTask = new CustomTask(ResolveProGamerOpponentPick);
 
@@ -520,7 +523,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 105490, "TOY_893", card => Death(card, (g, c, s, t, k) =>
             {
                 if (c.BoardZone.IsFull || !(s is Minion dead)) return;
-                int prevLoss = dead[CombatRules.ScratchTag1];
+                var storedLoss = PayloadRules.Entries(dead, NestingGolemKey).LastOrDefault();
+                int prevLoss = storedLoss != null ? storedLoss[PayloadRules.Value] : 0;
                 int nextLoss = prevLoss + 1;
                 int nextAtk = Math.Max(0, dead.Card.ATK - nextLoss);
                 int nextHp = dead.Card.Health - nextLoss;
@@ -528,11 +532,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 var golem = (Minion)Entity.FromCard(c, dead.Card, new EntityData
                 {
                     [GameTag.CREATOR] = dead.Id,
-                    [GameTag.DISPLAYED_CREATOR] = dead.Id,
-                    [CombatRules.ScratchTag1] = nextLoss
+                    [GameTag.DISPLAYED_CREATOR] = dead.Id
                 });
                 golem.AttackDamage = nextAtk;
                 golem.BaseHealth = nextHp;
+                PayloadRules.StoreValue(golem, NestingGolemKey, nextLoss, PayloadPolicy.Copy);
                 Generic.SummonBlock(g, golem, -1, dead);
             }));
 
@@ -560,19 +564,21 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 105495, "TOY_897", card => Death(card, (g, c, s, t, k) =>
             {
                 if (!(s is Minion dead) || c.DeckZone.IsFull) return;
-                int baseAtk = dead[CombatRules.ScratchTag1] > 0 ? dead[CombatRules.ScratchTag1] : dead.Card.ATK;
-                int baseHp = dead[CombatRules.ScratchTag2] > 0 ? dead[CombatRules.ScratchTag2] : dead.Card.Health;
+                var storedAtk = PayloadRules.Entries(dead, FloppyHydraAtkKey).LastOrDefault();
+                var storedHp = PayloadRules.Entries(dead, FloppyHydraHpKey).LastOrDefault();
+                int baseAtk = storedAtk != null && storedAtk[PayloadRules.Value] > 0 ? storedAtk[PayloadRules.Value] : dead.Card.ATK;
+                int baseHp = storedHp != null && storedHp[PayloadRules.Value] > 0 ? storedHp[PayloadRules.Value] : dead.Card.Health;
                 int nextAtk = Math.Min(int.MaxValue / 2, baseAtk * 2);
                 int nextHp = Math.Min(int.MaxValue / 2, baseHp * 2);
                 var copy = (Minion)Entity.FromCard(c, dead.Card, new EntityData
                 {
                     [GameTag.CREATOR] = dead.Id,
-                    [GameTag.DISPLAYED_CREATOR] = dead.Id,
-                    [CombatRules.ScratchTag1] = nextAtk,
-                    [CombatRules.ScratchTag2] = nextHp
+                    [GameTag.DISPLAYED_CREATOR] = dead.Id
                 });
                 copy.AttackDamage = nextAtk;
                 copy.BaseHealth = nextHp;
+                PayloadRules.StoreValue(copy, FloppyHydraAtkKey, nextAtk, PayloadPolicy.Copy);
+                PayloadRules.StoreValue(copy, FloppyHydraHpKey, nextHp, PayloadPolicy.Copy);
                 Generic.ShuffleIntoDeck(c, dead, copy);
             }));
 
