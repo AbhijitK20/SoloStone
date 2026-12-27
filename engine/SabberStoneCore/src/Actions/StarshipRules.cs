@@ -174,7 +174,8 @@ namespace SabberStoneCore.Actions
             int id = starship[LaunchActorTag];
             if (id <= 0) return null;
             return starship.Game.IdEntityDic.TryGetValue(id, out var actor)
-                && actor.Card.Id == _launchCardId
+                && Cards.TryFromId(_launchCardId, out var launchCard)
+                && actor.Card.IsSameCardAs(launchCard)
                 && actor.Controller == starship.Controller
                 && actor.Zone == actor.Controller.SetasideZone
                 && actor[GameTag.PARENT_CARD] == starship.Id
