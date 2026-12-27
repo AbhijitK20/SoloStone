@@ -241,6 +241,28 @@ namespace SabberStoneCore.Actions
             }
         }
 
+        internal static void ChangingDefinition(Minion starship, Card newCard)
+        {
+            if (starship == null) return;
+            bool wasStarship = IsStarship(starship);
+            Reset(starship);
+            if (!wasStarship) return;
+            // Clear assembly-specific Starship overrides when transforming into another card so
+            // non-Legendary replacements (e.g. Polymorph -> Sheep) do not stay ELITE / Legendary.
+            void ClearOverride(GameTag tag)
+            {
+                if (!starship.NativeTags.Remove(tag)) return;
+                if (starship.Game.History)
+                    starship.Game.PowerHistory.Add(PowerHistoryBuilder.TagChange(starship.Id, tag, newCard?[tag] ?? 0));
+            }
+            ClearOverride(GameTag.ELITE);
+            ClearOverride(GameTag.TAG_SCRIPT_DATA_NUM_1);
+            ClearOverride(GameTag.USE_ALTERNATE_CARD_TEXT);
+            ClearOverride(IsRelaunchedTag);
+            ClearOverride(LaunchTriggerTag);
+            ClearOverride(GameTag.SPELLBURST);
+        }
+
         internal static AssemblySnapshot CaptureAssemblyForReset(Minion starship)
         {
             if (starship == null) return null;

@@ -111,6 +111,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
                         // #192: a resummoned Soldier keeps the tier it died at, never the controller's current one.
                         HeraldRules.PreserveTier(entities[i], minion);
                     }
+                    StarshipRules.CopyState(entities[i] as Minion, minion, copiedAttachments: false);
 					Generic.SummonBlock.Invoke(game, minion,
 						SummonTask.GetPosition(in source, _side, stack?.Number ?? 0, ref alternateCount),
 						source);

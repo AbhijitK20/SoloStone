@@ -534,7 +534,7 @@ namespace SabberStoneCore.Actions
 
                 OldGodRules.Reset(p);
                 TitanRules.Reset(p as Minion);
-                StarshipRules.Reset(p as Minion);
+                StarshipRules.ChangingDefinition(p as Minion, newCard);
                 PayloadRules.Clear(p);
                 SwapRules.ChangingDefinition(p);
                 if (p.Card.Shatter != null || newCard.Shatter != null) ShatterRules.ChangingDefinition(p, newCard);

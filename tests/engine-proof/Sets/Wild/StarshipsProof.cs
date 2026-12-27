@@ -88,7 +88,8 @@ internal static class StarshipsProof
         VerifyCloneSnapshotAndFairViewPrivacy();
         VerifyAstraRegressions();
         VerifyAstraPass2Regressions();
-        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot, fair-view & Astra pass 1+2 regressions");
+        VerifyAstraPass3Regressions();
+        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot, fair-view & Astra pass 1-3 regressions");
     }
 
     private static void VerifyAll38Registered()
@@ -1151,6 +1152,114 @@ internal static class StarshipsProof
             int rushEntries = g.RushMinions.Count(id => id == relaunched.Id);
             Check(relaunched.IsRush && relaunched.AttackableByRush && !relaunched.IsExhausted && rushEntries == 1,
                 $"Raynor relaunched Rush Starship must appear exactly once in RushMinions (got {rushEntries})");
+        }
+    }
+
+    private static void VerifyAstraPass3Regressions()
+    {
+        // P3-1 (HIGH): Non-board SummonCopyTask copies (Hand: Eureka!, Deck: Zerek's Cloning Gallery, Graveyard: Hadronox)
+        // must reconstruct assembled Starship stats, cost, keywords, pieces, and piece effects.
+        {
+            // Hand copy via Eureka! (BOT_099)
+            var gHand = NewGame(true, CardClass.SHAMAN, CardClass.MAGE, seed: 4001);
+            var ph = gHand.Player1;
+            Kill(gHand, Summon(gHand, ph, "GDB_100")); // 3/4 Taunt DR:+4 Armor, Cost 4
+            Kill(gHand, Summon(gHand, ph, "GDB_109")); // 3/2 Lifesteal, Cost 2 -> 6/6 Cost 6
+            var hShip = StarshipRules.BuildingStarship(ph);
+            LaunchViaDecision(gHand, ph, hShip);
+            while (ph.HandZone.Count > 0) ph.HandZone.Remove(ph.HandZone.First());
+            Check(Generic.ReturnToHandBlock(ph, hShip), "bounce Starship to hand for Eureka!");
+            ph.BaseMana = 10; ph.UsedMana = 0;
+            var eureka = Generic.DrawCard(ph, Cards.FromId("BOT_099"));
+            Check(gHand.Process(PlayCardTask.Any(ph, eureka)), "cast Eureka! on hand Starship");
+            var eurekaCopy = ph.BoardZone.Interactable.Single(StarshipRules.IsStarship);
+            Check(eurekaCopy.AttackDamage == 6 && eurekaCopy.BaseHealth == 6 && eurekaCopy.Cost == 6
+                && eurekaCopy.HasTaunt && eurekaCopy.HasLifeSteal && eurekaCopy.HasDeathrattle
+                && StarshipRules.PieceCount(eurekaCopy) == 2,
+                $"Eureka! hand copy must be 6/6 Cost 6 Taunt/Lifesteal/DR with 2 pieces (got {eurekaCopy.AttackDamage}/{eurekaCopy.BaseHealth} cost={eurekaCopy.Cost} pieces={StarshipRules.PieceCount(eurekaCopy)})");
+            int armorPre = ph.Hero.Armor;
+            Kill(gHand, eurekaCopy);
+            Check(ph.Hero.Armor == armorPre + 4, "Eureka! hand copy fires Arkonite Deathrattle (+4 Armor)");
+
+            // Deck copy via Zerek's Cloning Gallery (BOT_567)
+            var gDeck = NewGame(true, CardClass.PRIEST, CardClass.MAGE, seed: 4002);
+            var pd = gDeck.Player1;
+            Kill(gDeck, Summon(gDeck, pd, "GDB_100")); // 3/4 Taunt DR:+4 Armor, Cost 4
+            Kill(gDeck, Summon(gDeck, pd, "GDB_109")); // 3/2 Lifesteal, Cost 2 -> 6/6 Cost 6
+            var dShip = StarshipRules.BuildingStarship(pd);
+            LaunchViaDecision(gDeck, pd, dShip);
+            while (pd.DeckZone.Count > 0) pd.DeckZone.Remove(pd.DeckZone.First());
+            pd.BoardZone.Remove(dShip);
+            dShip.Reset();
+            Generic.ShuffleIntoDeck(pd, pd.Hero, dShip);
+            pd.BaseMana = 10; pd.UsedMana = 0;
+            var gallery = Generic.DrawCard(pd, Cards.FromId("BOT_567"));
+            Check(gDeck.Process(PlayCardTask.Any(pd, gallery)), "cast Zerek's Cloning Gallery on deck Starship");
+            var galleryCopy = pd.BoardZone.Interactable.Single(StarshipRules.IsStarship);
+            Check(galleryCopy.AttackDamage == 1 && galleryCopy.BaseHealth == 1 && galleryCopy.Cost == 6
+                && galleryCopy.HasTaunt && galleryCopy.HasLifeSteal && galleryCopy.HasDeathrattle
+                && StarshipRules.PieceCount(galleryCopy) == 2,
+                $"Cloning Gallery deck copy must be 1/1 Cost 6 Taunt/Lifesteal/DR with 2 pieces (got {galleryCopy.AttackDamage}/{galleryCopy.BaseHealth} cost={galleryCopy.Cost} pieces={StarshipRules.PieceCount(galleryCopy)})");
+            int galleryArmorPre = pd.Hero.Armor;
+            Kill(gDeck, galleryCopy);
+            Check(pd.Hero.Armor == galleryArmorPre + 4, "Cloning Gallery deck copy fires Arkonite Deathrattle (+4 Armor)");
+
+            // Graveyard resummon via Hadronox (ICC_835)
+            var gGrave = NewGame(true, CardClass.DRUID, CardClass.MAGE, seed: 4003);
+            var pg = gGrave.Player1;
+            Kill(gGrave, Summon(gGrave, pg, "GDB_100")); // 3/4 Taunt DR:+4 Armor, Cost 4
+            Kill(gGrave, Summon(gGrave, pg, "GDB_109")); // 3/2 Lifesteal, Cost 2 -> 6/6 Cost 6
+            var gShip = StarshipRules.BuildingStarship(pg);
+            LaunchViaDecision(gGrave, pg, gShip);
+            Kill(gGrave, gShip);
+            Check(gShip.Zone == pg.GraveyardZone && gShip.HasTaunt, "dead Taunt Starship is in Graveyard");
+            var hadronox = Summon(gGrave, pg, "ICC_835");
+            Kill(gGrave, hadronox);
+            var resummoned = pg.BoardZone.Interactable.Single(StarshipRules.IsStarship);
+            Check(resummoned.AttackDamage == 6 && resummoned.BaseHealth == 6 && resummoned.Cost == 6
+                && resummoned.HasTaunt && resummoned.HasLifeSteal && resummoned.HasDeathrattle
+                && StarshipRules.PieceCount(resummoned) == 2,
+                $"Hadronox graveyard copy must be 6/6 Cost 6 Taunt/Lifesteal/DR with 2 pieces (got {resummoned.AttackDamage}/{resummoned.BaseHealth} cost={resummoned.Cost} pieces={StarshipRules.PieceCount(resummoned)})");
+            int graveArmorPre = pg.Hero.Armor;
+            Kill(gGrave, resummoned);
+            Check(pg.Hero.Armor == graveArmorPre + 4, "Hadronox graveyard copy fires Arkonite Deathrattle (+4 Armor)");
+        }
+
+        // P3-2 (MEDIUM): Transforming a Starship (Polymorph -> Sheep) clears ELITE, piece count, alternate text,
+        // relaunch, and Spellburst overrides so non-Legendary replacement identity and Reincarnate targeting work.
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 4004);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_100")); // Taunt
+            Kill(g, Summon(g, p, "GDB_104")); // Spellburst
+            var ship = StarshipRules.BuildingStarship(p);
+            LaunchViaDecision(g, p, ship);
+            Kill(g, ship);
+            p.BaseMana = 10; p.UsedMana = 0;
+            Check(g.Process(PlayCardTask.Any(p, Generic.DrawCard(p, Cards.FromId("SC_400")))), "play Raynor to get IS_RELAUNCHED_STARSHIP=1");
+            var target = p.BoardZone.Interactable.Single(StarshipRules.IsStarship);
+            Check(Entity.IsLegendary(target) && target[StarshipRules.IsRelaunchedTag] == 1
+                && target[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2 && target[GameTag.USE_ALTERNATE_CARD_TEXT] == 1
+                && target[GameTag.SPELLBURST] == 1,
+                "relaunched Starship carries ELITE, relaunch, script count, alternate text, and Spellburst before Polymorph");
+
+            p.BaseMana = 10; p.UsedMana = 0;
+            var poly = Generic.DrawCard(p, Cards.FromId("CS2_022")); // Polymorph -> 1/1 Sheep (CS2_tk1)
+            Check(g.Process(PlayCardTask.Any(p, poly, target)), "cast Polymorph on relaunched Starship");
+            Check(target.Card.Id == "CS2_tk1" && !Entity.IsLegendary(target) && target[GameTag.ELITE] == 0,
+                $"Polymorphed Starship must be non-Legendary Sheep (card={target.Card.Id}, elite={target[GameTag.ELITE]})");
+            Check(target[GameTag.TAG_SCRIPT_DATA_NUM_1] == 0 && target[GameTag.USE_ALTERNATE_CARD_TEXT] == 0
+                && target[StarshipRules.IsRelaunchedTag] == 0 && target[GameTag.SPELLBURST] == 0
+                && StarshipRules.PieceCount(target) == 0,
+                "Polymorph cleared piece count, alternate text, relaunch, Spellburst, and stored payloads");
+
+            // Reincarnate (FP1_025) rejects Legendary targets (!Entity.IsLegendary) and must now accept the Sheep.
+            p.BaseMana = 10; p.UsedMana = 0;
+            var reincarnate = Generic.DrawCard(p, Cards.FromId("FP1_025"));
+            Check(reincarnate.ValidPlayTargets.Contains(target), "Reincarnate must be able to target Polymorphed Sheep");
+            Check(g.Process(PlayCardTask.Any(p, reincarnate, target)), "cast Reincarnate on Polymorphed Sheep");
+            Check(p.BoardZone.Interactable.Any(m => m.Card.Id == "CS2_tk1" && !Entity.IsLegendary(m)),
+                "Reincarnated Sheep stays a non-Legendary Sheep");
         }
     }
 }
