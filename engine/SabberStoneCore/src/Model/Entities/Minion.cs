@@ -445,7 +445,8 @@ namespace SabberStoneCore.Model.Entities
             GameTag.DEATHRATTLE, GameTag.BATTLECRY, GameTag.INSPIRE, GameTag.SPELLBURST,
             GameTag.SPELLPOWER, GameTag.ENRAGED, GameTag.TRIGGER_VISUAL, Actions.CombatRules.Tag4128,
             GameTag.ARMOR, GameTag.HEALTH_MINIMUM, GameTag.DAMAGE, GameTag.NUM_ATTACKS_THIS_TURN,
-            GameTag.DORMANT_AWAKENED_THIS_TURN, Actions.BonusEffects.Keyword1, Actions.BonusEffects.Keyword2
+            GameTag.DORMANT_AWAKENED_THIS_TURN, Actions.BonusEffects.Keyword1, Actions.BonusEffects.Keyword2,
+            Actions.FrenzyRules.FrenzyTag
         };
 
         internal EntityData CaptureTransformStatus(Card replacement)

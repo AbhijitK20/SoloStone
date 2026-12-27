@@ -86,7 +86,7 @@ namespace SabberStoneCore.Actions
             NotifyCompletionListeners(c, chosen);
         }
 
-        private static void NotifyCompletionListeners(Controller c, IPlayable chosen)
+        internal static void NotifyCompletionListeners(Controller c, IPlayable chosen)
         {
             if (chosen[BoundEntity] != 0) chosen = c.Game.IdEntityDic[chosen[BoundEntity]];
             foreach (var listener in c.BoardZone.Interactable.Where(m => CompletionListeners.Contains(m.Card)

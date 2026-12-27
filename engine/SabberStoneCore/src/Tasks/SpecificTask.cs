@@ -681,7 +681,7 @@ namespace SabberStoneCore.Tasks
 
 					ICharacter randTarget = entity.GetRandomValidTarget();
 
-					if (card.MustHaveTargetToPlay && randTarget == null)
+					if (card.MustHaveTargetToPlay && !Actions.PoweredAim.Dropped(entity) && randTarget == null)
 						continue;
 
 					int randChooseOne = g.Random.Next(1, 3);
@@ -749,7 +749,7 @@ namespace SabberStoneCore.Tasks
 					var entity = (Playable)Entity.FromCard(c, card);
 					ICharacter randTarget = entity.GetRandomValidTarget(p as ICharacter);
 
-					if (card.MustHaveTargetToPlay && randTarget == null)
+					if (card.MustHaveTargetToPlay && !Actions.PoweredAim.Dropped(entity) && randTarget == null)
 						continue;
 
 					game.TaskQueue.StartEvent();
@@ -921,7 +921,7 @@ namespace SabberStoneCore.Tasks
 				Spell entity = (Spell) Entity.FromCard(in c, in history.SourceCard);
 				ICharacter randTarget = entity.GetRandomValidTarget();
 
-				if (history.SourceCard.MustHaveTargetToPlay && randTarget == null)
+				if (history.SourceCard.MustHaveTargetToPlay && !Actions.PoweredAim.Dropped(entity) && randTarget == null)
 					continue;
 
 				using (var historyCast = g.Facts.Cast(entity, HistoryCastKind.Repeat))
