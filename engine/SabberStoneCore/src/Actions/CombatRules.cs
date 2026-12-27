@@ -23,7 +23,13 @@ namespace SabberStoneCore.Actions
         internal const GameTag AttackEntryDepth = (GameTag)31373;
         public const GameTag DoubleHeroDamage = (GameTag)31374;
         public const GameTag SecretTriggeredCount = (GameTag)31375;
-        private const GameTag RedirectingHeroDamage = (GameTag)31377;
+        // 31377 is SpellDamageRules.DoubleSpellDamageBonus.
+        public const GameTag ScratchTag1 = (GameTag)31379;
+        public const GameTag ScratchTag2 = (GameTag)31380;
+        public const GameTag ScratchTag3 = (GameTag)31381;
+        public const GameTag ScratchTag4 = (GameTag)31382;
+        public const GameTag ScratchTag5 = (GameTag)31383;
+        private const GameTag RedirectingHeroDamage = (GameTag)31384;
         // Unnamed client tag. The card data puts it on Fyrakk the Blazing, Captain Crowley, Tortolla, The Great Dracorex, Razidir and
         // some spells and locations; its meaning is unknown and it is not fire immunity, so no rule reads it. Silence still clears it.
         public const GameTag Tag4128 = (GameTag)4128;
@@ -31,6 +37,9 @@ namespace SabberStoneCore.Actions
 
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
+        private static readonly CardDefinitionSet TradeUpgrades = new CardDefinitionSet();
+        private static readonly Dictionary<string, Action<Game, Controller, Minion, int>> ArmorGainMinions =
+            new Dictionary<string, Action<Game, Controller, Minion, int>>(StringComparer.Ordinal);
         private static readonly Dictionary<int, int> MinionDamageMultipliers = new Dictionary<int, int>();
         private static readonly CardDefinitionSet HeroDamageRedirectors = new CardDefinitionSet();
         private static readonly Dictionary<int, Func<Weapon, bool>> WeaponDurabilityGuards = new Dictionary<int, Func<Weapon, bool>>();
@@ -67,6 +76,26 @@ namespace SabberStoneCore.Actions
             return true;
         }
 
+        public static void RegisterTradeUpgrade(Card card) => TradeUpgrades.Add(card);
+
+        internal static void OnCardTraded(IPlayable source)
+        {
+            if (source == null || TradeUpgrades.IsEmpty || !TradeUpgrades.Includes(source.Card)) return;
+            int current = source[GameTag.TAG_SCRIPT_DATA_NUM_1];
+            if (current <= 0) current = Math.Max(1, source.Card[GameTag.TAG_SCRIPT_DATA_NUM_1]);
+            source[GameTag.TAG_SCRIPT_DATA_NUM_1] = current + 1;
+        }
+
+        public static void RegisterArmorGainMinion(Card card, Action<Game, Controller, Minion, int> effect)
+        {
+            if (card == null) throw new ArgumentNullException(nameof(card));
+            if (effect == null) throw new ArgumentNullException(nameof(effect));
+            if (effect.Target != null)
+                throw new ArgumentException("Armor gain minion effects must be pure static methods.", nameof(effect));
+            ArmorGainMinions[card.Id] = effect;
+        }
+
+        internal static Func<ICharacter, bool, bool> ReplaceAttackHook;
         internal static void PreventOutgoingAttackDamage(Card card) => NoOutgoingAttackDamage.Add(card);
         internal static int OutgoingAttackDamage(ICharacter source) =>
             !NoOutgoingAttackDamage.IsEmpty && source is Minion minion
@@ -173,6 +202,8 @@ namespace SabberStoneCore.Actions
         internal static int CapHeroDamage(Hero target, int damage)
         {
             if (target == null || damage <= 0) return damage;
+            if (target.Weapon != null && target.Weapon[FestivalHandRules.ExtraHeroDamageTaken] > 0 && target.Weapon[GameTag.SILENCED] == 0)
+                damage = DamageArithmetic.Add(damage, target.Weapon[FestivalHandRules.ExtraHeroDamageTaken]);
             if (target.Weapon != null && target.Weapon[DoubleHeroDamage] > 0 && target.Weapon[GameTag.SILENCED] == 0)
                 damage = DamageArithmetic.Double(damage, 1);
             if (damage <= 1) return damage;
@@ -186,6 +217,7 @@ namespace SabberStoneCore.Actions
 
         internal static bool ReplaceDamage(Hero target, int damage)
         {
+            if (FestivalHandRules.TryReplaceHeroDamage(target, damage)) return true;
             var weapon = target?.Weapon;
             if (damage <= 0 || weapon == null || weapon.Durability <= 0 || weapon[GameTag.SILENCED] != 0
                 || weapon[ReplaceHeroDamage] == 0) return false;
@@ -210,9 +242,18 @@ namespace SabberStoneCore.Actions
             if (amount <= 0) return;
             var owner = hero.Controller;
             var enchantments = owner.AppliedEnchantments;
-            if (enchantments == null || enchantments.Count == 0) return;
-            foreach (var e in enchantments.Where(e => e.Card.Id == "TTN_811e").ToArray())
-                Generic.AddEnchantmentBlock(hero.Game, Cards.FromId("TTN_811e1"), e, hero, amount);
+            if (enchantments != null && enchantments.Count > 0)
+            {
+                foreach (var e in enchantments.Where(e => e.Card.Id == "TTN_811e").ToArray())
+                    Generic.AddEnchantmentBlock(hero.Game, Cards.FromId("TTN_811e1"), e, hero, amount);
+            }
+            if (ArmorGainMinions.Count > 0)
+            {
+                foreach (var minion in owner.BoardZone.Interactable.ToArray())
+                    if (!minion.IsDead && !minion.ToBeDestroyed && !minion.IsSilenced
+                        && ArmorGainMinions.TryGetValue(minion.Card.Id, out var handler))
+                        handler(hero.Game, owner, minion, amount);
+            }
         }
 
         internal static Action<Controller> CounteredChooseOneSpell;

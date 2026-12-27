@@ -168,6 +168,8 @@ namespace SabberStoneCore.Model.Entities
 						return HasStealth ? 1 : 0;
 					case GameTag.IMMUNE:
 						return IsImmune ? 1 : 0;
+					case GameTag.CANT_ATTACK:
+						return CantAttack ? 1 : 0;
 					case GameTag.TAUNT:
 						return HasTaunt ? 1 : 0;
 					case GameTag.CANT_BE_TARGETED_BY_SPELLS:
@@ -390,7 +392,10 @@ namespace SabberStoneCore.Model.Entities
             if (source is Spell && minion != null)
                 damage = Actions.DamageArithmetic.Double(damage, waveArtificers ?? Actions.SpellDamageRules.CountMoargArtificers(game));
             if (minion != null) damage = Actions.DamageArithmetic.Double(damage, Actions.CombatRules.TarMultiplier(game));
+            if (minion != null && CardSets.Client.WildEffectHooks.MinionDamageDoubleCount != null)
+                damage = Actions.DamageArithmetic.Double(damage, CardSets.Client.WildEffectHooks.MinionDamageDoubleCount(minion, source));
             if (Actions.CombatRules.PreventsFire(source.Card.Type, source.Card[GameTag.SPELL_SCHOOL], this)) return 0;
+            if (hero != null && source != null && Actions.ShudderblockRules.BlocksHeroDamage(source, hero)) return 0;
 
 			// Retail (Tyrande/Eternal Firebolt clip): a granted repeat fires at the victim the earlier cast
 			// killed, and that second hit still registers on the corpse in the graveyard. The allowance is
@@ -672,6 +677,8 @@ namespace SabberStoneCore.Model.Entities
 		/// <param name="armor"></param>
 		public void GainArmor(IPlayable source, int armor)
 		{
+			if (source is HeroPower && this is Hero && ReferenceEquals(Controller.Hero, this) && armor > 0)
+				armor += Controller[Actions.FestivalHandRules.HeroPowerExtraArmor];
 			Game.Log(LogLevel.INFO, BlockType.ACTION, "Character", !Game.Logging? "":$"{this} gaining armor for {armor}.");
 			using (Game.History ? Game.PowerHistory.Visual(Game, Presentation.VisualPhase.Armor, source, this) : null)
 				Armor += armor;
@@ -966,11 +973,11 @@ namespace SabberStoneCore.Model.Entities
 		{
 			get
 			{
-                if (Actions.PlayLockRules.IsSleeping(this) || Actions.TemporaryRules.BlocksAttack(this)) return true;
+                if ((AuraEffects?.CantAttack ?? false) || Actions.PlayLockRules.IsSleeping(this) || Actions.TemporaryRules.BlocksAttack(this)) return true;
 				if (!_data.TryGetValue(GameTag.CANT_ATTACK, out int value))
-					return Card.CantAttack;
+					return Card.CantAttack || AuraEffects?.CantAttack == true;
 				
-				return value > 0;
+				return value > 0 || AuraEffects?.CantAttack == true;
 			}
 			set => this[GameTag.CANT_ATTACK] = value ? 1 : 0;
 		}

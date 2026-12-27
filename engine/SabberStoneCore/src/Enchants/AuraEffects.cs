@@ -150,7 +150,7 @@ namespace SabberStoneCore.Enchants
                 case GameTag.CHARGE: Charge += delta; break;
                 case GameTag.RUSH: RushCount += delta; break;
                 case GameTag.TAUNT: TauntCount += delta; break;
-                case GameTag.LIFESTEAL: LifestealCount += delta; break;
+                case GameTag.LIFESTEAL: if (Type == CardType.MINION) LifestealCount += delta; break;
                 case GameTag.CARD_COSTS_HEALTH:
                     if (!remove && value > 0 && Game != null) HealthCostAppliedAt = Actions.CostRules.NextPaymentOrder(Game);
                     _data[0] += delta; break;
@@ -227,7 +227,7 @@ namespace SabberStoneCore.Enchants
 
 		public bool Lifesteal
 		{
-			get => Type == CardType.MINION && _data[7] > 0;
+			get => Type == CardType.MINION ? _data[7] > 0 : HasSet(GameTag.LIFESTEAL) && SetValue(GameTag.LIFESTEAL) > 0;
 			set => _data[7] = value ? 1 : 0;
 		}
 
@@ -246,7 +246,7 @@ namespace SabberStoneCore.Enchants
 		public bool CantAttack
 		{
 			get => Type == CardType.MINION && _data[9] > 0;
-			set => _data[9] = value ? 1 : 0;
+			set { if (Type == CardType.MINION) _data[9] = value ? 1 : 0; }
 		}
 
 		// External (aura) Stealth, Dungeon Run's Cloak of Invisibility: a counter over the owner's whole board.
@@ -370,8 +370,8 @@ namespace SabberStoneCore.Enchants
 						return Immune;
                     case GameTag.LIFESTEAL when Type == CardType.MINION:
                         return Lifesteal ? 1 : 0;
-					//case GameTag.CANT_ATTACK:
-					//	return CANT_ATTACK;
+					case GameTag.CANT_ATTACK:
+						return Type == CardType.MINION ? _data[9] : 0;
 					case GameTag.CANT_BE_TARGETED_BY_SPELLS:
 					case GameTag.CANT_BE_TARGETED_BY_HERO_POWERS:
 						return CantBeTargetedBySpells ? 1 : 0;
@@ -429,9 +429,9 @@ namespace SabberStoneCore.Enchants
                     case GameTag.LIFESTEAL:
                         _data[7] = value;
                         return;
-					//case GameTag.CANT_ATTACK:
-					//	CANT_ATTACK = value;
-					//	return;
+					case GameTag.CANT_ATTACK:
+						if (Type == CardType.MINION) _data[9] = value;
+						return;
 					case GameTag.CANT_BE_TARGETED_BY_SPELLS:
 					case GameTag.CANT_BE_TARGETED_BY_HERO_POWERS:
 						CantBeTargetedBySpells = value > 0;

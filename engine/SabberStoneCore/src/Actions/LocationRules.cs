@@ -143,6 +143,13 @@ namespace SabberStoneCore.Actions
             source.Power?.Aura?.Activate(source);
         }
 
+        public static BoardObject[] FriendlyTargets(Controller c) => c.BoardZone.GetLocations()
+            .Where(e => !e.ToBeDestroyed && e.Durability > 0).ToArray();
+        public static bool ValidFriendlyTarget(Controller c, IPlayable target)
+        {
+            var targets = FriendlyTargets(c);
+            return target == null ? targets.Length == 0 : targets.Any(e => ReferenceEquals(e, target));
+        }
         public static BoardObject[] ReopenTargets(Controller c) => c.BoardZone.GetLocations().Concat(c.Opponent.BoardZone.GetLocations())
             .Where(e => !e.ToBeDestroyed && e.Durability > 0).ToArray();
         public static bool ValidReopenTarget(Controller c, IPlayable target) => target != null && ReopenTargets(c).Any(e => ReferenceEquals(e, target));
@@ -151,24 +158,15 @@ namespace SabberStoneCore.Actions
         public static BoardObject[] PlayTargets(Controller c, Card card) => card.Power?.BattlecryLocationTarget switch
         {
             LocationTargetKind.Location => ReopenTargets(c),
-            LocationTargetKind.FriendlyLocation => FriendlyBattlecryTargets(c),
+            LocationTargetKind.FriendlyLocation => FriendlyTargets(c),
             _ => BattlecryTargets(c)
         };
         public static bool ValidPlayTarget(Controller c, Card card, IPlayable target) => card.Power?.BattlecryLocationTarget switch
         {
             LocationTargetKind.Location => ValidReopenTarget(c, target),
-            LocationTargetKind.FriendlyLocation => IsValidFriendlyBattlecryTarget(c, target),
+            LocationTargetKind.FriendlyLocation => ValidFriendlyTarget(c, target),
             _ => IsValidBattlecryTarget(c, target)
         };
-
-        public static BoardObject[] FriendlyBattlecryTargets(Controller controller) =>
-            controller.BoardZone.GetLocations().Where(location => !location.ToBeDestroyed && location.Durability > 0).ToArray();
-
-        public static bool IsValidFriendlyBattlecryTarget(Controller controller, IPlayable target)
-        {
-            var targets = FriendlyBattlecryTargets(controller);
-            return target == null ? targets.Length == 0 : targets.Any(location => ReferenceEquals(location, target));
-        }
 
         public static BoardObject[] BattlecryTargets(Controller controller) =>
             controller.Opponent.BoardZone.GetLocations().Where(location => !location.ToBeDestroyed && location.Durability > 0).ToArray();
