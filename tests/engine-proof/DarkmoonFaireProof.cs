@@ -1270,5 +1270,143 @@ internal static class DarkmoonFaireProof
             Check(hiddenPayload == null || hiddenPayload is Unknown,
                 "Opponent FairBotState still masks Keywarden Ivory's stored payload");
         }
+
+        // Codex round-4 #1: Shenanigans (YOP_017) prevents Stage Dive (DMF_526a), Claw Machine (DMF_069), and Free Admission (DMF_113) from buffing retired/replaced minions.
+        {
+            // Stage Dive (DMF_526a)
+            var gs = NewGame(CardClass.WARRIOR);
+            var ps = gs.Player1;
+            var os = gs.Player2;
+            foreach (var old in ps.DeckZone.ToArray()) ps.DeckZone.Remove(old);
+            Entity.FromCard(ps, Cards.FromId("YOP_031"), zone: ps.DeckZone); // Rush minion
+            Entity.FromCard(ps, Cards.FromId("YOP_031"), zone: ps.DeckZone);
+            Core2026Proof.End(gs);
+            Play(gs, AddToHand(os, "YOP_017")); // Shenanigans
+            Core2026Proof.End(gs); // Turn-start draw is draw #1
+            while (ps.DeckZone.Count < 1) Entity.FromCard(ps, Cards.FromId("YOP_031"), zone: ps.DeckZone);
+            Play(gs, AddToHand(ps, "DMF_526a"));
+            var bananaS = ps.HandZone.Single(x => x.Card.Id == "DMF_065t");
+            Check(os.SecretZone.Count == 0 && (bananaS.AppliedEnchantments == null || bananaS.AppliedEnchantments.All(e => e.Card.Id != "DMF_526e")),
+                "Stage Dive does not attach DMF_526e to a Shenanigans Banana");
+
+            // Claw Machine (DMF_069)
+            var gc = NewGame(CardClass.WARRIOR);
+            var pc = gc.Player1;
+            var oc = gc.Player2;
+            foreach (var old in pc.DeckZone.ToArray()) pc.DeckZone.Remove(old);
+            Entity.FromCard(pc, Cards.FromId("CS2_182"), zone: pc.DeckZone);
+            Entity.FromCard(pc, Cards.FromId("CS2_182"), zone: pc.DeckZone);
+            var claw = Summon(pc, "DMF_069");
+            Core2026Proof.End(gc);
+            Play(gc, AddToHand(oc, "YOP_017"));
+            Core2026Proof.End(gc);
+            while (pc.DeckZone.Count < 1) Entity.FromCard(pc, Cards.FromId("CS2_182"), zone: pc.DeckZone);
+            Core2026Proof.Kill(gc, claw);
+            var bananaC = pc.HandZone.Single(x => x.Card.Id == "DMF_065t");
+            Check(oc.SecretZone.Count == 0 && (bananaC.AppliedEnchantments == null || bananaC.AppliedEnchantments.All(e => e.Card.Id != "DMF_069e")),
+                "Claw Machine does not attach DMF_069e to a Shenanigans Banana");
+
+            // Free Admission (DMF_113)
+            var gf = NewGame(CardClass.WARLOCK);
+            var pf = gf.Player1;
+            var of = gf.Player2;
+            foreach (var old in pf.DeckZone.ToArray()) pf.DeckZone.Remove(old);
+            Entity.FromCard(pf, Cards.FromId("CS2_065"), zone: pf.DeckZone); // Demon
+            Entity.FromCard(pf, Cards.FromId("CS2_065"), zone: pf.DeckZone);
+            Core2026Proof.End(gf);
+            Play(gf, AddToHand(of, "YOP_017"));
+            Core2026Proof.End(gf); // Draw #1 happens on turn start
+            while (pf.DeckZone.Count < 2) Entity.FromCard(pf, Cards.FromId("CS2_065"), zone: pf.DeckZone);
+            Play(gf, AddToHand(pf, "DMF_113")); // Draws #2 (becomes Banana) and #3 (Demon)
+            Check(of.SecretZone.Count == 0
+                && pf.HandZone.Any(x => x.Card.Id == "DMF_065t")
+                && pf.HandZone.All(x => x.AppliedEnchantments == null || x.AppliedEnchantments.All(e => e.Card.Id != "DMF_113e")),
+                "Free Admission does not discount when Shenanigans turns a drawn Demon into a Banana");
+        }
+
+        // Codex round-4 #2: BoardRotationRules preserves awakened Dormant state (Imprisoned Phoenix YOP_021).
+        {
+            var g = NewGame(CardClass.MAGE);
+            var p = g.Player1;
+            var o = g.Player2;
+            var phoenix = (Minion)AddToHand(p, "YOP_021");
+            Play(g, phoenix);
+            Check(phoenix.IsDormant, "Imprisoned Phoenix enters play Dormant");
+            Core2026Proof.End(g);
+            Core2026Proof.End(g);
+            Core2026Proof.End(g);
+            Core2026Proof.End(g);
+            Check(!phoenix.IsDormant, "Imprisoned Phoenix awakens after 2 turns");
+            BoardRotationRules.SwitchSides(new System.Collections.Generic.List<(Minion, int)> { (phoenix, 0) }, o.Hero);
+            Check(phoenix.Controller == o && !phoenix.IsDormant,
+                "Rotating awakened Imprisoned Phoenix keeps it awake instead of re-entering Dormant sleep");
+        }
+
+        // Codex round-4 #3: Malevolent Strike (DMF_518) drops impossible discount when the last deck card is removed.
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            foreach (var old in p.DeckZone.ToArray()) p.DeckZone.Remove(old);
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone); // 1 generated card
+            var strike = AddToHand(p, "DMF_518");
+            g.DeathProcessingAndAuraUpdate();
+            Check(strike.Cost == 4, $"Strike with 1 generated card in deck costs 4 (got {strike.Cost})");
+            var masked = FairBotState.Create(g, p.PlayerId, 97, DeckStyle.Control);
+            var mg = masked.FingerprintGame;
+            var ms = mg.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            Check(ms.Cost == 4, $"Masked Strike starts at 4 (got {ms.Cost})");
+            Generic.Draw(mg.Player1);
+            mg.DeathProcessingAndAuraUpdate();
+            Check(mg.Player1.DeckZone.Count == 0 && ms.Cost == 5,
+                $"Masked Strike returns to 5 when last deck card is drawn (got {ms.Cost})");
+        }
+
+        // Codex round-4 #4: Keywarden Ivory (YOP_018) keeps chooser knowledge even if the discovered spell returns to deck.
+        {
+            var g = NewGame(CardClass.MAGE, seed: 5);
+            var p = g.Player1;
+            var o = g.Player2;
+            Play(g, AddToHand(p, "YOP_018"));
+            string pickedId = g.IdEntityDic[p.Choice.Choices[0]].Card.Id;
+            PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
+            var pickedEntity = p.HandZone.Last(x => x.Card.Id == pickedId);
+            Generic.ShuffleIntoDeck(p, p.Hero, pickedEntity);
+            var chooserView = FairBotState.Create(g, p.PlayerId, 23, DeckStyle.Control);
+            var cvg = chooserView.FingerprintGame;
+            int cvHand = cvg.Player1.HandZone.Count;
+            Play(cvg, AddToHand(cvg.Player1, "GAME_005"));
+            Check(cvg.Player1.HandZone.Count == cvHand + 1 && cvg.Player1.HandZone.Any(x => x.Card.Id == pickedId),
+                "Keywarden Ivory chooser's FairBotState retains reward after discovered spell returns to deck");
+            var oppView = FairBotState.Create(g, o.PlayerId, 23, DeckStyle.Control);
+            var ovg = oppView.FingerprintGame;
+            var hiddenPayload = ovg.Player1.SetasideZone.Concat(ovg.Player2.SetasideZone)
+                .FirstOrDefault(x => x[SabberStoneCore.Actions.PayloadRules.Key] == 61956);
+            Check(hiddenPayload == null || hiddenPayload is Unknown,
+                "Opponent FairBotState still masks Keywarden Ivory reward after return to deck");
+        }
+
+        // Codex round-4 #5: Acrobatics (DMF_249e) & Stiltstepper (DMF_229e2) redact private draw IDs in opponent FairBotState.
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, seed: 11);
+            var p = g.Player1;
+            var o = g.Player2;
+            Play(g, AddToHand(p, "DMF_249")); // Acrobatics draws 2
+            Play(g, AddToHand(p, "DMF_229")); // Stiltstepper draws 1
+            var oppView = FairBotState.Create(g, o.PlayerId, 29, DeckStyle.Control);
+            var ovg = oppView.FingerprintGame;
+            var oppMarkers = (ovg.Player1.AppliedEnchantments ?? Enumerable.Empty<Enchantment>())
+                .Concat(ovg.Player2.AppliedEnchantments ?? Enumerable.Empty<Enchantment>())
+                .Where(e => e.Card.Id == "DMF_249e" || e.Card.Id == "DMF_229e2").ToArray();
+            Check(oppMarkers.Length == 2
+                && oppMarkers.All(e => e[SabberStoneCore.Actions.PayloadRules.Link] == 0
+                    && e[SabberStoneCore.Actions.PayloadRules.Value] == 0),
+                "Opponent FairBotState redacts private draw IDs on Acrobatics and Stiltstepper markers");
+            var ownView = FairBotState.Create(g, p.PlayerId, 29, DeckStyle.Control);
+            var pvg = ownView.FingerprintGame;
+            var ownMarkers = pvg.Player1.AppliedEnchantments.Where(e => e.Card.Id == "DMF_249e" || e.Card.Id == "DMF_229e2").ToArray();
+            Check(ownMarkers.Length == 2
+                && ownMarkers.All(e => e[SabberStoneCore.Actions.PayloadRules.Link] != 0),
+                "Owner FairBotState keeps Acrobatics and Stiltstepper draw links");
+        }
     }
 }

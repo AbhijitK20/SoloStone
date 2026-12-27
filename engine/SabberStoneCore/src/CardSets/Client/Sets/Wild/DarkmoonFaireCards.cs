@@ -140,9 +140,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 if (options.Length == 0) return;
                 if (options.Length > 1) g.OnRandomHappened(true);
                 var pick = options[options.Length == 1 ? 0 : g.Random.Next(options.Length)];
-                Generic.DrawBlock(c, pick);
-                if (enchant != null && pick.Zone == c.HandZone)
-                    Generic.AddEnchantmentBlock(g, Cards.FromId(enchant), (IPlayable)s, pick);
+                var drawn = Generic.DrawBlock(c, pick);
+                if (enchant != null && drawn is Minion && drawn.Zone == c.HandZone)
+                    Generic.AddEnchantmentBlock(g, Cards.FromId(enchant), (IPlayable)s, drawn);
             });
             Register(61435, "DMF_054", Tutor(false), "DMF_054t");
             Register(62151, "DMF_054t", Tutor(false, "DMF_054e"));

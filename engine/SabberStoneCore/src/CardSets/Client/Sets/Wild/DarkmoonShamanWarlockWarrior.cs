@@ -82,19 +82,19 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Effects.Attack_N(3), Effects.Lifesteal));
             Register(61205, "DMF_113", new CustomTask((g, c, s, t, stack) =>
             {
-                var drawn = new List<Minion>();
+                var drawn = new List<IPlayable>();
                 for (int i = 0; i < 2; i++)
                 {
                     var choices = c.DeckZone.OfType<Minion>().ToArray();
                     if (choices.Length == 0) return;
                     if (choices.Length > 1) g.OnRandomHappened(true);
                     var pick = choices[choices.Length == 1 ? 0 : g.Random.Next(choices.Length)];
-                    Generic.Draw(c, pick);
-                    drawn.Add(pick);
+                    var result = Generic.Draw(c, pick);
+                    if (result != null) drawn.Add(result);
                 }
-                if (drawn.All(m => m.IsRace(Race.DEMON)))
-                    foreach (var m in drawn.Where(m => m.Zone == c.HandZone))
-                        Generic.AddEnchantmentBlock(g, Cards.FromId("DMF_113e"), (IPlayable)s, m);
+                if (drawn.Count == 2 && drawn.All(x => x is Minion m && m.IsRace(Race.DEMON)))
+                    foreach (var x in drawn.Where(x => x.Zone == c.HandZone))
+                        Generic.AddEnchantmentBlock(g, Cards.FromId("DMF_113e"), (IPlayable)s, x);
             }));
             Register(61209, "DMF_113e", configure: card => BlackTemple.BlackTempleCards.ConfigureEnchant(card, Effects.ReduceCost(2)));
             Register(61206, "DMF_114");

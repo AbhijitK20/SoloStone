@@ -23,6 +23,7 @@ namespace SabberStoneCore.Actions
         internal static void SwitchSides(List<(Minion Minion, int Position)> moves, IEntity source)
         {
             var transfers = moves.Select(move => (move.Minion, move.Position, Destination: move.Minion.Controller.Opponent)).ToArray();
+            var dormant = transfers.Select(move => DormantRules.PreserveControl(move.Minion)).ToArray();
             var history = transfers.Select(move =>
                 move.Destination.BoardZone.IsFull && !transfers.Any(other => other.Minion.Controller == move.Destination)
                     ? null : move.Minion.Game.Facts.ControlTransfer(move.Minion, source)).ToArray();
@@ -56,6 +57,7 @@ namespace SabberStoneCore.Actions
             finally
             {
                 for (int i = history.Length - 1; i >= 0; i--) history[i]?.Dispose();
+                for (int i = dormant.Length - 1; i >= 0; i--) dormant[i]?.Dispose();
             }
             transfers.FirstOrDefault().Destination?.Game.AuraUpdate();
         }

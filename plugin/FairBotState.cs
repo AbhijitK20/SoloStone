@@ -764,17 +764,15 @@ public sealed class FairBotState
                 if (copy.IdEntityDic.TryGetValue(card[SabberStoneCore.Actions.PayloadRules.Owner], out var ship)
                     && ship.Card.Id == "TSC_660t" && crewSources.Contains(ship[GameTag.CREATOR])) knownCrew.Add(card.Id);
         }
-        // Keywarden Ivory's chooser knows its discovered dual-class spell until Spellburst fires.
+        // Keywarden Ivory's chooser knows its discovered dual-class spell until Spellburst fires,
+        // even if the selected spell later returned to the deck before Spellburst triggers.
         var ivoryPayloads = copyChooser.SetasideZone.Where(c => c[SabberStoneCore.Actions.PayloadRules.Key] == 61956).ToArray();
         if (ivoryPayloads.Length != 0)
         {
-            var ivorySources = new HashSet<int>(copy.HistoryFacts.Query.Discoveries()
-                .Where(d => d.ControllerId == copyChooser.Id && d.EntityIdsKnown)
-                .SelectMany(d => d.SelectedEntityIds).Where(copy.IdEntityDic.ContainsKey)
-                .Select(id => copy.IdEntityDic[id][GameTag.DISPLAYED_CREATOR]));
             foreach (var card in ivoryPayloads)
-                if (copy.IdEntityDic.TryGetValue(card[SabberStoneCore.Actions.PayloadRules.Owner], out var ivory)
-                    && ivory.Card.Id == "YOP_018" && ivorySources.Contains(ivory.Id)) knownCrew.Add(card.Id);
+                if (card[SabberStoneCore.Actions.PayloadRules.OriginPlayer] == owner
+                    && copy.IdEntityDic.TryGetValue(card[SabberStoneCore.Actions.PayloadRules.Owner], out var ivory)
+                    && ivory.Card.Id == "YOP_018") knownCrew.Add(card.Id);
         }
         // carried-cards: a stored payload its owner's own hand/board card displays by identity (the card text names it, e.g.
         // a carved Treant's "Battlecry: Cast {0}" = TAG_SCRIPT_DATA_NUM_1 of the stored spell's dbf) is the owner's
@@ -949,6 +947,14 @@ public sealed class FairBotState
         foreach (var actor in copy.IdEntityDic.Values.Where(e => e.Controller.PlayerId != owner))
             foreach (var tag in actor.NativeTags.Keys.Where(tag => SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || SabberStoneCore.Actions.StartOfGameRules.IsInternalTag(tag) || SabberStoneCore.CardSets.Client.Sets.DragonSoulShattered.IsInternalTag(tag)).ToArray())
                 actor.NativeTags.Remove(tag);
+        // Redact private draw entity IDs on opponent-owned Acrobatics / Stiltstepper markers.
+        if (!exact)
+            foreach (var marker in copy.IdEntityDic.Values.OfType<Enchantment>()
+                .Where(e => e.Controller.PlayerId != owner && (e.Card.Id == "DMF_249e" || e.Card.Id == "DMF_229e2")))
+            {
+                marker.NativeTags.Remove(SabberStoneCore.Actions.PayloadRules.Link);
+                marker.NativeTags.Remove(SabberStoneCore.Actions.PayloadRules.Value);
+            }
         RedactHiddenTargetEnchantments(copy);
 #endif
 #if !ENGINE_SOURCE
@@ -1075,11 +1081,10 @@ public sealed class FairBotState
             copy.IdEntityDic[id] = new EngineUnknown(copyChooser.Opponent, new Dictionary<GameTag, int> {
                 [GameTag.CONTROLLER] = copyChooser.Opponent.PlayerId, [GameTag.ZONE] = (int)EngineZone.REMOVEDFROMGAME }, id);
         }
-        AssumeFairOrigins(exact ? sourceHistory : null, copy, sampledOrigins,
-            replyIds?.ToDictionary(p => p.Value, p => p.Key));
-        // The player can see Malevolent Strike's current price. Guessed origins of
-        // unknown deck slots must not turn it into an affordable root action.
-        // Use the quote alone, without inspecting the unmasked deck.
+        // The player can see Malevolent Strike's current price. Derive the root discount
+        // from the visible quote before finalizing unknown deck origins so inferred origins
+        // reconcile with the visible price and removing the last deck card drops the discount to 0.
+        var malevolentStrikes = new List<(Playable Held, int RootDiscount)>();
         if (!exact)
             for (int i = 0; i < copyChooser.HandZone.Count; i++)
             {
@@ -1098,15 +1103,39 @@ public sealed class FairBotState
                     if (quoted <= price) break;
                     rootDiscount++;
                 }
-                int baselineNonOriginal = copyChooser.DeckZone.Count(x =>
-                    !copy.HistoryFacts.Query.StartedInDeck(x.Id, copyChooser.Id));
+                malevolentStrikes.Add(((Playable)held, rootDiscount));
+            }
+        if (malevolentStrikes.Count != 0)
+        {
+            int requiredForeign = malevolentStrikes.Max(s => s.RootDiscount);
+            int alreadyForeign = copyChooser.DeckZone.Count(x =>
+                copy.HistoryFacts.Query.KnownOrigin(x.Id, copyChooser.Id) == false
+                || sampledOrigins.TryGetValue(x.Id, out bool orig) && !orig);
+            if (alreadyForeign < requiredForeign)
+                foreach (var slot in copyChooser.DeckZone.OfType<EngineUnknown>().OrderBy(x => x.Id))
+                {
+                    if (alreadyForeign >= requiredForeign) break;
+                    if (copy.HistoryFacts.Query.KnownOrigin(slot.Id, copyChooser.Id) != null) continue;
+                    if (sampledOrigins.TryGetValue(slot.Id, out bool orig) && !orig) continue;
+                    sampledOrigins[slot.Id] = false;
+                    alreadyForeign++;
+                }
+        }
+        AssumeFairOrigins(exact ? sourceHistory : null, copy, sampledOrigins,
+            replyIds?.ToDictionary(p => p.Value, p => p.Key));
+        if (malevolentStrikes.Count != 0)
+        {
+            int baselineNonOriginal = copyChooser.DeckZone.Count(x =>
+                !copy.HistoryFacts.Query.StartedInDeck(x.Id, copyChooser.Id));
+            foreach (var (held, rootDiscount) in malevolentStrikes)
                 new SabberStoneCore.Auras.AdaptiveCostEffect(p =>
                 {
                     int currentNonOriginal = p.Controller.DeckZone.Count(x =>
                         !p.Game.HistoryFacts.Query.StartedInDeck(x.Id, p.Controller.Id));
-                    return Math.Max(0, rootDiscount + (currentNonOriginal - baselineNonOriginal));
-                }).Activate((Playable)held);
-            }
+                    return Math.Min(p.Controller.DeckZone.Count,
+                        Math.Max(0, rootDiscount + (currentNonOriginal - baselineNonOriginal)));
+                }).Activate(held);
+        }
         // Masking removed the holder's attachments; restore only the public minions, after every id is final.
         if (publicHand != null)
             foreach (var pair in publicHand.Where(p => p.Value.Captured != null)) {
@@ -1541,6 +1570,19 @@ public sealed class FairBotState
                     {
                         if (ids.TryGetValue(refId, out int mappedRef)) entity.NativeTags[GameTag.TAG_SCRIPT_DATA_NUM_1] = mappedRef;
                         else if (dropped.Contains(refId)) entity.NativeTags.Remove(GameTag.TAG_SCRIPT_DATA_NUM_1);
+                    }
+                    if (playable.Card.Id == "DMF_249e" || playable.Card.Id == "DMF_229e2")
+                    {
+                        if (entity.NativeTags.TryGetValue(SabberStoneCore.Actions.PayloadRules.Link, out int linkId))
+                        {
+                            if (ids.TryGetValue(linkId, out int mappedLink)) entity.NativeTags[SabberStoneCore.Actions.PayloadRules.Link] = mappedLink;
+                            else if (dropped.Contains(linkId)) entity.NativeTags.Remove(SabberStoneCore.Actions.PayloadRules.Link);
+                        }
+                        if (playable.Card.Id == "DMF_249e" && entity.NativeTags.TryGetValue(SabberStoneCore.Actions.PayloadRules.Value, out int secondId))
+                        {
+                            if (ids.TryGetValue(secondId, out int mappedSecond)) entity.NativeTags[SabberStoneCore.Actions.PayloadRules.Value] = mappedSecond;
+                            else if (dropped.Contains(secondId)) entity.NativeTags.Remove(SabberStoneCore.Actions.PayloadRules.Value);
+                        }
                     }
                     if (playable is Enchantment ench)
                     {
