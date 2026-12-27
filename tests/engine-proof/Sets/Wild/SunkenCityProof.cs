@@ -196,14 +196,14 @@ internal static class SunkenCityProof
         Generic.ForcedAttack(g.Player1, amb, big);
         g.DeathProcessingAndAuraUpdate();
         Check(amb.Damage == 0 && big.Damage == 4, "TID_080 has +3 Atk and Immune while attacking");
-        Check(amb.AttackDamage == 1 && !amb.IsImmune && amb[GameTag.IMMUNE_WHILE_ATTACKING] == 0,
-            $"TID_080 reverses +3 Atk and IMMUNE_WHILE_ATTACKING after combat (atk={amb.AttackDamage}, immune={amb.IsImmune})");
+        Check(amb.AttackDamage == 1 && !amb.IsImmune && amb[GameTag.IMMUNE_WHILE_ATTACKING] == 1,
+            $"TID_080 reverses +3 Atk after combat while retaining native IMMUNE_WHILE_ATTACKING (atk={amb.AttackDamage}, immune={amb.IsImmune})");
         // External Immune granted independently must survive Inkveil's attack.
         amb.IsImmune = true;
         var big2 = Board(g.Player2, "CS2_200");
         Generic.ForcedAttack(g.Player1, amb, big2);
         g.DeathProcessingAndAuraUpdate();
-        Check(amb.AttackDamage == 1 && amb.IsImmune && amb[GameTag.IMMUNE_WHILE_ATTACKING] == 0,
+        Check(amb.AttackDamage == 1 && amb.IsImmune && amb[GameTag.IMMUNE_WHILE_ATTACKING] == 1,
             $"TID_080 preserves independently granted Immune after attacking (atk={amb.AttackDamage}, immune={amb.IsImmune})");
 
         // TID_098 Myrmidon

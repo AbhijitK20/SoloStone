@@ -151,14 +151,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         SingleTask = new CustomTask((g, c, s, t, k) =>
                         {
                             if (s is Minion me)
-                                RemoveTemporaryAttackBuffs(me, "TID_080e2", removeImmuneWhileAttacking: true);
+                                RemoveTemporaryAttackBuffs(me, "TID_080e2");
                         })
                     })
             });
             R(r, 79989, "TID_080e2", card => card.Power = new Power
             {
                 RetainEnchantmentActor = true,
-                Enchant = new Enchant(Effects.Attack_N(3), Keyword(GameTag.IMMUNE_WHILE_ATTACKING))
+                Enchant = new Enchant(Effects.Attack_N(3))
             });
 
             // [TID_085] Herald of Light (3) 3/4 — Battlecry: If you've cast a Holy spell while holding this, restore 6 Health to all friendly characters.
