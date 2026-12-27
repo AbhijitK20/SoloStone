@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 11,
+  "currentPoolVersion": 12,
   "boosterId": 714,
   "expansions": [
     {
@@ -2487,6 +2487,29 @@
         "SCH_617", "SCH_618", "SCH_621", "SCH_622", "SCH_623", "SCH_700", "SCH_701", "SCH_702", "SCH_703", "SCH_704",
         "SCH_705", "SCH_706", "SCH_707", "SCH_708", "SCH_709", "SCH_710", "SCH_711", "SCH_712", "SCH_713", "SCH_714",
         "SCH_717"
+      ]
+    },
+    {
+      "poolVersion": 12,
+      "label": "wave-12-murder-at-castle-nathria",
+      "cards": [
+        "MAW_000", "MAW_001", "MAW_002", "MAW_003", "MAW_004", "MAW_005", "MAW_006", "MAW_008", "MAW_009", "MAW_010",
+        "MAW_011", "MAW_012", "MAW_013", "MAW_014", "MAW_015", "MAW_016", "MAW_017", "MAW_018", "MAW_019", "MAW_020",
+        "MAW_021", "MAW_022", "MAW_023", "MAW_024", "MAW_025", "MAW_026", "MAW_027", "MAW_028", "MAW_029", "MAW_030",
+        "MAW_031", "MAW_032", "MAW_033", "MAW_034", "MAW_101", "REV_000", "REV_002", "REV_006", "REV_011", "REV_012",
+        "REV_013", "REV_014", "REV_015", "REV_016", "REV_017", "REV_019", "REV_020", "REV_021", "REV_022", "REV_023",
+        "REV_238", "REV_239", "REV_240", "REV_242", "REV_244", "REV_245", "REV_246", "REV_247", "REV_248", "REV_249",
+        "REV_250", "REV_251", "REV_252", "REV_253", "REV_290", "REV_307", "REV_308", "REV_310", "REV_311", "REV_313",
+        "REV_314", "REV_316", "REV_318", "REV_319", "REV_332", "REV_333", "REV_334", "REV_336", "REV_337", "REV_338",
+        "REV_350", "REV_351", "REV_352", "REV_353", "REV_356", "REV_360", "REV_361", "REV_362", "REV_363", "REV_364",
+        "REV_365", "REV_369", "REV_370", "REV_371", "REV_372", "REV_373", "REV_374", "REV_375", "REV_377", "REV_378",
+        "REV_504", "REV_505", "REV_506", "REV_507", "REV_508", "REV_509", "REV_510", "REV_511", "REV_513", "REV_514",
+        "REV_515", "REV_516", "REV_517", "REV_601", "REV_602", "REV_750", "REV_825", "REV_826", "REV_827", "REV_828",
+        "REV_829", "REV_834", "REV_835", "REV_837", "REV_838", "REV_839", "REV_840", "REV_841", "REV_842", "REV_843",
+        "REV_845", "REV_900", "REV_901", "REV_906", "REV_916", "REV_917", "REV_920", "REV_921", "REV_923", "REV_924",
+        "REV_925", "REV_930", "REV_931", "REV_933", "REV_934", "REV_935", "REV_936", "REV_937", "REV_938", "REV_939",
+        "REV_940", "REV_942", "REV_943", "REV_945", "REV_946", "REV_947", "REV_948", "REV_950", "REV_951", "REV_952",
+        "REV_955", "REV_956", "REV_957", "REV_958", "REV_959", "REV_960", "REV_961", "REV_983", "REV_990"
       ]
     }
   ]
