@@ -67,15 +67,23 @@ namespace SabberStoneCore.Actions
             return blockedId;
         }
 
-        internal static int PropagateDirectBattlecryCast(Controller controller, Spell spell)
+        internal static int PropagateAutomaticCast(Controller controller, Spell spell, IEntity caster)
         {
             if (controller == null || spell == null) return 0;
             int blockedId = controller[ActiveBattlecryEntity];
             if (blockedId == 0 || spell[BlockedCastSource] == blockedId) return 0;
-            var game = controller.Game;
-            bool direct = spell[GameTag.CREATOR] == blockedId
-                || game.Resolution.Current.Kind == ResolutionKind.Battlecry
-                || game.Resolution.CurrentEffect?.SourceId == blockedId;
+            bool direct;
+            if (caster != null)
+            {
+                direct = caster.Id == blockedId || caster[BlockedCastSource] == blockedId;
+            }
+            else
+            {
+                var game = controller.Game;
+                direct = spell[GameTag.CREATOR] == blockedId
+                    || game.Resolution.Current.Kind == ResolutionKind.Battlecry
+                    || game.Resolution.CurrentEffect?.SourceId == blockedId;
+            }
             if (!direct) return 0;
             spell[BlockedCastSource] = blockedId;
             return blockedId;

@@ -602,6 +602,13 @@ namespace SabberStoneCore.Actions
                             }
                         }
 
+                        // Clear Shudderblock before standalone Manathirst so non-Battlecry Manathirst effects resolve normally.
+                        if (shudderblock)
+                        {
+                            ShudderblockRules.Clear(c, minion.Id);
+                            shudderblock = false;
+                        }
+
                         // Standalone Manathirst effects resolve once, after all Battlecry grants.
                         ManathirstRules.Enqueue(minion, target);
                         OverloadBlock(EitherSideRules.Supports(minion.Card) ? minion.Controller : c, minion, game.History);

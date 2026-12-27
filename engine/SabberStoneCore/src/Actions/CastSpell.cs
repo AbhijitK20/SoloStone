@@ -118,7 +118,7 @@ namespace SabberStoneCore.Actions
 		    => (c, game, spell, target, chooseOne) => CastAutomaticSpell(c, game, spell, target, chooseOne);
 
         internal static void CastAutomaticSpell(Controller c, Game game, Spell spell, ICharacter target, int chooseOne,
-            bool lockedTarget = false)
+            bool lockedTarget = false, IEntity caster = null)
         {
             // Standalone reactivation keeps its resumable API. Nested casts must not
             // overwrite a caller's choice (Tracking attaches a draw to the current choice).
@@ -130,7 +130,7 @@ namespace SabberStoneCore.Actions
                 || pending?.ChoiceAction is ChoiceAction.CAST or ChoiceAction.SPELL_RANDOM;
             if (inline || pending != null) c[AutomaticDecisionTag] = 1;
             if (inline) c.Choice = null;
-            int shudderCast = ShudderblockRules.PropagateDirectBattlecryCast(c, spell);
+            int shudderCast = ShudderblockRules.PropagateAutomaticCast(c, spell, caster);
             try
             {
                 ResolveSpell(c, game, spell, target, chooseOne, true, automatic: true,

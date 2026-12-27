@@ -75,6 +75,7 @@ internal static class WhizbangProof
         TestNeutral();
         TestCloneAndSnapshotRoundTrip();
         TestAstraReviewRegressions();
+        TestAstraPass2Regressions();
         Console.WriteLine($"PASS wild-whizbang: {AllCollectibles.Length} collectibles + Shudderblock + Mini/Giant + CloneExact/Snapshot");
     }
 
@@ -1609,6 +1610,129 @@ internal static class WhizbangProof
             Check(RepeatRules.DoublesHeroPower(g.Player1), "Reg10: active TOY_528 doubles Hero Power");
             buddy[GameTag.DORMANT] = 1;
             Check(!RepeatRules.DoublesHeroPower(g.Player1), "Reg10: Dormant TOY_528 is skipped by AnyInteractable");
+        }
+    }
+
+    private static void TestAstraPass2Regressions()
+    {
+        // P2-1A. Violet Treasuregill (TLC_438) under Shudderblock: 3 deck-sourced Sinister Strikes cast via PlayTask -> 0 face damage
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            foreach (var x in g.Player1.DeckZone.ToArray()) g.Player1.DeckZone.Remove(x);
+            Deck(g.Player1, "CS2_075");
+            Deck(g.Player1, "CS2_075");
+            Deck(g.Player1, "CS2_075");
+            int hp0 = g.Player2.Hero.Health;
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "P2-1A: Shudderblock plays");
+            g.Player1.UsedMana = 0;
+            int castsBefore = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed);
+            Check(Play(g.Player1, Hand(g.Player1, "TLC_438")), "P2-1A: Violet Treasuregill plays");
+            int castsDelta = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed) - castsBefore;
+            Check(castsDelta == 3, $"P2-1A: Treasuregill cast 3 Sinister Strikes (castsDelta={castsDelta})");
+            Check(g.Player2.Hero.Health == hp0, $"P2-1A: Shudderblock blocked all 3 PlayTask Sinister Strikes (hp={g.Player2.Hero.Health}, expected={hp0})");
+        }
+
+        // P2-1B. Indirect Deathrattle spell cast during Shudderblock Battlecry is NOT blocked
+        {
+            var g = NewGame(p1: CardClass.SHAMAN);
+            var wisp = Board(g.Player1, "CS2_231");
+            // Attach TOY_822e storing Sinister Strike (CS2_075) to friendly Wisp
+            var silk = Hand(g.Player1, "TOY_822");
+            var ench = Enchantment.GetInstance(g.Player1, silk, wisp, Cards.FromId("TOY_822e"));
+            var stored = PayloadRules.StoreCard(ench, 104632, Cards.FromId("CS2_075"), PayloadPolicy.Copy | PayloadPolicy.ShowAll);
+            ench[GameTag.TAG_SCRIPT_DATA_NUM_1] = stored.Id;
+            int hp0 = g.Player2.Hero.Health;
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "P2-1B: Shudderblock plays");
+            g.Player1.UsedMana = 0;
+            // Fire Elemental kills friendly Wisp during Shudderblock Battlecry -> Wisp's Deathrattle casts Sinister Strike
+            Check(Play(g.Player1, Hand(g.Player1, "CS2_042"), wisp), "P2-1B: Fire Elemental kills stitched Wisp under Shudderblock");
+            Check(wisp.IsDead, "P2-1B: Wisp died");
+            Check(g.Player2.Hero.Health == hp0 - 3, $"P2-1B: indirect Deathrattle Sinister Strike still dealt 3 face dmg (hp={g.Player2.Hero.Health}, expected={hp0 - 3})");
+        }
+
+        // P2-2. DiscoverRealRules.PrepareDiscover on genuine Discovers (Window Shopper, Scarab Keychain); Pro Gamer unmarked
+        {
+            var g = NewGame(p1: CardClass.DEMONHUNTER);
+            int disc0 = g.HistoryFacts.Query.Discoveries().Count();
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_006")), "P2-2: Scarab Keychain plays");
+            Check(g.Player1.Choice != null && g.Player1.Choice.HistoryDiscoverId != 0, "P2-2: Scarab Keychain choice marked as Discover");
+            PickFirstChoice(g.Player1);
+            Check(g.HistoryFacts.Query.Discoveries().Count() == disc0 + 1, "P2-2: Scarab Keychain recorded DiscoverCompletedFact");
+
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_652")), "P2-2: Window Shopper plays");
+            Check(g.Player1.Choice != null && g.Player1.Choice.HistoryDiscoverId != 0, "P2-2: Window Shopper choice marked as Discover");
+            PickFirstChoice(g.Player1);
+            Check(g.HistoryFacts.Query.Discoveries().Count() == disc0 + 2, "P2-2: Window Shopper recorded DiscoverCompletedFact");
+
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "MIS_916")), "P2-2: Pro Gamer plays");
+            Check(g.Player1.Choice != null && g.Player1.Choice.HistoryDiscoverId == 0, "P2-2: Pro Gamer choice stays unmarked (not Discover)");
+            PickFirstChoice(g.Player1);
+            Check(g.HistoryFacts.Query.Discoveries().Count() == disc0 + 2, "P2-2: Pro Gamer did NOT record DiscoverCompletedFact");
+        }
+
+        // P2-3. Standalone Manathirst (Astalor Bloodsworn RLK_222) is NOT blocked by Shudderblock
+        {
+            var g = NewGame(p1: CardClass.SHAMAN);
+            int hp0 = g.Player2.Hero.Health;
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "P2-3: Shudderblock plays");
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "RLK_222"), g.Player2.Hero), "P2-3: Astalor Bloodsworn plays at 10 mana under Shudderblock");
+            Check(g.Player1.HandZone.Count(x => x.Card.Id == "RLK_222t1") == 3, "P2-3: Shudderblock tripled Astalor Battlecry (3 Protectors)");
+            Check(g.Player2.Hero.Health == hp0 - 2, $"P2-3: standalone Manathirst dealt 2 face damage (hp={g.Player2.Hero.Health}, expected={hp0 - 2})");
+        }
+
+        // P2-4. Pulsing Pumpkins (TOY_829hp) and both Demonic Blasts (TOY_400t6p, TOY_400t6p2) use Generic.DamageCharFunc
+        {
+            var g = NewGame(p1: CardClass.DEATHKNIGHT);
+            g.Player1.Hero.HeroPowerDamage = 2;
+            g.Player1.ControllerAuraEffects[GameTag.HERO_POWER_DOUBLE] = 1;
+            new SabberStoneCore.Tasks.SimpleTasks.ReplaceHeroPower(Cards.FromId("TOY_829hp")).Process(g, g.Player1, g.Player1.Hero, null);
+            int hp0 = g.Player2.Hero.Health;
+            Check(Generic.HeroPower(g.Player1, g.Player2.Hero), "P2-4: TOY_829hp fires");
+            Check(g.Player2.Hero.Health == hp0 - 10, $"P2-4: TOY_829hp dealt (3+2)*2=10 (delta={hp0 - g.Player2.Hero.Health})");
+            if (g.Player1.Choice != null) PickFirstChoice(g.Player1);
+
+            var g2 = NewGame(p1: CardClass.DEMONHUNTER);
+            g2.Player1.Hero.HeroPowerDamage = 2;
+            g2.Player1.ControllerAuraEffects[GameTag.HERO_POWER_DOUBLE] = 1;
+            new SabberStoneCore.Tasks.SimpleTasks.ReplaceHeroPower(Cards.FromId("TOY_400t6p")).Process(g2, g2.Player1, g2.Player1.Hero, null);
+            int hp1 = g2.Player2.Hero.Health;
+            Check(Generic.HeroPower(g2.Player1, g2.Player2.Hero), "P2-4: TOY_400t6p fires");
+            Check(g2.Player2.Hero.Health == hp1 - 14, $"P2-4: TOY_400t6p dealt (5+2)*2=14 (delta={hp1 - g2.Player2.Hero.Health})");
+            g2.Player1.Hero.HeroPower.IsExhausted = false;
+            g2.Player1.UsedMana = 0;
+            int hp2 = g2.Player2.Hero.Health;
+            Check(Generic.HeroPower(g2.Player1, g2.Player2.Hero), "P2-4: TOY_400t6p2 fires");
+            Check(g2.Player2.Hero.Health == hp2 - 14, $"P2-4: TOY_400t6p2 dealt (5+2)*2=14 (delta={hp2 - g2.Player2.Hero.Health})");
+        }
+
+        // P2-5. Workshop Mishap (TOY_640) against Amitus (TTN_858): 3-HP target takes 2, survives, 0 neighbor damage
+        {
+            var g = NewGame(p1: CardClass.DEMONHUNTER, p2: CardClass.PALADIN);
+            Board(g.Player2, "TTN_858"); // Amitus caps friendly minion damage to 2
+            var left = Board(g.Player2, "CS2_182");   // 4/5
+            var mid = Board(g.Player2, "CS2_117");    // 3/3
+            var right = Board(g.Player2, "CS2_182");  // 4/5
+            g.AuraUpdate();
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_640"), mid), "P2-5: Workshop Mishap targets 3-HP minion under Amitus");
+            Check(!mid.IsDead && mid.Health == 1, $"P2-5: mid survived at 1 HP under Amitus (hp={mid.Health})");
+            Check(left.Health == 5 && right.Health == 5, $"P2-5: neighbors took 0 excess damage (left={left.Health}, right={right.Health})");
+        }
+
+        // P2-6. Galactic Projection Orb (TOY_378) excludes effect-cast spells (e.g. Observer of Mysteries Secrets)
+        {
+            var g = NewGame(p1: CardClass.MAGE);
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_520")), "P2-6: Observer of Mysteries effect-casts 2 Secrets");
+            Check(g.Player1.SecretZone.Count == 2, "P2-6: 2 Secrets active");
+            EndAndReturnToP1(g);
+            Check(g.Player1.SecretZone.Count == 0, "P2-6: Secrets expired");
+            int castsBefore = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed && f.CasterKind == HistoryCastKind.Effect);
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_378")), "P2-6: Galactic Projection Orb plays with 0 player-cast spells");
+            int castsAfter = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed && f.CasterKind == HistoryCastKind.Effect);
+            Check(castsAfter == castsBefore, $"P2-6: Orb replayed 0 effect-cast spells (delta={castsAfter - castsBefore})");
         }
     }
 

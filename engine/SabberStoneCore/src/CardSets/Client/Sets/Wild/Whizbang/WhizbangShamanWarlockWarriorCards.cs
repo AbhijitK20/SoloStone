@@ -65,7 +65,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 102463, "TOY_046", card => Power(card, new DecisionSpellTask("wild/TOY_046/v1",
                 new DiscoverThenContinueTask((g, c, s, k) =>
                     DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand,
-                        x => x.Type == CardType.MINION && x.Cost == 4))),
+                        x => x.Type == CardType.MINION && x.Cost == 4)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var got = ClaimChosenToHand(c, k);

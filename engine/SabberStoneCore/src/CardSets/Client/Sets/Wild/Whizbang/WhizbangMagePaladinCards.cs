@@ -99,7 +99,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             // [TOY_037] Hidden Objects
             R(r, 102449, "TOY_037", card => Power(card, new DecisionSpellTask("wild/TOY_037/v1",
                 new DiscoverThenContinueTask((g, c, s, k) =>
-                    DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand, x => x.IsSecret))),
+                    DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand, x => x.IsSecret)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var got = ClaimChosenToHand(c, k);
@@ -176,14 +176,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             {
                 card.PoweredUpWhen(DeckHasNoMinions);
                 Power(card, new DecisionSpellTask("wild/TOY_374/v1",
-                    new DiscoverThenContinueTask((g, c, s, k) => SpotTheDifferenceOffers(g, c, s)),
+                    new DiscoverThenContinueTask((g, c, s, k) => SpotTheDifferenceOffers(g, c, s), DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         ClaimChosenToBoard(g, c, s, k);
                         if (NoMinionsInDeck(c)) s[CombatRules.ScratchTag1] = 1;
                     }),
                     new DiscoverThenContinueTask((g, c, s, k) =>
-                        s[CombatRules.ScratchTag1] > 0 ? SpotTheDifferenceOffers(g, c, s) : Array.Empty<Card>()),
+                        s[CombatRules.ScratchTag1] > 0 ? SpotTheDifferenceOffers(g, c, s) : Array.Empty<Card>(), DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         if (s[CombatRules.ScratchTag1] > 0) ClaimChosenToBoard(g, c, s, k);
@@ -244,7 +244,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Power(card, (g, c, s, t, k) =>
                 {
                     var byCost = g.HistoryFacts.Query.Casts()
-                        .Where(f => f.ControllerId == c.Id && f.Outcome == HistoryCastOutcome.Completed
+                        .Where(f => f.ControllerId == c.Id && f.CasterKind == HistoryCastKind.Player
+                            && f.Outcome == HistoryCastOutcome.Completed
                             && f.EntityId != s.Id && f.DefinitionKnown)
                         .Select(f => f.Definition.ReadDefinition())
                         .Where(def => def.Type == CardType.SPELL && !def.IsSameCardAs(s.Card))
@@ -267,7 +268,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             // [MIS_700] Whack-A-Gnoll
             R(r, 105499, "MIS_700", card => Power(card, new DecisionSpellTask("wild/MIS_700/v1",
                 new DiscoverThenContinueTask((g, c, s, k) =>
-                    DistinctOffers(g, PastCards(g, x => x.Type == CardType.WEAPON && CardClassRules.IsAllowedInDeck(x, CardClass.PALADIN)))),
+                    DistinctOffers(g, PastCards(g, x => x.Type == CardType.WEAPON && CardClassRules.IsAllowedInDeck(x, CardClass.PALADIN))), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var got = ClaimChosenToHand(c, k);

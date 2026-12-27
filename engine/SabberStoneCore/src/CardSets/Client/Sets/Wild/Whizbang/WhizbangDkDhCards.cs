@@ -65,7 +65,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             void ConfigToysnatchingGeist(Card card, string key) => Power(card, new DecisionBattlecryTask(key,
                 new DiscoverThenContinueTask((g, c, s, k) =>
                     DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand,
-                        x => x.Type == CardType.MINION && x.IsRace(Race.UNDEAD)))),
+                        x => x.Type == CardType.MINION && x.IsRace(Race.UNDEAD))), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var got = ClaimChosenToHand(c, k);
@@ -130,7 +130,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Power(card, new DecisionSpellTask("wild/TOY_822/v1",
                     new DiscoverThenContinueTask((g, c, s, k) =>
                         DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Other,
-                            x => x.Type == CardType.SPELL && x.Cost <= 4))),
+                            x => x.Type == CardType.SPELL && x.Cost <= 4)), DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var chosen = k.Playables?.LastOrDefault();
@@ -246,32 +246,34 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Target(card, minion: false);
                 Power(card, (g, c, s, t, k) =>
                 {
-                    if (t is ICharacter ch) ch.TakeDamage(s as IPlayable, 3);
+                    if (t is ICharacter ch) Generic.DamageCharFunc(s as IPlayable, ch, 3, false);
                     var offers = DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand,
                         x => x.Type == CardType.MINION && x.IsRace(Race.UNDEAD)));
                     if (offers.Length > 0 && c.Choice == null)
                     {
                         Generic.CreateChoiceCards(c, s, null, ChoiceType.GENERAL, ChoiceAction.HAND, offers, null);
-                        if (c.Choice != null) g.Facts.MarkDiscover(c.Choice);
+                        if (c.Choice != null)
+                            foreach (int id in c.Choice.Choices)
+                                DiscoverRealRules.PrepareDiscover(s, g.IdEntityDic[id]);
                     }
                 });
             });
 
             // [TOY_830] Dr. Stitchensew + Stitched Toys (TOY_830e)
             R(r, 104641, "TOY_830", card => Power(card, new DecisionBattlecryTask("wild/TOY_830/v1",
-                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 5))),
+                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 5)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var pick = k.Playables?.LastOrDefault();
                     if (pick != null) { s[CombatRules.ScratchTag1] = pick.Card.AssetId; Generic.RemoveFromZone(c, pick); c.GraveyardZone.Add(pick); }
                 }),
-                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 3))),
+                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 3)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var pick = k.Playables?.LastOrDefault();
                     if (pick != null) { s[CombatRules.ScratchTag2] = pick.Card.AssetId; Generic.RemoveFromZone(c, pick); c.GraveyardZone.Add(pick); }
                 }),
-                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 1))),
+                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 1)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var pick = k.Playables?.LastOrDefault();
@@ -309,7 +311,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             .Select(f => f.Definition.ReadDefinition())
                             .Where(def => def[GameTag.DEATHRATTLE] > 0 && def.Power?.DeathrattleTask != null);
                         return DistinctOffers(g, played);
-                    }),
+                    }, DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var pick = k.Playables?.LastOrDefault();
@@ -366,9 +368,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     var neighbors = m.GetAdjacentMinions().Where(Alive).ToArray();
                     int total = SpellDamageRules.Amount(spell, 5);
                     int targetHp = m.Health;
-                    bool hadShield = m.HasDivineShield;
-                    m.TakeDamage(spell, total);
-                    int excess = hadShield ? 0 : Math.Max(0, total - targetHp);
+                    int dealt = m.TakeDamage(spell, total);
+                    int excess = Math.Max(0, dealt - targetHp);
                     if (excess > 0)
                         foreach (var n in neighbors)
                             if (Alive(n)) n.TakeDamage(spell, excess);
@@ -406,12 +407,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     }
                     s[CombatRules.ScratchTag1] = 1;
                     return DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand, x => x.Type == CardType.MINION && x.IsRace(Race.DEMON)));
-                }),
+                }, DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) => { if (s[CombatRules.ScratchTag1] > 0) ClaimChosenToHand(c, k); }),
                 new DiscoverThenContinueTask((g, c, s, k) =>
                     s[CombatRules.ScratchTag1] > 0
                         ? DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand, x => x.Type == CardType.MINION && x.IsRace(Race.DEMON)))
-                        : Array.Empty<Card>()),
+                        : Array.Empty<Card>(), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) => { if (s[CombatRules.ScratchTag1] > 0) ClaimChosenToHand(c, k); }))));
 
             // [TOY_644] Red Card + Red Carded (Toy_644e1)
@@ -462,7 +463,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Power(card, new DecisionBattlecryTask(key,
                     new DiscoverThenContinueTask((g, c, s, k) =>
                         DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand,
-                            x => x.Type == CardType.MINION && x.IsRace(Race.DEMON)))),
+                            x => x.Type == CardType.MINION && x.IsRace(Race.DEMON))), DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var got = ClaimChosenToHand(c, k);
@@ -530,7 +531,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Power(card, (g, c, s, t, k) =>
                 {
                     int prevDbf = s[CombatRules.ScratchTag1];
-                    if (t is ICharacter ch) ch.TakeDamage(s as IPlayable, 5);
+                    if (t is ICharacter ch) Generic.DamageCharFunc(s as IPlayable, ch, 5, false);
                     new ReplaceHeroPower(Cards.FromId("TOY_400t6p2")).Process(g, c, s, null);
                     if (c.Hero.HeroPower != null)
                     {
@@ -545,7 +546,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Power(card, (g, c, s, t, k) =>
                 {
                     int prevDbf = s[CombatRules.ScratchTag1];
-                    if (t is ICharacter ch) ch.TakeDamage(s as IPlayable, 5);
+                    if (t is ICharacter ch) Generic.DamageCharFunc(s as IPlayable, ch, 5, false);
                     var restore = prevDbf > 0 ? Cards.FromAssetId(prevDbf) : Cards.FromId("HERO_10bp");
                     if (restore != null)
                     {

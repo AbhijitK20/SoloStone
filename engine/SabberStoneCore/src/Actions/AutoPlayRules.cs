@@ -135,7 +135,7 @@ namespace SabberStoneCore.Actions
                         c.GraveyardZone.Add(spell);
                         return false;
                     }
-                    Generic.CastAutomaticSpell(c, game, spell, target, mode);
+                    Generic.CastAutomaticSpell(c, game, spell, target, mode, caster: source);
                 }
                 else
                 {

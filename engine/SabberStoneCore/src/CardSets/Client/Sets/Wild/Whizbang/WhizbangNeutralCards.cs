@@ -169,7 +169,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
 
             // [TOY_006] Scarab Keychain
             R(r, 102347, "TOY_006", card => Power(card, new DecisionBattlecryTask("wild/TOY_006/v1",
-                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand, x => x.Cost == 2))),
+                new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Hand, x => x.Cost == 2)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) => ClaimChosenToHand(c, k)))));
 
             // [TOY_054] Card Grader
@@ -191,7 +191,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         new DiscoverThenContinueTask((g, c, s, k) =>
                             s[CombatRules.ScratchTag1] > 0 && c.DeckZone.Count > 0
                                 ? DistinctOffers(g, c.DeckZone.Select(p => p.Card))
-                                : Array.Empty<Card>()),
+                                : Array.Empty<Card>(), DiscoverRealRules.PrepareDiscover),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var chosen = k.Playables?.LastOrDefault();

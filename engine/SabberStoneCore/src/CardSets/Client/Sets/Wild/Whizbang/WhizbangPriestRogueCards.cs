@@ -36,7 +36,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 108622, "MIS_305", card => Power(card, new DecisionSpellTask("wild/MIS_305/v1",
                 new DiscoverThenContinueTask((g, c, s, k) =>
                     DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon,
-                        x => x.Type == CardType.MINION && x.Cost >= 8))),
+                        x => x.Type == CardType.MINION && x.Cost >= 8)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var summoned = ClaimChosenToBoard(g, c, s, k);
@@ -294,7 +294,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             // [TOY_514] Thistle Tea Set
             R(r, 103433, "TOY_514", card => Power(card, new DecisionSpellTask("wild/TOY_514/v1",
                 new DiscoverThenContinueTask((g, c, s, k) =>
-                    DistinctOffers(g, OtherClassPool(g, c, s, PoolDestination.Hand, x => x.Type == CardType.SPELL))),
+                    DistinctOffers(g, OtherClassPool(g, c, s, PoolDestination.Hand, x => x.Type == CardType.SPELL)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var got = ClaimChosenToHand(c, k);
