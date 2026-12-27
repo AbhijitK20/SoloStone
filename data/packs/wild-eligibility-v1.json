@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 30,
+  "currentPoolVersion": 31,
   "boosterId": 714,
   "expansions": [
     {
@@ -3039,6 +3039,13 @@
       "cards": [
         "VAC_336", "VAC_340", "VAC_413", "VAC_424", "VAC_437", "VAC_450", "VAC_501", "VAC_503", "VAC_507", "VAC_519",
         "VAC_957", "WORK_013", "WORK_063"
+      ]
+    },
+    {
+      "poolVersion": 31,
+      "label": "wave-31-etc-zilliax",
+      "cards": [
+        "ETC_080", "TOY_330"
       ]
     }
   ]

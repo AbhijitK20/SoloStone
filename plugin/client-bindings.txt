@@ -192,8 +192,10 @@ C	blizzard.bgsclient	PegasusUtil.ArenaSessionResponse	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.CardBackModification	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.CardBackModifications	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.Collection	.ctor	System.Void()
+C	blizzard.bgsclient	PegasusUtil.CustomizedCard	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.DeckContents	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.DraftError	.ctor	System.Void()
+C	blizzard.bgsclient	PegasusUtil.GetCustomizedCardHistoryResponse	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.MedalInfoData	.ctor	System.Void()
 C	blizzard.bgsclient	PegasusUtil.SaveArenaDeckResponse	.ctor	System.Void()
 E	Assembly-CSharp	ArenaLandingPageManager	NotifySceneLoadedWhenReady	*
@@ -2778,6 +2780,8 @@ M	Assembly-CSharp	Network	Get	Network()
 M	Assembly-CSharp	Network	GetArenaRatingInfoResponse	*
 M	Assembly-CSharp	Network	GetArenaSessionResponse	*
 M	Assembly-CSharp	Network	GetBeginDraft	*
+M	Assembly-CSharp	Network	GetCustomizedCardHistoryRequest	(System.UInt32)
+M	Assembly-CSharp	Network	GetCustomizedCardHistoryResponse	()
 M	Assembly-CSharp	Network	GetDraftChoicesAndContents	*
 M	Assembly-CSharp	Network	GetDraftChosen	*
 M	Assembly-CSharp	Network	GetDraftError	*
@@ -2830,6 +2834,7 @@ M	Assembly-CSharp	Network	SetFavoritePetVariant	*
 M	Assembly-CSharp	Network	SetShouldBeConnectedToAurora	*
 M	Assembly-CSharp	Network	SetShouldBeConnectedToAurora	System.Void(System.Boolean)
 M	Assembly-CSharp	Network	ShouldBeConnectedToAurora	*
+M	Assembly-CSharp	Network	UpdateCustomizedCard	(PegasusUtil.CustomizedCard)
 M	Assembly-CSharp	Network	ValidateAchieve	*
 M	Assembly-CSharp	Network	get_QueueDispatcher	Networking.IDispatcher()
 M	Assembly-CSharp	Network+BeginDraft	get_Heroes	System.Collections.Generic.List`1<NetCache+CardDefinition>()
@@ -4047,11 +4052,19 @@ M	blizzard.bgsclient	PegasusUtil.ArenaSessionResponse	set_UndergroundSession	Sys
 M	blizzard.bgsclient	PegasusUtil.CardBackModification	set_AssetCardBackId	System.Void(System.Int32)
 M	blizzard.bgsclient	PegasusUtil.CardBackModifications	get_CardBackModifications_	System.Collections.Generic.List`1<PegasusUtil.CardBackModification>()
 M	blizzard.bgsclient	PegasusUtil.Collection	get_Stacks	System.Collections.Generic.List`1<PegasusShared.CardStack>()
+M	blizzard.bgsclient	PegasusUtil.CustomizedCard	get_ModuleCardId1	System.Int32()
+M	blizzard.bgsclient	PegasusUtil.CustomizedCard	get_ModuleCardId2	System.Int32()
+M	blizzard.bgsclient	PegasusUtil.CustomizedCard	get_PortraitCardId	System.Int32()
+M	blizzard.bgsclient	PegasusUtil.CustomizedCard	set_ModuleCardId1	System.Void(System.Int32)
+M	blizzard.bgsclient	PegasusUtil.CustomizedCard	set_ModuleCardId2	System.Void(System.Int32)
+M	blizzard.bgsclient	PegasusUtil.CustomizedCard	set_PortraitCardId	System.Void(System.Int32)
 M	blizzard.bgsclient	PegasusUtil.DeckContents	get_Cards	System.Collections.Generic.List`1<PegasusShared.DeckCardData>()
 M	blizzard.bgsclient	PegasusUtil.DeckContents	get_SideboardCards	System.Collections.Generic.List`1<PegasusShared.SideBoardCardData>()
 M	blizzard.bgsclient	PegasusUtil.DeckContents	set_DeckId	System.Void(System.Int64)
 M	blizzard.bgsclient	PegasusUtil.DeckContents	set_Success	System.Void(System.Boolean)
 M	blizzard.bgsclient	PegasusUtil.DraftError	set_ErrorCode_	System.Void(PegasusUtil.DraftError+ErrorCode)
+M	blizzard.bgsclient	PegasusUtil.GetCustomizedCardHistoryResponse	get_Cards	System.Collections.Generic.List`1<PegasusUtil.CustomizedCard>()
+M	blizzard.bgsclient	PegasusUtil.GetCustomizedCardHistoryResponse	set_Cards	System.Void(System.Collections.Generic.List`1<PegasusUtil.CustomizedCard>)
 M	blizzard.bgsclient	PegasusUtil.MedalInfoData	set_BestStarLevel	System.Void(System.Int32)
 M	blizzard.bgsclient	PegasusUtil.MedalInfoData	set_FormatType	System.Void(PegasusShared.FormatType)
 M	blizzard.bgsclient	PegasusUtil.MedalInfoData	set_LeagueId	System.Void(System.Int32)
@@ -4955,9 +4968,11 @@ T	blizzard.bgsclient	PegasusUtil.ArenaSessionResponse
 T	blizzard.bgsclient	PegasusUtil.CardBackModification		
 T	blizzard.bgsclient	PegasusUtil.CardBackModifications		
 T	blizzard.bgsclient	PegasusUtil.Collection		
+T	blizzard.bgsclient	PegasusUtil.CustomizedCard		
 T	blizzard.bgsclient	PegasusUtil.DeckContents		
 T	blizzard.bgsclient	PegasusUtil.DraftError		
 T	blizzard.bgsclient	PegasusUtil.DraftError+ErrorCode		
+T	blizzard.bgsclient	PegasusUtil.GetCustomizedCardHistoryResponse		
 T	blizzard.bgsclient	PegasusUtil.MedalInfoData		
 T	blizzard.bgsclient	PegasusUtil.ProductType		
 T	blizzard.bgsclient	PegasusUtil.RewardTrackXpChange		

@@ -1908,7 +1908,7 @@ public sealed partial class LocalProfile : IDisposable
         var deck = data.CustomDecks.SingleOrDefault(row => row.Id == id);
         if (deck == null) return false;
         try {
-            ValidateDeckOwnership(deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CardEntries)), false);
+            ValidateDeckOwnership(deck.CardEntries, deck.Sideboards, false);
             return true;
         } catch (InvalidOperationException) { return false; }
     }
@@ -1946,8 +1946,9 @@ public sealed partial class LocalProfile : IDisposable
         try {
             PlayableDeck(deck.Name, deck.Hero, deck.Cards, deck.Sideboards, deck.Format);
             // Retail CollectionDeck.CanCardBeAddedAsOwned (254477): a sideboard copy is owned only beyond the main deck's
-            // copies, for every sideboard (Beatrix and Underbelly contraband alike), so ownership counts both together.
-            ValidateDeckOwnership(deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CardEntries)), true);
+            // copies, for collectible sideboards (Beatrix, Underbelly, E.T.C.), while Zilliax modules are granted virtually
+            // through owning TOY_330.
+            ValidateDeckOwnership(deck.CardEntries, deck.Sideboards, true);
             return true;
         } catch (ArgumentException) { return false; } catch (InvalidOperationException) { return false; }
     }
@@ -2039,7 +2040,7 @@ public sealed partial class LocalProfile : IDisposable
         if (!LocalCardCatalog.WithinCopyLimits(draft.CardIds))
             throw new InvalidOperationException("Deck exceeds the playable copy limit across printings.");
         // Normal copies may be missing (drafts keep incomplete decks); only the premium versions must be owned.
-        ValidateDeckOwnership(entries.Concat(boards.SelectMany(board => board.CardEntries)), false);
+        ValidateDeckOwnership(entries, boards, false);
         var next = Snapshot();
         var saved = next.CustomDecks.SingleOrDefault(deck => deck.Id == id)
             ?? throw new InvalidOperationException("Saved draft does not exist.");
@@ -2085,11 +2086,12 @@ public sealed partial class LocalProfile : IDisposable
         return LocalCrafting.MissingDeckSlots(deck, DeckOwnedCount(data, profileOptions.AllCosmetics));
     }
 
-    private void ValidateDeckOwnership(IEnumerable<LocalDeckCard> cards, bool normalToo)
+    private void ValidateDeckOwnership(IEnumerable<LocalDeckCard> cards, IEnumerable<LocalSideboard> sideboards, bool normalToo)
     {
         var list = cards.ToList();
+        var boards = (sideboards ?? Enumerable.Empty<LocalSideboard>()).ToList();
         var owned = DeckOwnedCount(data, profileOptions.AllCosmetics);
-        var deck = new LocalCustomDeck { CardEntries = list };
+        var deck = new LocalCustomDeck { CardEntries = list, Sideboards = boards };
         if (LocalCrafting.MissingDeckSlots(deck, owned, normalToo) > 0)
             throw new InvalidOperationException(normalToo ? "The local collection does not own this deck card."
                 : "The local collection does not own this deck premium.");
@@ -3386,7 +3388,8 @@ public sealed partial class LocalProfile : IDisposable
     private static void ValidateSideboardOwnership(IEnumerable<LocalSideboard> sideboards, IReadOnlyDictionary<string, int> owned)
     {
         foreach (var row in sideboards ?? Enumerable.Empty<LocalSideboard>())
-            if (row.Cards.GroupBy(id => id).Any(group => !owned.TryGetValue(group.Key, out int count) || count < group.Count()))
+            if (row.Cards.Where(id => !LocalDecks.IsVirtualSideboardCard(row.Source, id))
+                .GroupBy(id => id).Any(group => !owned.TryGetValue(group.Key, out int count) || count < group.Count()))
                 throw new InvalidOperationException("Sideboard selection is not owned.");
     }
 

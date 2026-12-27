@@ -130,9 +130,15 @@ namespace SabberStoneCore.Model
 
         private static bool IsMonsterHuntHero(Card card) => card?.Id.StartsWith("GILA_", StringComparison.Ordinal) == true;
 
-        public Card MatchCard(Card card) =>
-            _gameConfig.Coop ? CardSets.Client.Adventures.NefarianRises.NefarianBoss.Printing(card)
+        public Card MatchCard(Card card)
+        {
+            var resolved = _gameConfig.Coop ? CardSets.Client.Adventures.NefarianRises.NefarianBoss.Printing(card)
                 : Loader.ClassicMatchCatalog.Resolve(this, card);
+            if (resolved != null && resolved.Id == DeckbuildingRules.Zilliax
+                && resolved[GameTag.MODULAR_ENTITY_PART_1] == 0 && State == State.RUNNING)
+                return GeneratedDefinitionRules.RandomZilliax(this);
+            return resolved;
+        }
 
 		/// <summary>The match's random pool policy (see <see cref="GameConfig.PoolFormat"/>).</summary>
 		public GenerationFormat PoolFormat => _gameConfig.EffectivePoolFormat;
@@ -422,18 +428,22 @@ namespace SabberStoneCore.Model
 
             // Keep the configured player deck aligned with its slots across restarts.
             var p1SourceDeck = p1Recipe != null ? p1Recipe.CardIds.Select(Cards.FromId).ToList() : gameConfig.Player1Deck;
+            var p1Zilliax = p1Recipe == null ? DeckbuildingRules.ResolveZilliax(p1SourceDeck, gameConfig.Player1Sideboards, gameConfig.FormatType) : null;
             if (p1SourceDeck != null)
                 foreach (var card in reverseDecks ? p1SourceDeck.AsEnumerable().Reverse() : p1SourceDeck)
                 {
-                    Player1.DeckCards.Add(card);
-                    FromCard(Player1, card, null, Player1.DeckZone);
+                    var resolved = card.Id == DeckbuildingRules.Zilliax && p1Zilliax != null ? p1Zilliax : card;
+                    Player1.DeckCards.Add(resolved);
+                    FromCard(Player1, resolved, null, Player1.DeckZone);
                 }
             var p2SourceDeck = p2Recipe != null ? p2Recipe.CardIds.Select(Cards.FromId).ToList() : gameConfig.Player2Deck;
+            var p2Zilliax = p2Recipe == null ? DeckbuildingRules.ResolveZilliax(p2SourceDeck, gameConfig.Player2Sideboards, gameConfig.FormatType) : null;
             if (p2SourceDeck != null)
                 foreach (var p in reverseDecks && p2Recipe != null ? p2SourceDeck.AsEnumerable().Reverse() : p2SourceDeck)
                 {
-                    Player2.DeckCards.Add(p);
-                    FromCard(Player2, p, null, Player2.DeckZone);
+                    var resolved = p.Id == DeckbuildingRules.Zilliax && p2Zilliax != null ? p2Zilliax : p;
+                    Player2.DeckCards.Add(resolved);
+                    FromCard(Player2, resolved, null, Player2.DeckZone);
                 }
             bool enforcePlayer1Classes = gameConfig.EnforceConstructedClasses && !gameConfig.DraftedDecks
                 && !gameConfig.HasRunSetup && !gameConfig.Coop && !gameConfig.SearchCopy;

@@ -278,7 +278,9 @@ public static class LocalCrafting
     internal static List<string> AssignOwnedPremiums(LocalCustomDeck deck, Func<string, int, int> owned, bool preferBest = false)
     {
         var changes = new List<string>();
-        var entries = deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CardEntries)).ToList();
+        var regularSideEntries = deck.Sideboards.SelectMany(board => board.CardEntries
+            .Where(card => !LocalDecks.IsVirtualSideboardCard(board.Source, card.Id)));
+        var entries = deck.CardEntries.Concat(regularSideEntries).ToList();
         var companions = new HashSet<string>(entries.SelectMany(card => LocalDecks.FabledBundle(card.Id)), StringComparer.Ordinal);
         foreach (var group in entries.Where(card => !companions.Contains(card.Id)).GroupBy(card => card.Id, StringComparer.Ordinal)) {
             var free = Enumerable.Range(0, 4).ToDictionary(premium => premium, premium => owned(group.Key, premium));
@@ -306,12 +308,24 @@ public static class LocalCrafting
                 changes.Add(card.Id + ":" + card.Premium + "->" + premium); card.Premium = premium;
             }
         }
+        // Virtual sideboard modules (Zilliax) mirror their owner's version in the deck and never consume ledger copies.
+        foreach (var board in deck.Sideboards) {
+            var owner = deck.CardEntries.FirstOrDefault(card => card.Id == board.Source);
+            if (owner == null) continue;
+            foreach (var card in board.CardEntries.Where(entry => LocalDecks.IsVirtualSideboardCard(board.Source, entry.Id))) {
+                if (card.Premium == owner.Premium) continue;
+                changes.Add(card.Id + ":" + card.Premium + "->" + owner.Premium);
+                card.Premium = owner.Premium;
+            }
+        }
         return changes;
     }
 
     internal static int MissingDeckSlots(LocalCustomDeck deck, Func<string, int, int> owned, bool normalToo = true)
     {
-        var entries = deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CardEntries)).ToList();
+        var regularSideEntries = deck.Sideboards.SelectMany(board => board.CardEntries
+            .Where(card => !LocalDecks.IsVirtualSideboardCard(board.Source, card.Id)));
+        var entries = deck.CardEntries.Concat(regularSideEntries).ToList();
         var bundled = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var primary in entries.GroupBy(card => card.Id + ":" + card.Premium, StringComparer.Ordinal)) {
             var card = primary.First();
@@ -321,6 +335,7 @@ public static class LocalCrafting
                 bundled[key] = (bundled.TryGetValue(key, out int before) ? before : 0) + count;
             }
         }
+        // Virtual sideboard modules (Zilliax) are non-collectible and governed by owning the sideboard owner card in deck.CardEntries.
         return entries.GroupBy(card => card.Id + ":" + card.Premium, StringComparer.Ordinal).Sum(group => {
             var card = group.First();
             if (!normalToo && card.Premium == 0) return 0;
@@ -341,6 +356,10 @@ public static class LocalCrafting
                 var companion = allEntries.FirstOrDefault(entry => entry.Id == companionId && PremiumQuality(entry.Premium) < PremiumQuality(premium));
                 if (companion != null) companion.Premium = premium;
             }
+            foreach (var board in deck.Sideboards.Where(b => b.Source == cardId))
+                foreach (var module in board.CardEntries.Where(entry => LocalDecks.IsVirtualSideboardCard(board.Source, entry.Id)
+                    && PremiumQuality(entry.Premium) < PremiumQuality(premium)))
+                    module.Premium = premium;
         }
     }
 
