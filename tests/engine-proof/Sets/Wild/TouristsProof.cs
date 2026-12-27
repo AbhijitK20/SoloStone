@@ -108,6 +108,10 @@ internal static class TouristsProof
     [GroupProof("wild-tourists")]
     internal static void Run()
     {
+        // Preserve the exact base (18148ab8) SnapshotSchema layout fingerprint (non-serialized SelectorSpec/GameConfig fields).
+        const string base18148ab8Fingerprint = "dkT9xm1FMOqaSbG3rlh8MlYqw7SjDxijU++Sz7tjuR8=";
+        Check(SabberStoneCore.Model.Snapshots.SnapshotSchema.Fingerprint == base18148ab8Fingerprint,
+            "SnapshotSchema.Fingerprint must match base 18148ab8 (got " + SabberStoneCore.Model.Snapshots.SnapshotSchema.Fingerprint + ")");
         DeckbuildingRulesChecks();
         ProfileSaveReloadChecks();
         MaestraCheck();
@@ -821,9 +825,20 @@ internal static class TouristsProof
                 PoolFormat = GenerationFormat.Wild
             });
             soak.StartGame();
-            // Seed the Tourist directly into hand with mana so the AI exercises every single Tourist card!
-            Generic.DrawCard(soak.Player1, Cards.FromId(p1Tourist));
-            Generic.DrawCard(soak.Player2, Cards.FromId(p2Tourist));
+            // Draw the existing Tourist entity from deck (skipping if already in opening hand), keeping 1 Tourist per seat!
+            static void DrawExistingTourist(Controller player, string touristId)
+            {
+                if (!player.HandZone.Any(c => c.Card.Id == touristId))
+                {
+                    var deckCopy = player.DeckZone.Single(c => c.Card.Id == touristId);
+                    Generic.Draw(player, deckCopy);
+                }
+                Check(player.HandZone.Count(c => c.Card.Id == touristId) == 1
+                    && player.DeckZone.Count(c => c.Card.Id == touristId) == 0,
+                    "soak preserves exactly one " + touristId + " entity per seat");
+            }
+            DrawExistingTourist(soak.Player1, p1Tourist);
+            DrawExistingTourist(soak.Player2, p2Tourist);
             soak.Player1.BaseMana = 8;
             soak.Player2.BaseMana = 8;
 

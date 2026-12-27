@@ -233,6 +233,14 @@ public static class LocalDecks
         public void Dispose() { onDispose?.Invoke(); onDispose = null; }
     }
     internal static bool IsTestAdmittedWildCard(string id) => id != null && testAdmittedWildIds != null && testAdmittedWildIds.Contains(id);
+    internal static IEnumerable<EngineCard> WildDeckbuildingCards()
+    {
+        var baseWild = CustomCards.Concat(WildCards.Value)
+            .Concat(LocalCardCatalog.Current.Where(card => card.Collectible && !HiddenClassicCard(card.Id)));
+        if (testAdmittedWildIds != null && testAdmittedWildIds.Count != 0)
+            baseWild = baseWild.Concat(testAdmittedWildIds.Select(StoredCard).Where(card => card != null && card.Collectible));
+        return baseWild.GroupBy(card => card.Id, StringComparer.Ordinal).Select(group => group.First());
+    }
     internal static Lazy<EngineCard[]> WildCards => wildCards;
     public static bool IsAdmittedWildCard(string id) => id != null && (wildIds.Value.Contains(id) || IsTestAdmittedWildCard(id));
     // The Legacy manifest excludes quarantined cards. Admit its collectible, ledger-backed cards to Wild.

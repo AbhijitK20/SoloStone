@@ -20,7 +20,9 @@ namespace SabberStoneCore.Model.Effects
         public int? MaximumCurrentCost { get; }
         public string GroupKey { get; }
         public bool ExcludePlayTarget { get; }
+        [field: NonSerialized]
         public bool ExcludeSource { get; }
+        [field: NonSerialized]
         public int MinimumCandidates { get; }
         public bool UsePlayTarget => Source == SelectorSource.PlayTargetOrBoard;
         internal bool UsesCapturedCandidates => Source == SelectorSource.CapturedBoard || Source == SelectorSource.CapturedEntities;
