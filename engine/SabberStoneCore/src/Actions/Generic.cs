@@ -860,6 +860,9 @@ namespace SabberStoneCore.Actions
 			if (source is Spell s && s.IsCountered)
 				return;
 
+			if (controller.AppliedEnchantments != null && controller.AppliedEnchantments.Any(e => e.Card.Id == "WON_090e"))
+				return;
+
 			if (history)
 				controller.Game.PowerHistory.Add(
 					PowerHistoryBuilder.BlockStart(BlockType.POWER, source.Id, "", 1, 0));

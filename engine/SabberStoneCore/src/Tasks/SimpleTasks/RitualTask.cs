@@ -77,16 +77,26 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 				proxyCthun = game.IdEntityDic[controller.ProxyCthun];
 			}
 
+			var cthunCard = Cards.FromId("OG_280");
 			var entities = new List<IPlayable> {proxyCthun};
-			entities.AddRange(controller.BoardZone.GetAll(p => p.Card.Id.Equals("OG_280")));
-			entities.AddRange(controller.HandZone.GetAll(p => p.Card.Id.Equals("OG_280")));
+			entities.AddRange(controller.BoardZone.GetAll(p => p.Card.IsSameCardAs(cthunCard)));
+			entities.AddRange(controller.HandZone.GetAll(p => p.Card.IsSameCardAs(cthunCard)));
+			// Eyestalk of C'Thun (WON_144): mirrors Attack/Health gains only (not Taunt).
+			var statEntities = _type == RitualType.Buff || _type == RitualType.Blade
+				? new List<IPlayable>(entities)
+				: entities;
+			if (_type == RitualType.Buff || _type == RitualType.Blade)
+			{
+				statEntities.AddRange(controller.BoardZone.GetAll(p => p.Card.Id == "WON_144"));
+				statEntities.AddRange(controller.HandZone.GetAll(p => p.Card.Id == "WON_144"));
+			}
 
 			switch (_type)
 			{
 				case RitualType.Buff:
 					if (proxyCthun.OngoingEffect == null)
 					{
-						foreach (IPlayable p in entities)
+						foreach (IPlayable p in statEntities)
 						{
 							Generic.AddEnchantmentBlock(game, BuffEnchantmentCard, (IPlayable) source, p,
 								0, 0, 0);
@@ -97,7 +107,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 						break;
 					}
 
-					foreach (IPlayable p in entities)
+					foreach (IPlayable p in statEntities)
 						if (p.OngoingEffect == null)
 						{
 							Generic.AddEnchantmentBlock(game, BuffEnchantmentCard, (IPlayable) source, p,
@@ -124,7 +134,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 					break;
 
 				case RitualType.Blade:
-					foreach (IPlayable p in entities)
+					foreach (IPlayable p in statEntities)
 						Generic.AddEnchantmentBlock(game, BladeofCThunEnchantmentCard, (IPlayable) source,
 							p, stack.Number,
 							stack.Number1, 0);
