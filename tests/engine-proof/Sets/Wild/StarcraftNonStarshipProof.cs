@@ -170,7 +170,81 @@ internal static class StarcraftNonStarshipProof
             Check(p.HandZone.Any(c => c.Card.Id == "SC_010"), "SC_000 gives a Zergling");
             Check(pool.Durability == 1, "SC_000 drops to 1 durability");
 
-            // Consume targets only friendly location, rejects enemy location
+            // Consume targets only friendly location, rejects enemy location and stale targets, and passes option + R7 checks
+            {
+                var cg = Fresh();
+                var cp = cg.Player1;
+                cp.Hero.Damage = 12;
+                var locA = (BoardObject)Play(cg, cp, "SC_000"); // 2 dur
+                var locB = (BoardObject)Play(cg, cp, "SC_019"); // 3 dur
+                var enemyLoc2 = (BoardObject)Entity.FromCard(cp.Opponent, Cards.FromId("SC_000"));
+                cp.Opponent.BoardZone.Add(enemyLoc2);
+                var staleLoc = (BoardObject)Entity.FromCard(cp, Cards.FromId("SC_000"));
+                cp.BoardZone.Add(staleLoc);
+                staleLoc.Destroy();
+                cg.DeathProcessingAndAuraUpdate();
+
+                var consume = Entity.FromCard(cp, Cards.FromId("SC_020"));
+                cp.HandZone.Add(consume);
+                cg.AuraUpdate();
+                var opts = cp.Options().OfType<PlayCardTask>().Where(t => t.Source?.Id == consume.Id).ToArray();
+                var advertisedIds = opts.Select(t => t.ActionTarget?.Id ?? 0).OrderBy(id => id).ToArray();
+                var expectedIds = new[] { locA.Id, locB.Id }.OrderBy(id => id).ToArray();
+                Check(advertisedIds.SequenceEqual(expectedIds),
+                    $"SC_020 options advertise exactly the two friendly locations (got [{string.Join(",", advertisedIds)}])");
+                Check(opts.All(t => t.ZonePosition == -1), "SC_020 location-target spell options have no board placement slot");
+                Check(!cg.Process(PlayCardTask.Any(cp, consume, enemyLoc2)), "SC_020 rejects enemy location via PlayCardTask");
+                Check(!cg.Process(PlayCardTask.Any(cp, consume, staleLoc)), "SC_020 rejects stale destroyed friendly location");
+
+                int historyBefore = cg.PowerHistory.Full.Count;
+                Check(cg.Process(PlayCardTask.Any(cp, consume, locA)), "SC_020 accepts selected friendly location");
+                Check(locA.Durability == 1 && locB.Durability == 3 && enemyLoc2.Durability == 2,
+                    $"SC_020 damages only selected friendly location (locA={locA.Durability}, locB={locB.Durability}, enemy={enemyLoc2.Durability})");
+                Check(cp.Hero.Damage == 4, $"SC_020 restores 8 Health (damage={cp.Hero.Damage})");
+
+                // R7 check on the emitted PLAY block for Consume: no stray creation/zone move in the PLAY block's own rows
+                var entries = cg.PowerHistory.Full.Skip(historyBefore).ToList();
+                var stack = new Stack<PowerHistoryBlockStart>();
+                PowerHistoryBlockStart playBlock = null;
+                var ownRows = new List<IPowerHistoryEntry>();
+                foreach (var entry in entries)
+                {
+                    if (entry is PowerHistoryBlockStart bs)
+                    {
+                        if (playBlock == null && bs.BlockType == BlockType.PLAY && bs.Source == consume.Id)
+                            playBlock = bs;
+                        stack.Push(bs);
+                    }
+                    else if (entry is PowerHistoryBlockEnd)
+                    {
+                        if (stack.Count > 0) stack.Pop();
+                    }
+                    else if (stack.Count > 0 && ReferenceEquals(stack.Peek(), playBlock))
+                    {
+                        ownRows.Add(entry);
+                    }
+                }
+                Check(playBlock != null && playBlock.Target == locA.Id, "SC_020 emits PLAY block targeting selected friendly location");
+                var stray = ownRows.Where(e =>
+                    (e is PowerHistoryFullEntity full && full.Entity.Id != consume.Id)
+                    || (e is PowerHistoryShowEntity show && show.Entity.Id != consume.Id)
+                    || (e is PowerHistoryTagChange tag && (tag.Tag == GameTag.ZONE || tag.Tag == GameTag.CONTROLLER) && tag.EntityId != consume.Id)).ToList();
+                Check(stray.Count == 0,
+                    "SC_020 PLAY block passes R7 (no stray FULL_ENTITY/SHOW_ENTITY/ZONE/CONTROLLER at PLAY level): "
+                    + string.Join(",", stray.Select(e => e.GetType().Name)));
+
+                // Empty friendly location board: SC_020 is not offered and null target is rejected
+                var eg = Fresh();
+                var ep = eg.Player1;
+                var eConsume = Entity.FromCard(ep, Cards.FromId("SC_020"));
+                ep.HandZone.Add(eConsume);
+                eg.AuraUpdate();
+                Check(!ep.Options().OfType<PlayCardTask>().Any(t => t.Source?.Id == eConsume.Id),
+                    "SC_020 is not offered when no friendly location is in play");
+                Check(!eg.Process(PlayCardTask.Any(ep, eConsume, null)),
+                    "SC_020 rejects null target when no friendly location is in play");
+            }
+
             var enemyLoc = (BoardObject)Entity.FromCard(p.Opponent, Cards.FromId("SC_000"));
             p.Opponent.BoardZone.Add(enemyLoc);
             Check(!LocationRules.ValidFriendlyTarget(p, enemyLoc), "SC_020 rejects enemy location");
@@ -247,6 +321,27 @@ internal static class StarcraftNonStarshipProof
             int afterTotal = p.Opponent.Hero.Damage + enemy.Damage;
             // Base 3 + 2 Zerg Hive Queens = 5
             Check(afterTotal - beforeTotal == 5, $"SC_004hp deals 3 + Zerg count (5) damage (dealt={afterTotal - beforeTotal})");
+
+            // Arcane Amplifier (+2 HEROPOWER_DAMAGE) and Prophet Velen (HERO_POWER_DOUBLE)
+            Summon(p, "YOD_008");
+            g.AuraUpdate();
+            p.Hero.HeroPower.IsExhausted = false;
+            p.UsedMana = 0;
+            beforeTotal = p.Opponent.Hero.Damage + enemy.Damage;
+            g.Process(HeroPowerTask.Any(p));
+            afterTotal = p.Opponent.Hero.Damage + enemy.Damage;
+            // Base 3 + 2 Zerg + 2 Arcane Amplifier = 7
+            Check(afterTotal - beforeTotal == 7, $"SC_004hp with Arcane Amplifier deals 7 damage (dealt={afterTotal - beforeTotal})");
+
+            Summon(p, "EX1_350");
+            g.AuraUpdate();
+            p.Hero.HeroPower.IsExhausted = false;
+            p.UsedMana = 0;
+            beforeTotal = p.Opponent.Hero.Damage + enemy.Damage;
+            g.Process(HeroPowerTask.Any(p));
+            afterTotal = p.Opponent.Hero.Damage + enemy.Damage;
+            // (3 + 2 Zerg + 2 Arcane Amplifier) * 2 Velen = 14
+            Check(afterTotal - beforeTotal == 14, $"SC_004hp with Arcane Amplifier + Velen deals 14 damage (dealt={afterTotal - beforeTotal})");
         }
 
         // SC_008 Hydralisk
@@ -479,6 +574,26 @@ internal static class StarcraftNonStarshipProof
             Check(archon != null && p.BoardZone.Count == 1, "two Templars merge into one 8/8 Archon");
             EndTurn(g);
             Check(p.Opponent.Hero.Damage == 10 && opp2.Damage == 4, "SC_671t1 deals 8 to enemy hero and 2 to enemy minions");
+
+            // Templar merge position: left insertion with unrelated neighbor -> [Archon, neighbor]
+            var lg = Fresh();
+            var lp = lg.Player1;
+            var leftExisting = Summon(lp, "SC_752");
+            var leftNeighbor = Summon(lp, "CS2_182");
+            Check(lp.BoardZone[0] == leftExisting && lp.BoardZone[1] == leftNeighbor, "left merge setup");
+            Play(lg, lp, "SC_765", pos: 0);
+            Check(lp.BoardZone.Count == 2 && lp.BoardZone[0].Card.Id == "SC_671t1" && lp.BoardZone[1] == leftNeighbor,
+                $"left Templar merge keeps Archon before neighbor (got [{string.Join(",", lp.BoardZone.Select(m => m.Card.Id))}])");
+
+            // Templar merge position: right insertion with unrelated neighbor -> [neighbor, Archon]
+            var rg = Fresh();
+            var rp = rg.Player1;
+            var rightNeighbor = Summon(rp, "CS2_182");
+            var rightExisting = Summon(rp, "SC_752");
+            Check(rp.BoardZone[0] == rightNeighbor && rp.BoardZone[1] == rightExisting, "right merge setup");
+            Play(rg, rp, "SC_765", pos: 2);
+            Check(rp.BoardZone.Count == 2 && rp.BoardZone[0] == rightNeighbor && rp.BoardZone[1].Card.Id == "SC_671t1",
+                $"right Templar merge keeps Archon after neighbor (got [{string.Join(",", rp.BoardZone.Select(m => m.Card.Id))}])");
         }
 
         // SC_753 Photon Cannon + SC_755e + SC_764 Sentry

@@ -127,14 +127,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 .Where(predicate)
                 .OrderBy(card => card.AssetId)
                 .ToArray();
-            if (pool.Length == 0)
-            {
-                pool = Cards.All
-                    .Where(card => card.Collectible && card.Implemented && card.Type == type && predicate(card)
-                        && card.AssetId != s.Card.AssetId)
-                    .OrderBy(card => card.AssetId)
-                    .ToArray();
-            }
             if (pool.Length == 0) return null;
             if (pool.Length > 1) g.OnRandomHappened(true);
             return pool.Length == 1 ? pool[0] : pool[g.Random.Next(pool.Length)];
@@ -155,8 +147,17 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
 
         private static bool IsZeroCost(IPlayable p) => p.Cost == 0;
 
-        private static int RavageDamage(IPlayable p) =>
-            3 + (p.Controller?.BoardZone.Interactable.Count(m => !m.IsDead && IsZerg(m)) ?? 0);
+        private static int RavageDamage(IPlayable p)
+        {
+            var c = p.Controller;
+            int damage = 3 + (c?.BoardZone.Interactable.Count(m => !m.IsDead && IsZerg(m)) ?? 0);
+            if (c?.Hero != null)
+                damage = DamageArithmetic.Add(damage, c.Hero.HeroPowerDamage);
+            int doubles = c?.ControllerAuraEffects[GameTag.HERO_POWER_DOUBLE] ?? 0;
+            if (doubles > 0)
+                damage = DamageArithmetic.Double(damage, doubles);
+            return Math.Max(0, damage);
+        }
 
         private static int ColossusDamage(IPlayable p) =>
             1 + p.Game.HistoryFacts.Query.Casts()
@@ -183,8 +184,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             if (!AliveInteractable(existing) || !AliveInteractable(played) || existing == played) return;
             if (!IsTemplar(existing) || !IsTemplar(played)) return;
 
-            int slot = existing.ZonePosition;
             Generic.RemoveMinionFromGame(played);
+            int slot = existing.ZonePosition;
             Generic.RemoveMinionFromGame(existing);
             int clampedSlot = Math.Min(slot, c.BoardZone.SlotCount);
             SummonToken(g, c, existing, "SC_671t1", clampedSlot);
