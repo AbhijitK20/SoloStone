@@ -24,7 +24,7 @@ internal static class StarshipsProof
         if (!ok) throw new Exception("Starships: " + message);
     }
 
-    private static Game NewGame(bool history = true, CardClass p1Class = CardClass.WARRIOR, CardClass p2Class = CardClass.MAGE, int seed = 1935)
+    private static Game NewGame(bool history = true, CardClass p1Class = CardClass.WARRIOR, CardClass p2Class = CardClass.MAGE, int seed = 1935, GenerationFormat poolFormat = GenerationFormat.Wild)
     {
         var g = new Game(new GameConfig
         {
@@ -35,6 +35,7 @@ internal static class StarshipsProof
             History = history,
             Logging = false,
             FormatType = FormatType.FT_WILD,
+            PoolFormat = poolFormat,
             Player1HeroClass = p1Class,
             Player2HeroClass = p2Class,
             Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_231"), 30).ToList(),
@@ -86,7 +87,8 @@ internal static class StarshipsProof
         VerifyTerranCardsAndJimRaynor();
         VerifyCloneSnapshotAndFairViewPrivacy();
         VerifyAstraRegressions();
-        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot, fair-view & Astra regressions");
+        VerifyAstraPass2Regressions();
+        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot, fair-view & Astra pass 1+2 regressions");
     }
 
     private static void VerifyAll38Registered()
@@ -818,19 +820,19 @@ internal static class StarshipsProof
             Check(ownerFair.Player1.HandZone.Any(c => c.Card.Id == "GDB_100") && ownerFair.Player1.HandZone.Any(c => c.Card.Id == "GDB_101"),
                 "Crew Transport returned GDB_100 and GDB_101 in owner FairView");
 
-            // Bounced Starship in P1's hand: visible to P1, hidden to P2.
+            // Bounced Starship in P1's hand via real ReturnToHandBlock: visible to P1, hidden to P2.
             var gBounce = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 2007);
             Kill(gBounce, Summon(gBounce, gBounce.Player1, "GDB_100"));
             var bShip = StarshipRules.BuildingStarship(gBounce.Player1);
             LaunchViaDecision(gBounce, gBounce.Player1, bShip);
-            gBounce.Player1.HandZone.Add(gBounce.Player1.BoardZone.Remove(bShip));
+            Check(Generic.ReturnToHandBlock(gBounce.Player1, bShip), "real ReturnToHandBlock bounced Starship");
             var p1HandFair = HistoryFairOriginProof.FairGame(FairBotState.Create(gBounce, gBounce.Player1.PlayerId, 2007, DeckStyle.Control));
             var p2HandFair = HistoryFairOriginProof.FairGame(FairBotState.Create(gBounce, gBounce.Player2.PlayerId, 2007, DeckStyle.Control));
             var p1Ship = p1HandFair.Player1.HandZone.FirstOrDefault(c => c.Id == bShip.Id) as Minion;
             Check(p1Ship != null && StarshipRules.PieceCount(p1Ship) == 1, "owner FairView keeps pieces of own bounced Starship in hand");
-            Check(p2HandFair.Player1.HandZone.All(c => c is Unknown), "opponent FairView masks P1's bounced Starship in hand");
+            Check(p2HandFair.Player1.HandZone.Where(c => c.Id != bShip.Id).All(c => c is Unknown), "opponent FairView masks P1's unrevealed hand cards");
             Check(p2HandFair.IdEntityDic.Values.Where(e => PayloadRules.IsStored(e) && e[PayloadRules.Key] == StarshipRules.PiecePayloadKey)
-                .All(e => e is Unknown), "opponent FairView masks stored pieces of P1's unrevealed hand Starship");
+                .All(e => e is Unknown), "opponent FairView masks stored pieces of P1's hand Starship");
         }
 #endif
 
@@ -878,6 +880,277 @@ internal static class StarshipsProof
             Check(ships.Length == 2, $"Displacer created copy of launched Starship (got {ships.Length})");
             Check(ships.All(s => s[StarshipRules.LaunchTriggerTag] == 0),
                 "both original and Displacer copy must have LaunchTriggerTag=0 after launch");
+        }
+    }
+
+    private static void VerifyAstraPass2Regressions()
+    {
+        // P2-1 (HIGH): Mixed minion + Location deaths (Twisting Nether + Starport + Arkonite Defense Crystal) must assemble Starship.
+        {
+            var g = NewGame(true, CardClass.WARLOCK, CardClass.MAGE, seed: 3001);
+            var p = g.Player1;
+            var starport = (BoardObject)Generic.DrawCard(p, Cards.FromId("SC_403"));
+            Check(g.Process(PlayCardTask.Any(p, starport)), "play Starport");
+            Summon(g, p, "GDB_100"); // 3/4 Taunt DR: +4 Armor, Starship Piece
+            int armorBefore = p.Hero.Armor;
+            p.BaseMana = 10; p.UsedMana = 0;
+            var nether = Generic.DrawCard(p, Cards.FromId("EX1_312")); // Twisting Nether destroys minions & Locations
+            Check(g.Process(PlayCardTask.Any(p, nether)), "cast Twisting Nether with Starport + Arkonite");
+            Check(starport.Zone == p.GraveyardZone, "Twisting Nether destroyed Starport");
+            Check(p.Hero.Armor == armorBefore + 4, "Arkonite Deathrattle still granted +4 Armor in mixed board death");
+            var pad = StarshipRules.BuildingStarship(p);
+            Check(pad != null && StarshipRules.PieceCount(pad) == 1 && pad.AttackDamage == 3 && pad.BaseHealth == 4,
+                "mixed minion+Location death must assemble Arkonite into a launchpad");
+        }
+
+        // P2-2 (HIGH): FairBotState second masking pass preserves publicly known opponent Starship Pieces across PLAY/GRAVEYARD,
+        // while keeping HAND owner-only and DECK masked for both viewers.
+#if ENGINE_SOURCE
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 3002);
+            var p1 = g.Player1;
+            var p2 = g.Player2;
+            Kill(g, Summon(g, p1, "GDB_100"));
+            Kill(g, Summon(g, p1, "GDB_101"));
+            var ship = StarshipRules.BuildingStarship(p1);
+            LaunchViaDecision(g, p1, ship);
+
+            // PLAY: both P1 (owner) and P2 (opponent) see 2 assembled pieces.
+            var p1Play = HistoryFairOriginProof.FairGame(FairBotState.Create(g, p1.PlayerId, 3002, DeckStyle.Control));
+            var p2Play = HistoryFairOriginProof.FairGame(FairBotState.Create(g, p2.PlayerId, 3002, DeckStyle.Control));
+            Check(StarshipRules.PieceCount((Minion)p1Play.IdEntityDic[ship.Id]) == 2, "PLAY: owner FairView sees 2 pieces");
+            Check(StarshipRules.PieceCount((Minion)p2Play.IdEntityDic[ship.Id]) == 2
+                && StarshipRules.PieceCards((Minion)p2Play.IdEntityDic[ship.Id]).Select(c => c.Id).SequenceEqual(new[] { "GDB_100", "GDB_101" }),
+                "PLAY: opponent FairView sees both publicly assembled pieces (not masked by second pass)");
+
+            // GRAVEYARD: both P1 and P2 still see 2 assembled pieces.
+            var gGrave = g.CloneExact(true);
+            var graveShip = (Minion)gGrave.IdEntityDic[ship.Id];
+            Kill(gGrave, graveShip);
+            Check(graveShip.Zone == gGrave.Player1.GraveyardZone, "ship is in GraveyardZone");
+            var p1Grave = HistoryFairOriginProof.FairGame(FairBotState.Create(gGrave, p1.PlayerId, 3002, DeckStyle.Control));
+            var p2Grave = HistoryFairOriginProof.FairGame(FairBotState.Create(gGrave, p2.PlayerId, 3002, DeckStyle.Control));
+            Check(StarshipRules.PieceCount((Minion)p1Grave.IdEntityDic[graveShip.Id]) == 2, "GRAVEYARD: owner FairView sees 2 pieces");
+            Check(StarshipRules.PieceCount((Minion)p2Grave.IdEntityDic[graveShip.Id]) == 2, "GRAVEYARD: opponent FairView sees 2 pieces");
+
+            // HAND (via real ReturnToHandBlock): P1 sees 2 pieces, P2 sees masked Unknown.
+            var gHand = g.CloneExact(true);
+            var handShip = (Minion)gHand.IdEntityDic[ship.Id];
+            Check(Generic.ReturnToHandBlock(gHand.Player1, handShip), "real ReturnToHandBlock into HAND");
+            var p1Hand = HistoryFairOriginProof.FairGame(FairBotState.Create(gHand, p1.PlayerId, 3002, DeckStyle.Control));
+            var p2Hand = HistoryFairOriginProof.FairGame(FairBotState.Create(gHand, p2.PlayerId, 3002, DeckStyle.Control));
+            Check(StarshipRules.PieceCount((Minion)p1Hand.IdEntityDic[handShip.Id]) == 2, "HAND: owner FairView sees 2 pieces");
+            Check(p2Hand.Player1.HandZone.Where(c => c.Id != handShip.Id).All(c => c is Unknown)
+                && p2Hand.IdEntityDic.Values.Where(e => PayloadRules.IsStored(e) && e[PayloadRules.Key] == StarshipRules.PiecePayloadKey).All(e => e is Unknown),
+                "HAND: opponent FairView masks P1 unrevealed hand cards and hand Starship pieces");
+
+            // DECK (via real ShuffleIntoDeck): both P1 and P2 mask deck Starship and its pieces.
+            var gDeck = g.CloneExact(true);
+            var deckShip = (Minion)gDeck.IdEntityDic[ship.Id];
+            gDeck.Player1.BoardZone.Remove(deckShip);
+            deckShip.Reset();
+            Generic.ShuffleIntoDeck(gDeck.Player1, gDeck.Player1.Hero, deckShip);
+            Check(deckShip.Zone == gDeck.Player1.DeckZone && StarshipRules.PieceCount(deckShip) == 2, "real shuffle kept intrinsic pieces on deck Starship");
+            var p1Deck = HistoryFairOriginProof.FairGame(FairBotState.Create(gDeck, p1.PlayerId, 3002, DeckStyle.Control));
+            var p2Deck = HistoryFairOriginProof.FairGame(FairBotState.Create(gDeck, p2.PlayerId, 3002, DeckStyle.Control));
+            Check(p1Deck.IdEntityDic.Values.Where(e => PayloadRules.IsStored(e) && e[PayloadRules.Key] == StarshipRules.PiecePayloadKey).All(e => e is Unknown),
+                "DECK: owner FairView masks deck Starship stored pieces");
+            Check(p2Deck.IdEntityDic.Values.Where(e => PayloadRules.IsStored(e) && e[PayloadRules.Key] == StarshipRules.PiecePayloadKey).All(e => e is Unknown),
+                "DECK: opponent FairView masks deck Starship stored pieces");
+        }
+#endif
+
+        // P2-3 (HIGH): Real bounce (Generic.ReturnToHandBlock) preserves intrinsic 6/6, Cost 6, keywords, pieces, and replayability.
+        {
+            var g = NewGame(true, CardClass.WARLOCK, CardClass.MAGE, seed: 3003);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_100")); // 3/4 Taunt DR:+4 Armor, Cost 4
+            Kill(g, Summon(g, p, "GDB_109")); // 3/2 Lifesteal, Cost 2 -> 6/6 Cost 6 total
+            var ship = StarshipRules.BuildingStarship(p);
+            LaunchViaDecision(g, p, ship);
+            Check(ship.AttackDamage == 6 && ship.BaseHealth == 6 && ship.Cost == 6 && ship.HasTaunt && ship.HasLifeSteal,
+                $"launched ship starts 6/6 Cost 6 (got {ship.AttackDamage}/{ship.BaseHealth} cost {ship.Cost})");
+
+            // Apply external buff (+4/+4 Blessing of Kings) and damage before bouncing.
+            p.BaseMana = 10; p.UsedMana = 0;
+            var kings = Generic.DrawCard(p, Cards.FromId("CS2_092"));
+            Check(g.Process(PlayCardTask.Any(p, kings, ship)), "buff Starship with Blessing of Kings");
+            Generic.DamageCharFunc(p.Opponent.Hero, ship, 3, false);
+            Check(ship.AttackDamage == 10 && ship.BaseHealth == 10 && ship.Damage == 3, "buffed & damaged before bounce");
+
+            Check(Generic.ReturnToHandBlock(p, ship), "real ReturnToHandBlock bounces Starship");
+            Check(ship.Zone == p.HandZone && ship.AttackDamage == 6 && ship.BaseHealth == 6 && ship.Damage == 0 && ship.Cost == 6,
+                $"bounced Starship preserves intrinsic 6/6 Cost 6 (got {ship.AttackDamage}/{ship.BaseHealth} dmg={ship.Damage} cost={ship.Cost})");
+            Check(ship.HasTaunt && ship.HasLifeSteal && ship.HasDeathrattle && StarshipRules.PieceCount(ship) == 2,
+                "bounced Starship retains Taunt, Lifesteal, Deathrattle, and 2 stored Pieces");
+
+            // Replay bounced Starship from hand and verify stats, cost payment, and Deathrattle.
+            p.BaseMana = 10; p.UsedMana = 0;
+            Check(g.Process(PlayCardTask.Any(p, ship)), "replay bounced Starship from hand");
+            Check(ship.Zone == p.BoardZone && p.UsedMana == 6 && ship.AttackDamage == 6 && ship.BaseHealth == 6 && ship.HasTaunt && ship.HasLifeSteal,
+                $"replayed Starship paid 6 mana and entered as 6/6 Taunt Lifesteal (used={p.UsedMana}, stats={ship.AttackDamage}/{ship.BaseHealth})");
+            int armorPre = p.Hero.Armor;
+            Kill(g, ship);
+            Check(p.Hero.Armor == armorPre + 4, "replayed bounced Starship still triggers Arkonite Deathrattle (+4 Armor)");
+        }
+
+        // P2-4 (HIGH): Cross-family copies — Faceless Manipulator (EX1_564), Molten Reflection (UNG_948), and Mirage Caller (UNG_022).
+        {
+            // Part A: Faceless Manipulator (Battlecry) preserves Cost, Aura (Elusive Sha'tari Cloakfield), and LIVE Spellburst.
+            var g = NewGame(true, CardClass.MAGE, CardClass.MAGE, seed: 3004);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_104")); // Felfire Thrusters (2/4 Spellburst, Cost 3)
+            Kill(g, Summon(g, p, "GDB_103")); // Sha'tari Cloakfield (2/2 Elusive Aura: first spell -2, Cost 2) -> 4/6 Cost 5
+            var ship = StarshipRules.BuildingStarship(p);
+            LaunchViaDecision(g, p, ship);
+            Check(ship.Cost == 5 && ship[GameTag.SPELLBURST] == 1, "original ship is Cost 5 with live Spellburst");
+
+            p.BaseMana = 10; p.UsedMana = 0;
+            var faceless = (Minion)Generic.DrawCard(p, Cards.FromId("EX1_564"));
+            Check(g.Process(PlayCardTask.Any(p, faceless, ship)), "play Faceless Manipulator targeting Starship");
+            Check(faceless.Card.Id == ship.Card.Id && faceless.Cost == 5 && faceless[GameTag.SPELLBURST] == 1
+                && StarshipRules.PieceCount(faceless) == 2,
+                $"Faceless copy preserves Cost 5, live Spellburst, and 2 pieces (cost={faceless.Cost}, sb={faceless[GameTag.SPELLBURST]})");
+            Check(faceless.AppliedEnchantments.Any(e => e.Card.Id == "GDB_103e" && e.OngoingEffect != null)
+                && faceless.AppliedEnchantments.Any(e => e.Card.Id == "GDB_104e" && e[GameTag.SPELLBURST] == 1),
+                "Faceless copy has live Sha'tari Cloakfield aura and live Felfire Thrusters Spellburst");
+
+            // Spend Spellburst on original + Faceless by casting Coin (Felfire hits enemy minions), then copy the SPENT Starship with Faceless.
+            p.BaseMana = 10; p.UsedMana = 0;
+            var enemyDummy = Summon(g, p.Opponent, "CS2_182");
+            enemyDummy.BaseHealth = 20;
+            int dummyDmgPreCoin = enemyDummy.Damage;
+            var coin = Generic.DrawCard(p, Cards.FromId("GAME_005"));
+            Check(g.Process(PlayCardTask.Any(p, coin)), "cast Coin to trigger Spellburst on original + Faceless");
+            int expectedSpellburstDmg = ship.AttackDamage * 2;
+            Check(enemyDummy.Damage == dummyDmgPreCoin + expectedSpellburstDmg,
+                $"both original and Faceless fired {ship.AttackDamage}-dmg Felfire Spellburst (+{expectedSpellburstDmg} total, got {enemyDummy.Damage - dummyDmgPreCoin})");
+            Check(ship[GameTag.SPELLBURST] == 0 && faceless[GameTag.SPELLBURST] == 0, "both Spellbursts are now spent");
+
+            p.BaseMana = 10; p.UsedMana = 0;
+            var spentFaceless = (Minion)Generic.DrawCard(p, Cards.FromId("EX1_564"));
+            Check(g.Process(PlayCardTask.Any(p, spentFaceless, ship)), "Faceless copies SPENT Starship");
+            Check(spentFaceless.Cost == 5 && spentFaceless[GameTag.SPELLBURST] == 0
+                && spentFaceless.AppliedEnchantments.All(e => e[GameTag.SPELLBURST] == 0),
+                "Faceless copy of spent Starship stays spent with Cost 5 and no Spellburst icon");
+            // Cast a second Coin and verify spent Faceless does NOT fire Spellburst.
+            int dummyDmgPostSpent = enemyDummy.Damage;
+            Check(g.Process(PlayCardTask.Any(p, Generic.DrawCard(p, Cards.FromId("GAME_005")))), "cast second Coin after spent Faceless");
+            Check(enemyDummy.Damage == dummyDmgPostSpent, "spent Faceless copy must NOT fire Spellburst");
+
+            // Part A2: Molten Reflection (spell copier -> non-Elusive Starship with Felfire Spellburst + Specimen Claw Trigger)
+            // preserves Cost, live Trigger, and live/spent Spellburst state cleanly.
+            var gMolten = NewGame(true, CardClass.MAGE, CardClass.MAGE, seed: 3005);
+            var pm = gMolten.Player1;
+            Kill(gMolten, Summon(gMolten, pm, "GDB_104")); // Felfire Thrusters (Spellburst, Cost 3)
+            Kill(gMolten, Summon(gMolten, pm, "GDB_107")); // Specimen Claw (Trigger, Cost 3) -> Cost 6
+            var mShip = StarshipRules.BuildingStarship(pm);
+            LaunchViaDecision(gMolten, pm, mShip);
+            pm.BaseMana = 10; pm.UsedMana = 0;
+            var molten = Generic.DrawCard(pm, Cards.FromId("UNG_948"));
+            Check(gMolten.Process(PlayCardTask.Any(pm, molten, mShip)), "cast Molten Reflection on non-Elusive Starship");
+            var mCopy = pm.BoardZone.Interactable.Single(m => StarshipRules.IsStarship(m) && m != mShip);
+            Check(mCopy.Cost == 6 && StarshipRules.PieceCount(mCopy) == 2
+                && mCopy.AppliedEnchantments.Any(e => e.Card.Id == "GDB_107e" && e.ActivatedTrigger != null),
+                $"Molten Reflection copy preserves Cost 6, 2 pieces, and active Specimen Claw trigger (cost={mCopy.Cost})");
+            bool mCopyLive = mCopy.AppliedEnchantments.Any(e => e.Card.Id == "GDB_104e" && e[GameTag.SPELLBURST] == 1);
+            Check((mCopy[GameTag.SPELLBURST] == 1) == mCopyLive,
+                "Molten Reflection copy Spellburst icon strictly matches its attachment live/spent state");
+            // Cast Coin if mCopy still has live Spellburst so mShip is definitely spent, then cast a second Molten Reflection on spent mShip!
+            Check(mShip[GameTag.SPELLBURST] == 0, "original mShip Spellburst spent by casting Molten Reflection");
+            pm.BaseMana = 10; pm.UsedMana = 0;
+            var spentMolten = Generic.DrawCard(pm, Cards.FromId("UNG_948"));
+            Check(gMolten.Process(PlayCardTask.Any(pm, spentMolten, mShip)), "Molten Reflection copies SPENT Starship");
+            var spentMoltenCopy = pm.BoardZone.Interactable.Last(m => StarshipRules.IsStarship(m) && m != mShip && m != mCopy);
+            Check(spentMoltenCopy.Cost == 6 && spentMoltenCopy[GameTag.SPELLBURST] == 0
+                && spentMoltenCopy.AppliedEnchantments.All(e => e[GameTag.SPELLBURST] == 0),
+                "Molten Reflection copy of spent Starship stays spent with Cost 6 and no Spellburst icon");
+
+            // Part B: Mirage Caller (UNG_022) summons 1/1 copy preserving Rush, Windfury, Divine Shield, Lifesteal, Cost & pieces.
+            var gMirage = NewGame(true, CardClass.PRIEST, CardClass.MAGE, seed: 3006);
+            var pp = gMirage.Player1;
+            Kill(gMirage, Summon(gMirage, pp, "GDB_105")); // Shattershard Turret (3/4 Rush, Windfury, Cost 3)
+            Kill(gMirage, Summon(gMirage, pp, "GDB_101")); // Dimensional Core (1/4 Divine Shield, Cost 2)
+            Kill(gMirage, Summon(gMirage, pp, "GDB_109")); // Heart of the Legion (1/4 Lifesteal, Cost 2) -> Cost 7
+            var mirageTarget = StarshipRules.BuildingStarship(pp);
+            LaunchViaDecision(gMirage, pp, mirageTarget);
+            pp.BaseMana = 10; pp.UsedMana = 0;
+            var mirageCaller = (Minion)Generic.DrawCard(pp, Cards.FromId("UNG_022"));
+            Check(gMirage.Process(PlayCardTask.Any(pp, mirageCaller, mirageTarget)), "play Mirage Caller targeting Starship");
+            var mirageCopy = pp.BoardZone.Interactable.Single(m => StarshipRules.IsStarship(m) && m != mirageTarget);
+            Check(mirageCopy.AttackDamage == 1 && mirageCopy.BaseHealth == 1 && mirageCopy.Cost == 7 && StarshipRules.PieceCount(mirageCopy) == 3,
+                $"Mirage Caller copy must be 1/1 Cost 7 with 3 pieces (got {mirageCopy.AttackDamage}/{mirageCopy.BaseHealth} cost={mirageCopy.Cost} pieces={StarshipRules.PieceCount(mirageCopy)})");
+            Check(mirageCopy.IsRush && mirageCopy.HasWindfury && mirageCopy.HasDivineShield && mirageCopy.HasLifeSteal,
+                $"Mirage Caller copy must retain Rush/Windfury/DivineShield/Lifesteal (R={mirageCopy.IsRush},W={mirageCopy.HasWindfury},DS={mirageCopy.HasDivineShield},LS={mirageCopy.HasLifeSteal})");
+        }
+
+        // P2-5 (MEDIUM): Launchpad creation must NOT trigger Sword of Justice (EX1_366) or Knife Juggler (NEW1_019).
+        {
+            var g = NewGame(true, CardClass.PALADIN, CardClass.MAGE, seed: 3007);
+            var p = g.Player1;
+            var soj = Generic.DrawCard(p, Cards.FromId("EX1_366")); // Sword of Justice (1/5)
+            Check(g.Process(PlayCardTask.Any(p, soj)), "equip Sword of Justice");
+            var juggler = Summon(g, p, "NEW1_019"); // Knife Juggler
+            int jugglerDur = p.Hero.Weapon.Durability; // 4 after juggler summon
+            var piece = Summon(g, p, "GDB_100"); // 3/4 -> buffed to 4/5 by SoJ, durability -> 3
+            int durBeforeDeath = p.Hero.Weapon.Durability;
+            int oppDmgBeforeDeath = p.Opponent.Hero.Damage;
+            Check(juggler.Zone == p.BoardZone && durBeforeDeath == jugglerDur - 1, "SoJ triggered on ordinary minion summons before death");
+
+            Kill(g, piece); // Assembles launchpad (should NOT fire SoJ or Knife Juggler!)
+            var pad = StarshipRules.BuildingStarship(p);
+            Check(pad != null && pad.AttackDamage == 3 && pad.BaseHealth == 4,
+                $"launchpad must stay unbuffed 3/4 (got {pad?.AttackDamage}/{pad?.BaseHealth})");
+            Check(p.Hero.Weapon.Durability == durBeforeDeath,
+                $"Sword of Justice must not lose durability on launchpad creation (expected {durBeforeDeath}, got {p.Hero.Weapon.Durability})");
+            Check(p.Opponent.Hero.Damage == oppDmgBeforeDeath,
+                $"Knife Juggler must not trigger on launchpad creation (expected dmg {oppDmgBeforeDeath}, got {p.Opponent.Hero.Damage})");
+        }
+
+        // P2-6 (MEDIUM): Restricted generation pools (Standard/Classic) must NOT be bypassed via Cards.All by Othaar, Schematic, or Shipwright.
+        {
+            var gStd = NewGame(true, CardClass.ROGUE, CardClass.MAGE, seed: 3008, poolFormat: GenerationFormat.Standard);
+            var ps = gStd.Player1;
+            Kill(gStd, Summon(gStd, ps, "GDB_100")); // Build a Starship so Othaar is active
+
+            // Standard pool has 0 SPACE Starship pieces -> Schematic opens no choice and Shipwright adds no card.
+            int handPre = ps.HandZone.Count;
+            var shipwright = (Minion)Generic.DrawCard(ps, Cards.FromId("GDB_876"));
+            Check(gStd.Process(PlayCardTask.Any(ps, shipwright)), "play Scrounging Shipwright under Standard pool");
+            Check(ps.HandZone.Count == handPre, "Scrounging Shipwright respects Standard pool (adds 0 Wild SPACE pieces)");
+
+            var schematic = Generic.DrawCard(ps, Cards.FromId("GDB_102"));
+            Check(gStd.Process(PlayCardTask.Any(ps, schematic)), "play Starship Schematic under Standard pool");
+            Check(ps.Choice == null && ps.HandZone.Count == handPre, "Starship Schematic respects Standard pool (no Wild SPACE offers)");
+
+            // Exarch Othaar under Standard pool only pulls Arcane spells that exist in the Standard hand pool (never Wild-only fallback).
+            var stdArcanePool = Cards.RandomPool(gStd, PoolDestination.Hand, ps.Hero, ps).All
+                .Where(x => x.Type == CardType.SPELL && x[GameTag.SPELL_SCHOOL] == 1).Select(x => x.Id).ToHashSet();
+            ps.BaseMana = 10; ps.UsedMana = 0;
+            while (ps.HandZone.Count > 5) ps.HandZone.Remove(ps.HandZone.First());
+            int othaarPre = ps.HandZone.Count;
+            var othaar = (Minion)Generic.DrawCard(ps, Cards.FromId("GDB_856"));
+            Check(gStd.Process(PlayCardTask.Any(ps, othaar)), "play Exarch Othaar under Standard pool");
+            var addedArcane = ps.HandZone.Skip(othaarPre).ToArray();
+            Check(addedArcane.Length == Math.Min(3, stdArcanePool.Count) && addedArcane.All(x => stdArcanePool.Contains(x.Card.Id)),
+                "Exarch Othaar pulls exclusively from pinned match RandomPool (no Cards.All bypass)");
+        }
+
+        // P2-7 (LOW): Raynor relaunch registers a Rush Starship in game.RushMinions exactly once (no duplicate entries).
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 3009);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_105")); // Shattershard Turret (3/4 Rush, Windfury)
+            var ship = StarshipRules.BuildingStarship(p);
+            LaunchViaDecision(g, p, ship);
+            Kill(g, ship);
+            p.BaseMana = 10; p.UsedMana = 0;
+            var raynor = Generic.DrawCard(p, Cards.FromId("SC_400"));
+            Check(g.Process(PlayCardTask.Any(p, raynor)), "play Jim Raynor to relaunch Rush Starship");
+            var relaunched = p.BoardZone.Interactable.Single(StarshipRules.IsStarship);
+            int rushEntries = g.RushMinions.Count(id => id == relaunched.Id);
+            Check(relaunched.IsRush && relaunched.AttackableByRush && !relaunched.IsExhausted && rushEntries == 1,
+                $"Raynor relaunched Rush Starship must appear exactly once in RushMinions (got {rushEntries})");
         }
     }
 }

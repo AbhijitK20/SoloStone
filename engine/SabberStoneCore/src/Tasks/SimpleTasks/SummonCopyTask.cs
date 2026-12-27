@@ -182,6 +182,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 
                     OldGodRules.CopyState(minion,copy);
 					PayloadRules.CopyState(minion, copy);
+                    StarshipRules.CopyState(minion, copy, copiedAttachments: true);
                     // A board-copied Herald Soldier keeps its scaled Cost: ConfigureSummon wrote it as a non-persistent
                     // scalar no copied enchantment re-applies. CopyableScalar carries any further explicit scalar cost
                     // unchanged, so the scaled base never clobbers it.

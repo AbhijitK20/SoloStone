@@ -1676,34 +1676,7 @@ namespace SabberStoneCore.Model
 					minion.LastBoardPosition = minion.ZonePosition;
 				var deathCosts = DeadMinions.ToDictionary(m => m.Id, m => m.Cost);
 				foreach (Minion minion in DeadMinions)
-				{
-					Log(LogLevel.INFO, BlockType.PLAY, "Game", !Logging ? "" : $"{minion} is Dead! Graveyard say 'Hello'!");
-					Actions.CorpseRules.RecordDeath(minion);
-					// Death event created
-					Facts.Died(minion, deathCosts[minion.Id]);
-					TriggerManager.OnDeathTrigger(minion);
-					bool reborn = minion[GameTag.REBORN] == 1 && minion[GameTag.HAS_BEEN_REBORN] == 0;
-
-					minion.Zone.Remove(minion);
-
-					if (Actions.StarshipRules.IsStarshipPiece(minion))
-						Actions.StarshipRules.EnqueuePieceDeath(this, minion);
-
-					if (minion.HasDeathrattle)
-						minion.ActivateTask(PowerActivation.DEATHRATTLE);
-
-					minion.Controller.GraveyardZone.Add(minion);
-					minion.Controller.NumFriendlyMinionsThatDiedThisTurn++;
-					CurrentPlayer.NumMinionsPlayerKilledThisTurn++;
-					NumMinionsKilledThisTurn++;
-					if (reborn)
-						_rebornMinions.Add(minion);
-
-					//minion.Damage = 0;
-					//minion.IsExhausted = false;
-
-					// should remove tags of dead cards for faster cloning
-				}
+					ProcessDeadMinion(minion, deathCosts[minion.Id]);
 
 				if (History)
 					PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
@@ -1712,6 +1685,31 @@ namespace SabberStoneCore.Model
 			}
 
             CheckDeadHeroes();
+		}
+
+		private void ProcessDeadMinion(Minion minion, int deathCost)
+		{
+			Log(LogLevel.INFO, BlockType.PLAY, "Game", !Logging ? "" : $"{minion} is Dead! Graveyard say 'Hello'!");
+			Actions.CorpseRules.RecordDeath(minion);
+			// Death event created
+			Facts.Died(minion, deathCost);
+			TriggerManager.OnDeathTrigger(minion);
+			bool reborn = minion[GameTag.REBORN] == 1 && minion[GameTag.HAS_BEEN_REBORN] == 0;
+
+			minion.Zone.Remove(minion);
+
+			if (Actions.StarshipRules.IsStarshipPiece(minion))
+				Actions.StarshipRules.EnqueuePieceDeath(this, minion);
+
+			if (minion.HasDeathrattle)
+				minion.ActivateTask(PowerActivation.DEATHRATTLE);
+
+			minion.Controller.GraveyardZone.Add(minion);
+			minion.Controller.NumFriendlyMinionsThatDiedThisTurn++;
+			CurrentPlayer.NumMinionsPlayerKilledThisTurn++;
+			NumMinionsKilledThisTurn++;
+			if (reborn)
+				_rebornMinions.Add(minion);
 		}
 
 		private void ResolveReborns()

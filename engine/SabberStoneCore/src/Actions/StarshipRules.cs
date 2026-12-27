@@ -215,6 +215,20 @@ namespace SabberStoneCore.Actions
             starship.NativeTags.Remove(LaunchActorTag);
         }
 
+        internal sealed class AssemblySnapshot
+        {
+            public readonly Card[] Pieces;
+            public readonly bool IsRelaunched;
+            public readonly int Premium;
+
+            public AssemblySnapshot(Card[] pieces, bool isRelaunched, int premium)
+            {
+                Pieces = pieces;
+                IsRelaunched = isRelaunched;
+                Premium = premium;
+            }
+        }
+
         internal static void Reset(Minion starship)
         {
             if (starship == null) return;
@@ -227,6 +241,77 @@ namespace SabberStoneCore.Actions
             }
         }
 
+        internal static AssemblySnapshot CaptureAssemblyForReset(Minion starship)
+        {
+            if (starship == null) return null;
+            Reset(starship);
+            if (!IsStarship(starship)) return null;
+            Card[] pieces = PieceCards(starship);
+            if (pieces.Length == 0) return null;
+            return new AssemblySnapshot(pieces, starship[IsRelaunchedTag] != 0, starship[GameTag.PREMIUM]);
+        }
+
+        internal static void RestoreAssemblyAfterReset(Minion starship, AssemblySnapshot assembly)
+        {
+            if (starship == null || assembly == null || !IsStarship(starship) || assembly.Pieces.Length == 0) return;
+            ApplyAssembly(starship, assembly.Pieces, starship, assembly.IsRelaunched, includeLaunchTrigger: false, premium: assembly.Premium);
+        }
+
+        private static void ApplyAssembly(Minion ship, IReadOnlyList<Card> pieces, IPlayable creator, bool isRelaunched, bool includeLaunchTrigger, int premium)
+        {
+            if (ship == null || pieces == null || pieces.Count == 0) return;
+            Game game = ship.Game;
+            long atk = 0, health = 0;
+            int cost = 0;
+            var keywords = new HashSet<GameTag>();
+            bool elusive = false;
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                Card pieceCard = pieces[i];
+                atk += pieceCard.ATK;
+                health += pieceCard.Health;
+                cost += pieceCard.Cost;
+                foreach (GameTag tag in CopiedKeywords)
+                {
+                    if (!includeLaunchTrigger && tag == LaunchTriggerTag) continue;
+                    if (pieceCard[tag] > 0) keywords.Add(tag);
+                }
+                if (pieceCard.CantBeTargetedBySpells || pieceCard[BonusEffects.Elusive] > 0) elusive = true;
+            }
+
+            int finalAtk = DamageArithmetic.Cap(atk);
+            int finalHealth = AttributeArithmetic.Clamp(health);
+            int finalCost = Math.Max(0, cost);
+            ship.AttackDamage = finalAtk;
+            ship.BaseHealth = finalHealth;
+            ship.SetCostValue(finalCost, persistent: false);
+            foreach (GameTag tag in keywords) ship[tag] = 1;
+            if (elusive)
+            {
+                ship.CantBeTargetedBySpells = true;
+                ship[BonusEffects.Elusive] = 1;
+            }
+            ship[GameTag.ELITE] = 1;
+            if (isRelaunched) ship[IsRelaunchedTag] = 1;
+            if (premium > ship[GameTag.PREMIUM]) ship[GameTag.PREMIUM] = premium;
+            ship[GameTag.TAG_SCRIPT_DATA_NUM_1] = pieces.Count;
+            ship[GameTag.USE_ALTERNATE_CARD_TEXT] = 1;
+
+            IPlayable attachmentCreator = creator ?? ship;
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                Card pieceCard = pieces[i];
+                PayloadRules.StoreCard(ship, PiecePayloadKey, pieceCard, PayloadPolicy.Copy | PayloadPolicy.ShowAll);
+                if (PieceEffectOf(pieceCard) is Card effect)
+                {
+                    Generic.AddEnchantmentBlock(game, effect, attachmentCreator, ship);
+                    var attached = ship.AppliedEnchantments?.LastOrDefault(e => e.Card == effect);
+                    if (attached != null && pieceCard[GameTag.SPELLBURST] > 0)
+                        attached[GameTag.SPELLBURST] = 1;
+                }
+            }
+        }
+
         internal static void EnteredBoard(Minion starship)
         {
             if (starship == null || !IsStarship(starship) || starship.IsLaunchpad || starship.IsSilenced) return;
@@ -235,7 +320,8 @@ namespace SabberStoneCore.Actions
             {
                 if (enchantment.Power?.Aura != null && enchantment.OngoingEffect == null)
                     enchantment.Power.Aura.Activate(enchantment);
-                if (enchantment.Power?.Trigger != null && enchantment.ActivatedTrigger == null)
+                if (enchantment.Power?.Trigger != null && enchantment.ActivatedTrigger == null
+                    && !(enchantment.Power.Trigger.RemoveAfterTriggered && enchantment[GameTag.SPELLBURST] == 0))
                     enchantment.Power.Trigger.Activate(enchantment);
             }
         }
@@ -249,13 +335,42 @@ namespace SabberStoneCore.Actions
             }
         }
 
-        internal static void CopyState(Minion source, Minion copy)
+        internal static void CopyState(Minion source, Minion copy, bool copiedAttachments = true)
         {
             if (source == null || copy == null) return;
             copy.NativeTags.Remove(LaunchActorTag);
-            if (!IsStarship(copy)) return;
-            foreach (var tag in new[] { GameTag.ELITE, GameTag.SPELLBURST, GameTag.TAG_SCRIPT_DATA_NUM_1, GameTag.USE_ALTERNATE_CARD_TEXT, IsRelaunchedTag })
+            if (!IsStarship(source) || !IsStarship(copy)) return;
+
+            if (!copiedAttachments)
+            {
+                Card[] pieces = PieceCards(source);
+                if (pieces.Length > 0)
+                    ApplyAssembly(copy, pieces, copy, source[IsRelaunchedTag] != 0, includeLaunchTrigger: false, premium: copy[GameTag.PREMIUM]);
+                return;
+            }
+
+            foreach (var tag in new[] { GameTag.ELITE, GameTag.TAG_SCRIPT_DATA_NUM_1, GameTag.USE_ALTERNATE_CARD_TEXT, IsRelaunchedTag })
                 if (source[tag] != 0) copy[tag] = source[tag];
+
+            // Copy intrinsic/non-aura Starship keywords for copiers (e.g. Mirage Caller) that start from empty NativeTags.
+            foreach (GameTag tag in CopiedKeywords)
+            {
+                if (tag == LaunchTriggerTag || tag == GameTag.SPELLBURST) continue;
+                int intrinsic = source[tag] - (source.AuraEffects?[tag] ?? 0);
+                if (intrinsic > 0 && copy[tag] == 0) copy[tag] = 1;
+            }
+            if ((source.CantBeTargetedBySpells || source.GetNativeGameTag(BonusEffects.Elusive) > 0)
+                && (source.AuraEffects?[GameTag.CANT_BE_TARGETED_BY_SPELLS] ?? 0) == 0
+                && !copy.CantBeTargetedBySpells)
+            {
+                copy.CantBeTargetedBySpells = true;
+                copy[BonusEffects.Elusive] = 1;
+            }
+
+            // Synchronize live vs spent Spellburst explicitly so spent Starships never show a fresh Spellburst icon.
+            if (copy[GameTag.SPELLBURST] != source[GameTag.SPELLBURST])
+                copy[GameTag.SPELLBURST] = source[GameTag.SPELLBURST];
+
             if (copy.IsLaunchpad)
             {
                 if (source[LaunchTriggerTag] != 0) copy[LaunchTriggerTag] = source[LaunchTriggerTag];
@@ -264,19 +379,43 @@ namespace SabberStoneCore.Actions
             {
                 copy[LaunchTriggerTag] = 0;
             }
+
+            // Preserve assembled Starship cost on copiers that do not copy Playable scalar costs (SummonCopyTask, TransformCopyTask).
+            if (!CostRules.HasManaNumbers(source))
+            {
+                int intrinsicCost = Math.Max(0, CostRules.CopyableScalar(source) ?? source.Cost);
+                if (copy.Cost != intrinsicCost)
+                    copy.SetCostValue(intrinsicCost, persistent: false);
+            }
+
+            // Match Starship piece enchantments in order (skipping external aura/helper attachments that a copier omitted).
             if (source.AppliedEnchantments != null && copy.AppliedEnchantments != null && !copy.IsLaunchpad)
             {
-                int count = Math.Min(source.AppliedEnchantments.Count, copy.AppliedEnchantments.Count);
-                for (int i = 0; i < count; i++)
+                int dupIdx = 0;
+                for (int i = 0; i < source.AppliedEnchantments.Count; i++)
                 {
                     var orig = source.AppliedEnchantments[i];
-                    var dup = copy.AppliedEnchantments[i];
-                    if (orig.Card != dup.Card) continue;
-                    if (orig[GameTag.SPELLBURST] != 0) dup[GameTag.SPELLBURST] = orig[GameTag.SPELLBURST];
-                    if (orig.Power?.Aura != null && dup.OngoingEffect == null)
-                        dup.Power.Aura.Activate(dup);
-                    if (orig.ActivatedTrigger != null && dup.ActivatedTrigger == null)
-                        dup.Power?.Trigger?.Activate(dup);
+                    if (!RetainActor(orig.Card)) continue;
+                    Enchantment dup = null;
+                    for (int j = dupIdx; j < copy.AppliedEnchantments.Count; j++)
+                    {
+                        if (copy.AppliedEnchantments[j].Card == orig.Card)
+                        {
+                            dup = copy.AppliedEnchantments[j];
+                            dupIdx = j + 1;
+                            break;
+                        }
+                    }
+                    if (dup == null) continue;
+                    if (dup[GameTag.SPELLBURST] != orig[GameTag.SPELLBURST])
+                        dup[GameTag.SPELLBURST] = orig[GameTag.SPELLBURST];
+                    if (!copy.IsSilenced && copy.Zone == copy.Controller.BoardZone)
+                    {
+                        if (orig.OngoingEffect != null && dup.OngoingEffect == null)
+                            dup.Power?.Aura?.Activate(dup);
+                        if (orig.ActivatedTrigger != null && dup.ActivatedTrigger == null)
+                            dup.Power?.Trigger?.Activate(dup);
+                    }
                 }
             }
         }
@@ -345,12 +484,20 @@ namespace SabberStoneCore.Actions
                     [GameTag.CREATOR] = owner.PlayerId,
                 });
                 int pos = Math.Max(0, Math.Min(piece.LastBoardPosition, owner.BoardZone.SlotCount));
-                Generic.SummonBlock.Invoke(game, ship, pos, null);
+                PlaceLaunchpad(game, owner, ship, pos);
                 if (ship.Zone != owner.BoardZone) return;
                 ship.IsExhausted = true;
                 EnsureLaunchActor(ship);
             }
             AddPieceToStarship(game, owner, ship, piece.Card, piece);
+        }
+
+        private static void PlaceLaunchpad(Game game, Controller owner, Minion ship, int position)
+        {
+            var historyFrom = game.History ? (game.PowerHistory.Full.Count, game.PowerHistory.Last.Count) : default;
+            owner.BoardZone.Add(ship, position, applyEntrySetters: false);
+            if (game.History && !game.PowerHistory.PublishCreatedInPlay(ship, historyFrom, 0))
+                game.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(ship));
         }
 
         private static void AddPieceToStarship(Game game, Controller owner, Minion ship, Card card, IPlayable source)
@@ -572,13 +719,6 @@ namespace SabberStoneCore.Actions
             Generic.SummonBlock.Invoke(game, ship, -1, source);
             if (ship.Zone != controller.BoardZone) return null;
 
-            if (ship.HasCharge) ship.IsExhausted = false;
-            else if (ship.IsRush && game.CurrentPlayer == controller)
-            {
-                ship.IsExhausted = false;
-                ship.AttackableByRush = true;
-                game.RushMinions.Add(ship.Id);
-            }
             RunLaunchEffects(controller, ship);
             return ship;
         }

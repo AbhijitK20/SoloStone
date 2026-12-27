@@ -434,9 +434,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         if (!StarshipRules.IsBuildingStarship(c)) return;
                         var pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).All
                             .Where(x => x.Type == CardType.SPELL && x[GameTag.SPELL_SCHOOL] == ArcaneSchool).ToList();
-                        if (pool.Count == 0)
-                            pool = Cards.All.Where(x => x.Collectible && x.Implemented
-                                && x.Type == CardType.SPELL && x[GameTag.SPELL_SCHOOL] == ArcaneSchool).ToList();
                         if (pool.Count == 0) return;
                         g.OnRandomHappened(true);
                         int take = Math.Min(3, pool.Count);
@@ -460,7 +457,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 PowerTask = new CustomTask((g, c, s, t, stack) =>
                 {
                     if (c.HandZone.IsFull) return;
-                    Card[] pool = OtherClassStarshipPieces(c);
+                    Card[] pool = OtherClassStarshipPieces(g, c, s);
                     if (pool.Length == 0) return;
                     g.OnRandomHappened(true);
                     Card picked = pool[g.Random.Next(pool.Length)];
@@ -748,15 +745,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 .ToArray();
         }
 
-        private static Card[] OtherClassStarshipPieces(Controller c) =>
-            Cards.All.Where(x => x.Collectible && x.Implemented
-                && StarshipRules.IsStarshipPieceCard(x)
-                && !StarshipRules.HasClass(x, c.HeroClass)
-                && !(x.Class == CardClass.NEUTRAL && x[GameTag.MULTIPLE_CLASSES] == 0)).ToArray();
+        private static Card[] OtherClassStarshipPieces(Game g, Controller c, IEntity source) =>
+            Cards.RandomPool(g, PoolDestination.Hand, source, c).All
+                .Where(x => StarshipRules.IsStarshipPieceCard(x)
+                    && !StarshipRules.HasClass(x, c.HeroClass)
+                    && !(x.Class == CardClass.NEUTRAL && x[GameTag.MULTIPLE_CLASSES] == 0))
+                .ToArray();
 
         private static Card[] OtherClassStarshipPieceOffers(Game g, Controller c, IEntity s, TaskStack stack)
         {
-            var pool = OtherClassStarshipPieces(c).ToList();
+            var pool = OtherClassStarshipPieces(g, c, s).ToList();
             if (pool.Count == 0) return Array.Empty<Card>();
             g.OnRandomHappened(true);
             int take = Math.Min(3, pool.Count);

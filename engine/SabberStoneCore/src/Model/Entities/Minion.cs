@@ -295,7 +295,7 @@ namespace SabberStoneCore.Model.Entities
         public override void Reset()
         {
             Actions.TitanRules.Reset(this);
-            Actions.StarshipRules.Reset(this);
+            var starshipAssembly = Actions.StarshipRules.CaptureAssemblyForReset(this);
             this[GameTag.NUM_TURNS_IN_PLAY] = 0;
             bool exhausted = IsExhausted;
             NativeTags.Remove(Actions.LifecycleRules.RecruitAppliedPlayer1);
@@ -312,7 +312,7 @@ namespace SabberStoneCore.Model.Entities
             // Silence does (#275) is forced here too. ResetCost sends the printed COST on the wire; the definition follows
             // (RealizedFactor is wiped with the tags, so the ChangeDef says printed).
             bool resetCost = Actions.CostRules.RemoveNumericEnchantments(this) || Card.Id == "JAIL_453"
-                || Actions.HeraldRules.IsSoldier(Card);
+                || Actions.HeraldRules.IsSoldier(Card) || starshipAssembly != null;
             // Leaving the board or the deck makes a fresh copy: every enchantment goes (retail "Return to hand": damage,
             // enchantments and Silences are removed). Only ongoing-aura presentations stay; their aura owns them and
             // re-applies or drops them as the minion's location changes (Crystal Core keeps working in hand).
@@ -343,6 +343,8 @@ namespace SabberStoneCore.Model.Entities
 				Game.DeadMinions.Remove(this);
 				ToBeDestroyed = false;
 			}
+            if (starshipAssembly != null)
+                Actions.StarshipRules.RestoreAssemblyAfterReset(this, starshipAssembly);
 		}
 
 		/// <summary>
