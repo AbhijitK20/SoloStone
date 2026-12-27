@@ -29,6 +29,7 @@ C	Assembly-CSharp	CollectionManager+TemplateDeck	.ctor	System.Void()
 C	Assembly-CSharp	DbfLocValue	.ctor	System.Void()
 C	Assembly-CSharp	DbfLocValue	.ctor	System.Void(System.Boolean)
 C	Assembly-CSharp	DeckHelper+DelCompleteCallback	.ctor	System.Void(System.Object,System.IntPtr)
+C	Assembly-CSharp	DeckRuleViolation	.ctor	System.Void(DeckRule,System.String)
 C	Assembly-CSharp	DialogBase+HideCallback	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	DialogManager+DialogProcessCallback	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	GameSaveDataManager+OnSaveDataResponseDelegate	.ctor	System.Void(System.Object,System.IntPtr)
@@ -467,8 +468,6 @@ F	Assembly-CSharp	DeckPickerTrayDisplay	m_xpBar	*
 F	Assembly-CSharp	DeckRule	m_appliesToIsNot	*
 F	Assembly-CSharp	DeckRule	m_appliesToSubset	*
 F	Assembly-CSharp	DeckRule	m_appliesToSubsetId	*
-F	Assembly-CSharp	DeckRule	m_deckRulesetId	*
-F	Assembly-CSharp	DeckRule	m_id	*
 F	Assembly-CSharp	DeckRule_TouristLimit	MaxTourists	System.Int32
 F	Assembly-CSharp	DeckTemplatePicker	m_chooseButton	PlayButton
 F	Assembly-CSharp	DeckTemplatePicker	m_currentSelectedDeck	*
@@ -1589,7 +1588,9 @@ M	Assembly-CSharp	DeckRule_SideboardSubset	IsDeckValid	*
 M	Assembly-CSharp	DeckRule_SideboardSubset	IsInAllowedSubset	*
 M	Assembly-CSharp	DeckRule_TouristLimit	CanAddToDeck	*
 M	Assembly-CSharp	DeckRule_TouristLimit	IsDeckValid	*
+M	Assembly-CSharp	DeckRuleset	CanAddToDeck	*
 M	Assembly-CSharp	DeckRuleset	Filter	*
+M	Assembly-CSharp	DeckRuleset	IsDeckValid	*
 M	Assembly-CSharp	DeckRuleset	IsDeckValid	System.Boolean(CollectionDeck,DeckRule+RuleType[])
 M	Assembly-CSharp	DeckRuleset	get_Rules	System.Collections.Generic.List`1<DeckRule>()
 M	Assembly-CSharp	DeckTemplateDbfRecord	get_ClassId	System.Int32()
@@ -4151,6 +4152,7 @@ T	Assembly-CSharp	DeckOptionsMenu
 T	Assembly-CSharp	DeckPickerTrayDisplay		
 T	Assembly-CSharp	DeckRule		
 T	Assembly-CSharp	DeckRule+RuleType		
+T	Assembly-CSharp	DeckRuleViolation		
 T	Assembly-CSharp	DeckRule_CountCopiesOfEachCard		
 T	Assembly-CSharp	DeckRule_IsClassCardOrNeutral		
 T	Assembly-CSharp	DeckRule_SideboardSubset		

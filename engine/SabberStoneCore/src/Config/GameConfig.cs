@@ -125,6 +125,9 @@ namespace SabberStoneCore.Config
         // Explicit opt-out for synthetic simulations/tests that intentionally mix classes outside constructed deck rules.
         [field: NonSerialized]
         public bool AllowUnrestrictedDecks { get; set; }
+        // Per-seat opt-out when a debug scenario overrides Player 2's hero class independently of its deck.
+        [field: NonSerialized]
+        public bool AllowUnrestrictedPlayer2Deck { get; set; }
 
 
 		/// <summary>

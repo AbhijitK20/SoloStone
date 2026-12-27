@@ -14,7 +14,7 @@ internal static partial class NativeUIProbe
     {
         // No contraband ownership prefix: retail CanCardBeAddedAsOwned owns sideboard cards only through the collection.
         InitializeSideboardSubset(harmony);
-        NativeTouristDeckRules.Initialize(harmony, () => active, id => Profile?.GetDraft(id) != null,
+        NativeTouristDeckRules.Initialize(harmony, () => active, id => Profile?.HasDraft(id) == true,
             message => log?.LogInfo(message), message => log?.LogWarning(message));
         InitializeWildFormat(harmony);
         harmony.Patch(AccessTools.Method(typeof(CollectionManagerDisplay), "UpdateSetFilters",
@@ -33,21 +33,24 @@ internal static partial class NativeUIProbe
     private static bool LocalDeckCopyCount(string __0, CollectionDeck __1, ref int __result)
     {
         if (!active || __1 == null || __1 is SideboardDeck || __1.HasSideboardCards || !NativeUIProjection.IsPersonalId(__1.ID)
-            || Profile.GetDraft(__1.ID) == null
+            || Profile?.HasDraft(__1.ID) != true
             || !(LocalDecks.CustomCards.Any(card => card.Id == __0) || LocalDecks.IsLegalWildCard(__0))) return true;
         __result = NativeUIProjection.DeckCopyCount(__1.GetCardsWithCardID(), __0);
         return false;
     }
 
-    private static bool EnforcePersonalCopyLimit(CollectionDeck __instance, EntityDef __0, ref bool __result)
+    private static bool EnforcePersonalCopyLimit(CollectionDeck __instance, EntityDef __0, DeckRule.RuleType[] ignoreRules, ref bool __result)
     {
         if (!active || __instance is SideboardDeck || !NativeUIProjection.IsPersonalId(__instance.ID)
-            || Profile?.GetDraft(__instance.ID) == null) return true;
+            || Profile?.HasDraft(__instance.ID) != true) return true;
         string id = __0?.GetCardId();
         if (id == null) return true;
-        if (NativeUIProjection.DeckCopyLimitReached(__instance.GetCardsWithCardID(), id)
-            || !NativeTouristDeckRules.CardAllowedByClassRule(__0, __instance, allowOffClassTouristForFilter: false)
-            || NativeTouristDeckRules.ExceedsTouristLimit(__0, __instance))
+        if ((!NativeTouristDeckRules.IsIgnored(ignoreRules, DeckRule.RuleType.COUNT_COPIES_OF_EACH_CARD)
+                && NativeUIProjection.DeckCopyLimitReached(__instance.GetCardsWithCardID(), id))
+            || (!NativeTouristDeckRules.IsIgnored(ignoreRules, DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL)
+                && !NativeTouristDeckRules.CardAllowedByClassRule(__0, __instance, allowOffClassTouristForFilter: false))
+            || (!NativeTouristDeckRules.IsIgnored(ignoreRules, DeckRule.RuleType.TOURIST_LIMIT)
+                && NativeTouristDeckRules.ExceedsTouristLimit(__0, __instance)))
         {
             __result = false;
             return false;
