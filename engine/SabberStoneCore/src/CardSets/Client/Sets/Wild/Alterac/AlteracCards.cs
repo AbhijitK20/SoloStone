@@ -335,7 +335,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
 
         internal static bool CanHoldSecret(Controller c, Card secretCard)
             => secretCard != null && secretCard.IsSecret && !c.SecretZone.IsFull
-               && !c.SecretZone.Any(s => s.Card.Id == secretCard.Id);
+               && !c.SecretZone.Any(s => s.Card.IsSameCardAs(secretCard));
 
         internal static void CastSecretFromDeck(Game g, Controller c, IEntity source)
         {
