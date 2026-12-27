@@ -74,8 +74,8 @@ internal static class NativeCollectionTestUi
                 if (component == null || !component.gameObject.activeInHierarchy || !IsTypeOrDerived(component.GetType(), "DeckSideboardTray")) continue;
                 var controls = component.GetComponentsInChildren<PegUIElement>(true)
                     .Where(control => control != null && control.gameObject.activeInHierarchy).ToArray();
-                var done = controls.FirstOrDefault(c => c is UIBButton && HasNamedTransform(c.transform, component.transform, "Done"))
-                    ?? controls.FirstOrDefault(c => HasNamedTransform(c.transform, component.transform, "Done"));
+                var done = controls.FirstOrDefault(c => c is UIBButton && HasNamedTransform(c.transform, component.transform, "done"))
+                    ?? controls.FirstOrDefault(c => HasNamedTransform(c.transform, component.transform, "done"));
                 Active(done, "collection.sideboard.done");
                 var portrait = controls.FirstOrDefault(c => !IsTypeOrDerived(c.GetType(), "ZilliaxPortraitCardVisual")
                         && HasNamedTransform(c.transform, component.transform, "Portrait"))
