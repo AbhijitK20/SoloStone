@@ -575,7 +575,7 @@ namespace SabberStoneCore.Actions
 					// 12.0 Game Mechanics Update: Clear all applied enchantments when shifting
 					if (p.AppliedEnchantments != null)
 						for (int i = p.AppliedEnchantments.Count - 1; i >= 0; i--)
-							if (p.Zone is HandZone && (p.AppliedEnchantments[i].Card.Id == "GBL_999e" || p.AppliedEnchantments[i].Card.Id == "CATA_EVENT_001e")) continue;
+							if (p.Zone is HandZone && (p.AppliedEnchantments[i].Card.Id == "GBL_999e" || p.AppliedEnchantments[i].Card.Id == "CATA_EVENT_001e" || ShiftPreservedHandEnchantments.Includes(p.AppliedEnchantments[i].Card))) continue;
                             else
                             {
                                 // A transform consumes a control lease; the new body stays with its current controller (#520).
@@ -878,6 +878,9 @@ namespace SabberStoneCore.Actions
                 c.Game.Facts.FormChanged(p,oldCard);
 				return p;
 			}
+
+        private static readonly CardDefinitionSet ShiftPreservedHandEnchantments = new CardDefinitionSet();
+        public static void DeclareShiftPreservedHandEnchantment(Card card) => ShiftPreservedHandEnchantments.Add(card);
 
         private static readonly CardDefinitionSet OverloadSuppressorEnchantments = new CardDefinitionSet();
         public static void DeclareOverloadSuppressorEnchantment(Card card) => OverloadSuppressorEnchantments.Add(card);

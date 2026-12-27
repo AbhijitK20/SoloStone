@@ -16,6 +16,9 @@ namespace SabberStoneCore.CardSets.Client
     /// </summary>
     internal static class WildEffectHooks
     {
+        internal delegate bool TryCounterMinionHook(Controller c, Minion minion, out Minion okani);
+        /// <summary>Blademaster Okani (TSC_032) counter hook so PlayCard avoids referencing CardSets.Client.Sets directly.</summary>
+        internal static TryCounterMinionHook TryCounterPlayedMinion;
         /// <summary>True while the controller's spells hit Poisonous (Professor Slate, SCH_539).</summary>
         internal static Func<Controller, bool> PoisonousSpells;
         /// <summary>Called after HandZone stabilizes (Add/Remove/DrainCardState) for hand-adjacency collisions.</summary>
@@ -201,7 +204,11 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.Paradise.ParadiseModules.Apply(register);
             Sets.Wild.WondersReprints.Apply(register);
             Sets.Wild.WondersCards.Apply(register);
-            WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
+            Sets.Wild.SunkenCity.Apply(register);
+            WildEffectHooks.TryCounterPlayedMinion = Sets.Wild.SunkenCity.TryCounterPlayedMinion;
+            WildEffectHooks.PoisonousSpells = c =>
+                Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells(c)
+                || Sets.Wild.SunkenCity.HasPoisonousSpells(c);
         }
     }
 }

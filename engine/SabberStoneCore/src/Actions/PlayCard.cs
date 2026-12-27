@@ -476,6 +476,28 @@ namespace SabberStoneCore.Actions
                     if (HeraldRules.SoldierFactor(minion) > 1)
                         minion.SetCostValue(HeraldRules.TierCost(minion), persistent: false);
                 }
+                Minion okani = null;
+                if (playedFromHand && CardSets.Client.WildEffectHooks.TryCounterPlayedMinion?.Invoke(c, minion, out okani) == true)
+                {
+                    if (game.History)
+                    {
+                        game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE, (int)Zone.PLAY));
+                        game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE_POSITION, zonePosition + 1));
+                    }
+                    using (game.Resolution.Enter(ResolutionKind.OnPlay))
+                    {
+                        game.TaskQueue.StartEvent();
+                        if (playedFromHand) ImbueRules.RecordUndeadPlay(c, minion);
+                        game.TriggerManager.OnPlayMinionTrigger(minion);
+                        OnPlayTrigger.Invoke(game, minion);
+                    }
+                    if (game.History)
+                        game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.TRIGGER, okani.Id, "", 0, minion.Id));
+                    c.GraveyardZone.Add(minion);
+                    if (game.History)
+                        game.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
+                    return true;
+                }
                 if (playedFromHand) HodirRules.BeforeMinionPlay(c,minion);
                 if (magneticHost != null)
                 {

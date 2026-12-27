@@ -214,6 +214,21 @@ SoloStone contributors wrote native SoloStone engine implementations using Frenz
 PayloadRules, CostRules, BoardZone.Interactable, and DecisionBattlecryTask/DecisionSpellTask. Files inside engine/
 are licensed under AGPL-3.0.
 
+Voyage to the Sunken City and Throne of the Tides card scripts in
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/SunkenCity/ consult OpenHS-Server as a rules reference.
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later).
+  Taken from:  commit 0907834, specifically:
+               HsServer/SunkenCityCardsGenHs.cs
+               HsServer/SunkenCityCardsGenHs2.cs
+               HsServer/SunkenCityCardsGenHs3.cs
+
+SoloStone contributors implemented these card scripts natively against SoloStone's HistoryFacts, DredgeRules, ColossalRules,
+DormantRules, TaughtSpellRules, TemporaryRules, CostRules, PoweredUp, and PoweredAim APIs. Files inside engine/ are licensed under AGPL-3.0.
+
+
 
 
 
