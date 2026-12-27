@@ -88,11 +88,21 @@ namespace SabberStoneCore.Actions
                     finally { game.CurrentEventData = previous; game.TaskQueue.EndEvent(); }
                     if (game.State == State.COMPLETE || target is Hero h && h.ToBeDestroyed
                         || target is Minion m && m.Zone.Type != Zone.PLAY) continue;
-                    if (wasFullHealth) continue;
+                    if (wasFullHealth)
+                    {
+                        if (heal > 0 && target is Minion overhealedFull && !SpellDamageRules.PreventsHealing(target))
+                            OverhealRules.OnOverhealed(source, overhealedFull, heal);
+                        continue;
+                    }
                 }
                 if (SpellDamageRules.PreventsHealing(target)) continue;
-                RecordHealing(source,target,Math.Min(target.Damage,heal));
+                int damageBefore = target.Damage;
+                int restored = Math.Min(damageBefore, heal);
+                int excess = heal > damageBefore ? heal - damageBefore : 0;
+                RecordHealing(source, target, restored);
                 ((Character)target).ApplyHeal(source, heal);
+                if (excess > 0 && game.State != State.COMPLETE && target is Minion overhealed)
+                    OverhealRules.OnOverhealed(source, overhealed, excess);
             }
         }
 

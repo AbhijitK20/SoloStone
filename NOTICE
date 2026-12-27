@@ -78,6 +78,25 @@ plugin that drive it) adapts work from OpenHS Server, a Hearthstone server proje
 SoloStone contributors adapted the encounter scripts and run data to SoloStone's offline rules engine, run saves
 and encounter handling; the adaptations are licensed like the rest of our own files (see section 1).
 
+Festival of Legends and Audiopocalypse card scripts and rules helpers in engine/SabberStoneCore/src/
+(Actions/FinaleRules.cs, Actions/OverhealRules.cs, Actions/FestivalHandRules.cs, and
+CardSets/Client/Sets/Wild/Festival/) reference OpenHS Server for card mechanics and edge cases.
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834547dacf083204319e119675be99b1d7cb, specifically:
+               Server/src/HsServer.Rules/src/Actions/Festival.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/FestivalCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/FestivalCardsGenHs2.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/FestivalCardsGenHs3.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/CorpseCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/LocationsCardsGenHs.cs
+
+SoloStone contributors implemented these mechanics natively on SoloStone engine APIs (FinaleRules, OverhealRules,
+FestivalHandRules, BoardZone.Interactable, DecisionBattlecryTask, DecisionSpellTask, LocationRules, PayloadRules,
+CostRules, PoweredUp/PoweredAim, HistoryFacts). Files inside engine/ are licensed under AGPL-3.0.
+
 Wild expansion foundation helpers in engine/SabberStoneCore/src/Actions/ (PoweredAim.cs, StayInHandRules.cs,
 KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers from ChronoClash.
 
