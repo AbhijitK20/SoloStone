@@ -189,13 +189,15 @@ internal static class SunkenCityProof
         Check(loot.Zone == g.Player1.GraveyardZone && g.Player2.Hero.Health == p2Hp - 4,
             "TID_078 immediately destroys DR minion and triggers DR");
 
-        // TID_080 Inkveil Ambusher
+        // TID_080 Inkveil Ambusher (attack boost + Immune reversed post-combat)
         g = NewGame();
         var amb = Board(g.Player1, "TID_080");
         var big = Board(g.Player2, "CS2_182");
         Generic.ForcedAttack(g.Player1, amb, big);
         g.DeathProcessingAndAuraUpdate();
         Check(amb.Damage == 0 && big.Damage == 4, "TID_080 has +3 Atk and Immune while attacking");
+        Check(amb.AttackDamage == 1 && !amb.IsImmune,
+            $"TID_080 reverses +3 Atk and Immune after combat (atk={amb.AttackDamage}, immune={amb.IsImmune})");
 
         // TID_098 Myrmidon
         g = NewGame();
@@ -809,24 +811,21 @@ internal static class SunkenCityProof
         // 6. Hedra the Heretic (TSC_658) does NOT clamp >10 Cost or substitute arbitrary minions.
         g = NewGame();
         var hedra = Hand(g.Player1, "TSC_658");
-        var highSpell = Entity.FromCard(g.Player1, Cards.FromId("TSC_061"), null, g.Player1.HandZone); // 10-mana; test >10 with Molten/custom cost check
         Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero); // 1-mana spell (valid pool)
-        // Record a >10 cost spell? Use CS2_029? Check with real >10 cost spell: Pyroblast=10, Naga Giant minion, check >10 spell if in Cards.All
-        var over10 = Cards.All.FirstOrDefault(c => c.Type == CardType.SPELL && c.Cost > 10 && c.Collectible);
-        if (over10 != null)
-        {
-            var ov = Entity.FromCard(g.Player1, over10, null, g.Player1.HandZone);
-            // Make it playable for free in test so Cast completes cleanly
-            SabberStoneCore.Enchants.Effects.SetCost(0).ApplyTo(ov);
-            Play(g.Player1, ov, g.Player2.Hero);
-            Check(Play(g.Player1, hedra), "Astra#6 Hedra plays with 1-mana + >10-mana spells");
-            int nonHedra = g.Player1.BoardZone.Count(m => m.Card.Id != "TSC_658");
-            Check(nonHedra == 1, $"Astra#6 Hedra skips >10-cost spell with empty pool (summoned={nonHedra})");
-        }
+        var handPool = Cards.RandomPool(g, PoolDestination.Hand, hedra, g.Player1).All;
+        var minionCosts = new HashSet<int>(handPool.Where(c => c.Type == CardType.MINION).Select(c => c.Cost));
+        var emptyPoolSpell = Cards.All.FirstOrDefault(c => c.Type == CardType.SPELL && c.Implemented && !minionCosts.Contains(c.Cost) && c.Cost > 10)
+            ?? Cards.All.FirstOrDefault(c => c.Type == CardType.SPELL && !minionCosts.Contains(c.Cost) && c.Cost > 10);
+        Check(emptyPoolSpell != null, "Astra#6 fixture has a real >10-cost spell whose exact Cost has zero minions in Hedra's pool");
+        var ov = Entity.FromCard(g.Player1, emptyPoolSpell, null, g.Player1.HandZone);
+        SabberStoneCore.Enchants.Effects.SetCost(0).ApplyTo(ov);
+        if (ov.Card.TargetingType != TargetingType.None)
+            Check(Play(g.Player1, ov, ov.ValidPlayTargets.FirstOrDefault()), $"Astra#6 empty-pool spell ({emptyPoolSpell.Id}, cost={emptyPoolSpell.Cost}) casts cleanly");
         else
-        {
-            Check(Play(g.Player1, hedra), "Astra#6 Hedra plays");
-        }
+            Check(Play(g.Player1, ov), $"Astra#6 empty-pool spell ({emptyPoolSpell.Id}, cost={emptyPoolSpell.Cost}) casts cleanly");
+        Check(Play(g.Player1, hedra), "Astra#6 Hedra plays with 1-mana + empty-pool spells");
+        int nonHedra = g.Player1.BoardZone.Count(m => m.Card.Id != "TSC_658");
+        Check(nonHedra == 1, $"Astra#6 Hedra skips spell with empty exact-cost pool (summoned={nonHedra}, spell={emptyPoolSpell.Id}:{emptyPoolSpell.Cost})");
 
         // 7. Whispers of the Deep (TSC_211) scales Spell Damage ONCE, not per 1-damage hit.
         g = NewGame();
@@ -835,7 +834,6 @@ internal static class SunkenCityProof
         var enemyBig = Board(g.Player2, "CS2_200"); // 6/7 Ogre
         g.DeathProcessingAndAuraUpdate();
         Check(Play(g.Player1, Hand(g.Player1, "TSC_211"), friendly), "Astra#7 Whispers plays with SD+1");
-        // Should deal 4 + 1 = 5 damage (NOT 4 * 2 = 8)!
         Check(enemyBig.Damage == 5,
             $"Astra#7 Whispers with SD+1 deals 4+1=5 total damage, not per-hit (got {enemyBig.Damage})");
 
@@ -846,9 +844,85 @@ internal static class SunkenCityProof
         enemyBig = Board(g.Player2, "CS2_200"); // 6/7 Ogre
         g.DeathProcessingAndAuraUpdate();
         Check(Play(g.Player1, Hand(g.Player1, "TSC_211"), friendly), "Astra#7 Whispers plays with SD+2");
-        // Should deal 4 + 2 = 6 damage (NOT 4 * 3 = 12)!
         Check(enemyBig.Damage == 6,
             $"Astra#7 Whispers with SD+2 deals 4+2=6 total damage, not per-hit (got {enemyBig.Damage})");
+
+        // 8. Pass 2 — Okani emits predicted PLAY transit followed by nested TRIGGER -> GRAVEYARD & fires committed-play triggers.
+        g = NewGame();
+        Check(Play(g.Player1, Hand(g.Player1, "TSC_032")), "Pass2#1 Okani plays");
+        Check(PickChoiceByCardId(g.Player1, "TSC_032t"), "Pass2#1 Okani picks minion counter");
+        g.CurrentPlayer = g.Player2;
+        int histStart = g.PowerHistory.Full.Count;
+        var countered = Hand(g.Player2, "CS2_182");
+        var otherMinion = Hand(g.Player2, "CS2_172");
+        long rule = CostRules.AddNextCardRule(g.Player2, cardType: CardType.MINION, reduction: 1);
+        g.DeathProcessingAndAuraUpdate();
+        Check(otherMinion.Cost == 1, "Pass2#2 one-use minion discount active before countered play");
+        Check(Play(g.Player2, countered), "Pass2#1 countered minion play commits");
+        Check(otherMinion.Cost == 2, "Pass2#2 one-use minion discount consumed on countered play");
+        Check(countered.Zone == g.Player2.GraveyardZone, "Pass2#1 countered minion lands in graveyard");
+        var rows = g.PowerHistory.Full.Skip(histStart).ToArray();
+        int playZoneIdx = Array.FindIndex(rows, r => r is SabberStoneCore.Kettle.PowerHistoryTagChange tc && tc.EntityId == countered.Id
+            && tc.Tag == GameTag.ZONE && tc.Value == (int)Zone.PLAY);
+        int triggerStartIdx = Array.FindIndex(rows, r => r is SabberStoneCore.Kettle.PowerHistoryBlockStart bs && bs.BlockType == BlockType.TRIGGER);
+        int gyZoneIdx = Array.FindIndex(rows, r => r is SabberStoneCore.Kettle.PowerHistoryTagChange tc && tc.EntityId == countered.Id
+            && tc.Tag == GameTag.ZONE && tc.Value == (int)Zone.GRAVEYARD);
+        Check(playZoneIdx >= 0 && triggerStartIdx > playZoneIdx && gyZoneIdx > triggerStartIdx,
+            $"Pass2#1 history has PLAY ({playZoneIdx}) -> nested TRIGGER ({triggerStartIdx}) -> GRAVEYARD ({gyZoneIdx})");
+
+        // 9. Pass 2 — Coilfang Constrictor uses PlayLockRules (locks playability, then unlocks after opponent's next turn end).
+        g = NewGame();
+        var locked = Hand(g.Player2, "CS2_182");
+        Check(Play(g.Player1, Hand(g.Player1, "TID_744")), "Pass2#4 Constrictor plays");
+        Check(PickFirstChoice(g.Player1), "Pass2#4 Constrictor picks card");
+        EndTurn(g); // Player 2's turn begins
+        Check(locked[GameTag.CANT_PLAY] == 1 && !Play(g.Player2, locked),
+            "Pass2#4 Constrictor blocks play via PlayLockRules during opponent's next turn");
+        EndTurn(g); // Player 2's turn ends -> lock expires
+        Check(locked[GameTag.CANT_PLAY] == 0, "Pass2#4 Constrictor lock clears cleanly after opponent's turn end");
+
+        // 10. Pass 2 — Vicious Slitherspear (TSC_827) reverses Attack buffs at owner's next turn start.
+        g = NewGame();
+        Play(g.Player1, Hand(g.Player1, "TSC_827"));
+        var spear = g.Player1.BoardZone.First(m => m.Card.Id == "TSC_827");
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero);
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero);
+        g.DeathProcessingAndAuraUpdate();
+        Check(spear.AttackDamage == 3, $"Pass2#5 Slitherspear gains +2 Atk (got {spear.AttackDamage})");
+        EndTurn(g); EndTurn(g); // own next turn starts
+        Check(spear.AttackDamage == 1, $"Pass2#5 Slitherspear reverts to 1 Atk (got {spear.AttackDamage})");
+
+        // 11. Pass 2 — Immolate (TID_718) works with History=false and scopes each countdown to its own cast.
+        var gNoHist = new Game(new GameConfig
+        {
+            StartPlayer = 1, Player1HeroClass = CardClass.WARLOCK, Player2HeroClass = CardClass.MAGE,
+            FillDecks = false, Shuffle = false, History = false,
+            Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 15).ToList(),
+            Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 15).ToList(),
+        });
+        gNoHist.StartGame(); gNoHist.Player1.Choice = null; gNoHist.Player2.Choice = null;
+        gNoHist.State = State.RUNNING; gNoHist.CurrentPlayer = gNoHist.Player1;
+        while (gNoHist.Player1.HandZone.Count > 0) gNoHist.Player1.HandZone.Remove(0);
+        while (gNoHist.Player2.HandZone.Count > 0) gNoHist.Player2.HandZone.Remove(0);
+        var cardCast1 = Hand(gNoHist.Player2, "CS2_182");
+        Check(Play(gNoHist.Player1, Hand(gNoHist.Player1, "TID_718")), "Pass2#6 Immolate cast #1 (History=false)");
+        EndTurn(gNoHist); EndTurn(gNoHist); // 1 opp turn elapsed
+        var cardCast2 = Hand(gNoHist.Player2, "CS2_172");
+        Check(Play(gNoHist.Player1, Hand(gNoHist.Player1, "TID_718")), "Pass2#6 Immolate cast #2 (History=false)");
+        EndTurn(gNoHist); EndTurn(gNoHist); // 2 opp turns for cast #1, 1 for cast #2
+        EndTurn(gNoHist); EndTurn(gNoHist); // 3 opp turns for cast #1 -> expires!
+        Check(cardCast1.Zone != gNoHist.Player2.HandZone, "Pass2#6 Immolate cast #1 discards card from cast #1 even with History=false");
+        Check(cardCast2.Zone == gNoHist.Player2.HandZone, "Pass2#6 Immolate cast #1 does NOT discard card marked by cast #2");
+
+        // 12. Pass 2 — Za'qul (TSC_959) heals actual damage dealt (0 when enemy hero is Immune).
+        g = NewGame(p1: CardClass.WARLOCK);
+        Play(g.Player1, Hand(g.Player1, "TSC_959"));
+        g.Player1.Hero.TakeDamage(g.Player2.Hero, 10);
+        int p1Before = g.Player1.Hero.Health;
+        g.Player2.Hero.IsImmune = true;
+        EndTurn(g); // triggers Abyssal Curse on Immune opponent hero
+        Check(g.Player1.Hero.Health == p1Before,
+            $"Pass2#7 Za'qul heals 0 when curse hits Immune hero (before={p1Before}, after={g.Player1.Hero.Health})");
     }
 
     private static void EndTurn(Game g)

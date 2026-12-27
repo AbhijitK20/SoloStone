@@ -152,11 +152,18 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         {
                             if (s is Minion me)
                                 foreach (var e in me.AppliedEnchantments?.Where(x => x.Card.Id == "TID_080e2").ToList() ?? new List<Enchantment>())
+                                {
+                                    e.Power.Enchant?.RemoveEffect(me);
                                     e.Remove();
+                                }
                         })
                     })
             });
-            R(r, 79989, "TID_080e2", card => Enchant(card, Effects.Attack_N(3), Keyword(GameTag.IMMUNE)));
+            R(r, 79989, "TID_080e2", card => card.Power = new Power
+            {
+                RetainEnchantmentActor = true,
+                Enchant = new Enchant(Effects.Attack_N(3), Keyword(GameTag.IMMUNE))
+            });
 
             // [TID_085] Herald of Light (3) 3/4 — Battlecry: If you've cast a Holy spell while holding this, restore 6 Health to all friendly characters.
             R(r, 76583, "TID_085", card =>
@@ -343,9 +350,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             // [TID_718] Immolate (4) — Light every card in the opponent's hand on fire. In 3 turns, any still in hand are destroyed!
             R(r, 75637, "TID_718", card => Power(card, new CustomTask((g, c, s, t, k) =>
             {
+                var def = Cards.FromId("TID_718e");
+                var countdown = Enchantment.GetInstance(c, (IPlayable)s, c.Opponent, def, 3);
+                def.Power.Trigger?.Activate(countdown);
                 foreach (var h in c.Opponent.HandZone.ToArray())
-                    Buff(g, s, h, "TID_718e2");
-                Buff(g, s, c.Opponent, "TID_718e", 3);
+                    Buff(g, s, h, "TID_718e2", countdown.Id);
             })));
             R(r, 75638, "TID_718e", card => card.Power = new Power
             {
@@ -356,13 +365,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     {
                         if (g.CurrentPlayer != c.Opponent) return;
                         if (--s[GameTag.TAG_SCRIPT_DATA_NUM_1] > 0) return;
-                        foreach (var h in c.Opponent.HandZone.Where(p => p.AppliedEnchantments?.Any(e => e.Card.Id == "TID_718e2") == true).ToArray())
+                        int originId = s.Id;
+                        foreach (var h in c.Opponent.HandZone.Where(p =>
+                            p.AppliedEnchantments?.Any(e => e.Card.Id == "TID_718e2" && e[GameTag.TAG_SCRIPT_DATA_NUM_1] == originId) == true).ToArray())
                             Generic.DiscardBlock(c.Opponent, h);
                         ((Enchantment)s).Remove();
                     })
                 }
             });
-            R(r, 79479, "TID_718e2");
+            R(r, 79479, "TID_718e2", card => card.Power = new Power { RetainEnchantmentActor = true });
 
             // [TID_719] Commander Ulthok (5) 7/7 — Battlecry: Your opponent's cards cost Health instead of Mana next turn.
             R(r, 75639, "TID_719", card => Power(card, new CustomTask((g, c, s, t, k) =>
@@ -392,20 +403,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 {
                     var chosen = k.Playables?.LastOrDefault();
                     if (chosen != null && chosen.Zone == c.Opponent.HandZone)
-                        Buff(g, s, chosen, "TID_744e", g.Turn + 1);
+                        PlayLockRules.LockHand(chosen, (IPlayable)s, "TID_744e", ownerEnds: 1);
                 }))));
-            R(r, 85812, "TID_744e", card => card.Power = new Power
-            {
-                Enchant = new Enchant(Keyword(GameTag.CANT_PLAY)),
-                Trigger = new Trigger(TriggerType.TURN_END)
-                {
-                    EitherTurn = true,
-                    SingleTask = new CustomTask((g, c, s, t, k) =>
-                    {
-                        if (g.Turn >= s[GameTag.TAG_SCRIPT_DATA_NUM_1]) ((Enchantment)s).Remove();
-                    })
-                }
-            });
+            R(r, 85812, "TID_744e", card => card.Power = new Power { Trigger = PlayLockRules.Expiry() });
 
             // [TID_920] Drown (4) — Put an enemy minion on the bottom of your deck.
             R(r, 80120, "TID_920", card =>

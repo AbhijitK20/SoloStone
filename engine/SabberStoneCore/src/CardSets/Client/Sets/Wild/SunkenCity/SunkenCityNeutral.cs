@@ -17,9 +17,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
     internal static partial class SunkenCity
     {
         // Called from PlayCard.cs after OnPlayTrigger so Blademaster Okani can counter played minions cleanly.
-        internal static bool TryCounterPlayedMinion(Controller c, Minion minion)
+        internal static bool TryCounterPlayedMinion(Controller c, Minion minion, out Minion okani)
         {
-            var okani = c.Opponent.BoardZone.Interactable.FirstOrDefault(m =>
+            okani = c.Opponent.BoardZone.Interactable.FirstOrDefault(m =>
                 m.Card.Id == "TSC_032" && !m.IsSilenced && !m.IsDead && m[OkaniCounterChoiceTag] == 1);
             if (okani == null) return false;
             okani[OkaniCounterChoiceTag] = 0;
@@ -375,11 +375,18 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         {
                             if (s is Minion me)
                                 foreach (var e in me.AppliedEnchantments?.Where(x => x.Card.Id == "TSC_827e").ToList() ?? new List<Enchantment>())
+                                {
+                                    e.Power.Enchant?.RemoveEffect(me);
                                     e.Remove();
+                                }
                         })
                     })
             });
-            R(r, 75175, "TSC_827e", card => Enchant(card, Effects.Attack_N(1)));
+            R(r, 75175, "TSC_827e", card => card.Power = new Power
+            {
+                RetainEnchantmentActor = true,
+                Enchant = new Enchant(Effects.Attack_N(1))
+            });
 
             // [TSC_829] Naga Giant (20) 8/8 — Costs (1) less for each Mana you've spent on spells this game.
             R(r, 71949, "TSC_829", card =>

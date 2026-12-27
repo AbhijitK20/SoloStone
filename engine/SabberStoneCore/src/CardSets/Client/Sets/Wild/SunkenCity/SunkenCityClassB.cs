@@ -434,9 +434,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 {
                     if (!(s is IPlayable curse) || curse.Zone != c.HandZone) return;
                     int dmg = Math.Max(1, curse[GameTag.TAG_SCRIPT_DATA_NUM_1]);
-                    Generic.DamageCharFunc(curse, c.Hero, dmg, true);
-                    if (c.Opponent.BoardZone.AnyInteractable(m => m.Card.Id == "TSC_959" && !m.IsSilenced && !m.IsDead))
-                        c.Opponent.Hero.TakeHeal(curse, dmg);
+                    int dealt = Generic.DamageCharFunc(curse, c.Hero, dmg, true);
+                    if (dealt > 0 && c.Opponent.BoardZone.AnyInteractable(m => m.Card.Id == "TSC_959" && !m.IsSilenced && !m.IsDead))
+                        c.Opponent.Hero.TakeHeal(curse, dealt);
                     int left = curse[GameTag.TAG_SCRIPT_DATA_NUM_2] - 1;
                     curse[GameTag.TAG_SCRIPT_DATA_NUM_2] = left;
                     if (left <= 0) Generic.DiscardBlock(c, curse);
