@@ -270,6 +270,27 @@ SoloStone contributors implemented all United in Stormwind and Deadmines card mo
 QuestRules, TradeRules, DormantRules, SigilRules, RepeatRules, CombatRules, SpellDamageRules, PlayLockRules,
 and DecisionBattlecryTask/DecisionSpellTask infrastructure. Files inside engine/ are licensed under AGPL-3.0.
 
+Murder at Castle Nathria + Maw and Disorder (REVENDRETH, set 1691) native Wild card scripts in
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Nathria/ and Infuse support in
+engine/SabberStoneCore/src/Actions/InfuseRules.cs consulted:
+
+  Project:     https://github.com/Renovice/OpenHS-Server (AGPL-3.0-or-later)
+  Taken from:  commit 0907834, specifically:
+               Server/src/HsServer.Rules/src/CardSets/HsServer/NathriaCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/NathriaClassCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/LocationsCardsGenHs.cs
+
+  Project:     ChronoClash (AGPL-3.0-or-later for engine/)
+  Taken from:  commit 461a3e62fc7313a93ee8e4473415864e7073bdec (2026-12-23), specifically:
+               engine/SabberStoneCore/src/CardSets/Client/Sets/NATHRIA/RemixNathria.cs
+               engine/SabberStoneCore/src/CardSets/Client/Sets/NATHRIA/RemixNathriaDeeds.cs
+               engine/SabberStoneCore/src/CardSets/Client/Sets/NATHRIA/RemixNathriaRest.cs
+               engine/SabberStoneCore/src/CardSets/Client/Sets/NATHRIA/RemixNathriaSkipped.cs
+
+SoloStone contributors wrote these card scripts natively against SoloStone's engine rules (BoardZone.Interactable,
+InfuseRules, LocationRules, DormantRules, SwapRules, SecretRules, PlayLockRules, PayloadRules, LichKingGuessRules,
+and DecisionBattlecryTask/DecisionSpellTask). Files inside engine/ are licensed under AGPL-3.0.
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in
