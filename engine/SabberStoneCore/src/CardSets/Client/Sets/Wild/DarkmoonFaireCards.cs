@@ -366,7 +366,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     SingleTask = ComplexTask.Secret(new CustomTask((g, c, s, t, stack) =>
                     {
                         if (!(t is Spell original) || original.IsCountered) return;
-                        int cost = original.Cost;
+                        int cost = Math.Max(0, original[GameTag.TAG_LAST_KNOWN_COST_IN_HAND]);
                         original[GameTag.CANT_PLAY] = 1;
                         g.Facts.SpellCountered(original, s);
                         Trigger.InvalidateAll(g);
@@ -391,6 +391,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             Register(63537, "DMF_249e", configure: card =>
             {
                 card.Tags[GameTag.TAG_ONE_TURN_EFFECT] = 1;
+                Trigger.SurviveCounteredPlay(card);
                 card.Power = new Power { Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
                 {
                     TriggerSource = TriggerSource.FRIENDLY,
@@ -409,6 +410,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     })
                 }};
             });
+            const int WaveMemberTagBase = 0x62000000;
             Register(61130, "DMF_224", new CustomTask((g, c, s, t, stack) =>
             {
                 int count = Math.Min(7, c.BoardZone.FreeSpace);
@@ -431,7 +433,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     if (spawned > 0) new SummonTask("BT_036t", 7).Process(g, c, creator, null, stack);
                     return;
                 }
-                foreach (var m in wave1) m[PayloadRules.Link] = group.Id;
+                foreach (var m in wave1) group[(GameTag)(WaveMemberTagBase + m.Id)] = 1;
                 group[GameTag.TAG_SCRIPT_DATA_NUM_1] = wave1.Length;
                 group.Power.Trigger.Activate(group);
             }), configure: Slots);
@@ -443,8 +445,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     TriggerSource = TriggerSource.ALL_MINIONS,
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (!(s is Enchantment group) || !(t is Minion token) || token[PayloadRules.Link] != group.Id) return;
-                        token.NativeTags.Remove(PayloadRules.Link);
+                        if (!(s is Enchantment group) || !(t is Minion token)) return;
+                        var memberTag = (GameTag)(WaveMemberTagBase + token.Id);
+                        if (group[memberTag] == 0) return;
+                        group.NativeTags.Remove(memberTag);
                         if (--group[GameTag.TAG_SCRIPT_DATA_NUM_1] != 0) return;
                         var creator = group.Creator;
                         group.Remove();

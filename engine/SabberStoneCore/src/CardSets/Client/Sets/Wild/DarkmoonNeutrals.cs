@@ -87,7 +87,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Trigger = new Trigger(TriggerType.AFTER_SUMMON)
                 {
                     TriggerSource = TriggerSource.MINIONS,
-                    Condition = new SelfCondition(p => p is Minion m && m.IsRush),
+                    Condition = new SelfCondition(p => p is Minion m && !m.Untouchable && m.IsRush),
                     SingleTask = new AddEnchantmentTask("DMF_520e", EntityType.TARGET)
                 }
             });

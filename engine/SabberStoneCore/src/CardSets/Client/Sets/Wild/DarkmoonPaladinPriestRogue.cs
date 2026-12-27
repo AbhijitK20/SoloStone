@@ -43,7 +43,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Trigger = new Trigger(TriggerType.SUMMON)
                 {
                     TriggerSource = TriggerSource.MINIONS,
-                    Condition = new SelfCondition(p => p is Minion m && m.Health == 1),
+                    Condition = new SelfCondition(p => p is Minion m && !m.Untouchable && m.Health == 1),
                     SingleTask = new AddEnchantmentTask("DMF_237e", EntityType.TARGET)
                 }
             });

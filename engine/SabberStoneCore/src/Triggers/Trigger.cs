@@ -683,12 +683,16 @@ namespace SabberStoneCore.Triggers
 		    game.TaskQueue.ClearCurrentEvent();
 	    }
 
+        private static readonly HashSet<int> CounteredPlaySurvivorAssets = new HashSet<int>();
+        internal static void SurviveCounteredPlay(Card card) { if (card != null) CounteredPlaySurvivorAssets.Add(card.AssetId); }
+
 	    public static void InvalidateAll(Game game)
 	    {
 			game.Triggers.ForEach(p => {
-                // Committed plays still notify an explicitly opted-in, attached modern Dormant helper.
-                if (!(p.DormantHelperAfterCounteredPlay && p._triggerType == TriggerType.AFTER_PLAY_CARD &&
-                    p._owner is Enchantment e && Actions.DormantRules.IsHelper(e))) p.Validated = false;
+                // Committed plays still notify explicitly opted-in modern Dormant helpers and registered marks.
+                if (!(p._triggerType == TriggerType.AFTER_PLAY_CARD && p._owner is Enchantment e
+                    && (p.DormantHelperAfterCounteredPlay && Actions.DormantRules.IsHelper(e)
+                        || CounteredPlaySurvivorAssets.Contains(e.Card.AssetId)))) p.Validated = false;
             });
 			if (game.TaskQueue.IsEmpty) return;
 			game.TaskQueue.ClearCurrentEvent();

@@ -69,6 +69,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             Register(63540, "DMF_229e2", configure: card =>
             {
                 card.Tags[GameTag.TAG_ONE_TURN_EFFECT] = 1;
+                Trigger.SurviveCounteredPlay(card);
                 card.Power = new Power { Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
                 {
                     TriggerSource = TriggerSource.FRIENDLY,

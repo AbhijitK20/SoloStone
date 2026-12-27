@@ -634,6 +634,7 @@ public sealed class FairBotState
         if (chooser.PlayerId != owner) throw new ArgumentOutOfRangeException(nameof(owner));
         var known = new Dictionary<string, int>(StringComparer.Ordinal);
         var originals = new Dictionary<string, int>(StringComparer.Ordinal);
+        var sampledCosts = new Dictionary<string, List<int?>>(StringComparer.Ordinal);
         var retained = new List<string>();
         // Controller.Opponent initializes a serialized cache; do not touch it on the authoritative game.
         var opponent = chooser == source.Player1 ? source.Player2 : source.Player1;
@@ -642,7 +643,7 @@ public sealed class FairBotState
         if (!exact && options != null && (options.TrackOwnDeck || options.MaterializeOwnDeckTriggers))
         {
             options.Observations = OwnDeckLedger.Observe(source, chooser, options.Observations);
-            known = options.Observations.Sample(source, chooser, artificialSeed, retained, originals);
+            known = options.Observations.Sample(source, chooser, artificialSeed, retained, originals, sampledCosts);
         }
         if (chooser.Choice?.ChoiceAction == ChoiceAction.REWIND)
             keep = BotAction.From(ChooseTask.Pick(chooser, source.Rewind.KeepEntityId));
@@ -1017,15 +1018,23 @@ public sealed class FairBotState
             // Assign a sampled multiset to canonical slots, never a live card's identity or deck position.
             var remaining = new SortedDictionary<string, int>(known, StringComparer.Ordinal);
             var remainingOriginals = new Dictionary<string, int>(originals, StringComparer.Ordinal);
+            var remainingCosts = sampledCosts.ToDictionary(p => p.Key, p => new List<int?>(p.Value), StringComparer.Ordinal);
             foreach (var visible in bot.DeckZone.Where(c => !(c is EngineUnknown)))
                 if (remaining.ContainsKey(visible.Card.Id))
                 {
                     remaining[visible.Card.Id]--;
+                    bool matchedOrig = false;
 #if ENGINE_SOURCE
                     int left;
                     if (copy.HistoryFacts.Query.KnownOrigin(visible.Id, bot.Id) == true
-                        && remainingOriginals.TryGetValue(visible.Card.Id, out left) && left > 0) remainingOriginals[visible.Card.Id] = left - 1;
+                        && remainingOriginals.TryGetValue(visible.Card.Id, out left) && left > 0)
+                    {
+                        remainingOriginals[visible.Card.Id] = left - 1;
+                        matchedOrig = true;
+                    }
 #endif
+                    if (remainingCosts.TryGetValue(visible.Card.Id, out var costList) && costList.Count > 0)
+                        costList.RemoveAt(matchedOrig ? 0 : costList.Count - 1);
                 }
             var samples = remaining.SelectMany(pair => Enumerable.Repeat(pair.Key, Math.Max(0, pair.Value))).ToList();
             // Equal definitions are interchangeable: the flags never change the sampled definition order.
@@ -1035,17 +1044,28 @@ public sealed class FairBotState
                 original = Math.Max(0, Math.Min(count, original));
                 return Enumerable.Repeat(true, original).Concat(Enumerable.Repeat(false, count - original));
             }).ToList();
+            var sampleCosts = remaining.SelectMany(pair => {
+                int count = Math.Max(0, pair.Value);
+                if (!remainingCosts.TryGetValue(pair.Key, out var costList))
+                    return Enumerable.Repeat((int?)null, count);
+                return costList.Take(count).Concat(Enumerable.Repeat((int?)null, Math.Max(0, count - costList.Count)));
+            }).ToList();
             var slots = bot.DeckZone.OfType<EngineUnknown>().OrderBy(c => c.Id).ToArray();
-            while (samples.Count < slots.Length) { samples.Add(null); flags.Add(false); }
+            while (samples.Count < slots.Length) { samples.Add(null); flags.Add(false); sampleCosts.Add(null); }
             var random = new Random(artificialSeed);
             for (int i = samples.Count - 1; i > 0; i--) {
                 int j = random.Next(i + 1); var card = samples[i]; samples[i] = samples[j]; samples[j] = card;
                 bool flag = flags[i]; flags[i] = flags[j]; flags[j] = flag;
+                int? sc = sampleCosts[i]; sampleCosts[i] = sampleCosts[j]; sampleCosts[j] = sc;
             }
             for (int i = 0; i < slots.Length; i++)
             {
                 if (materialize && samples[i] != null)
+                {
                     ReplaceUnknown(copy, bot, slots[i], samples[i], sampledBranches);
+                    if (sampleCosts[i].HasValue)
+                        ((Playable)copy.IdEntityDic[slots[i].Id]).Cost = sampleCosts[i].Value;
+                }
 #if ENGINE_SOURCE
                 // An unsampled slot is an unobserved addition, so it did not start in this deck.
                 sampledOrigins[slots[i].Id] = samples[i] != null && flags[i];
