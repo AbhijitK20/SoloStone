@@ -1623,17 +1623,29 @@ internal static class FestivalProof
                 "Chorus Riff Finale did NOT replay Counterspelled Verse Riff");
         }
 
-        // 6. Symphony of Sins resolves selected Movement BEFORE shuffling the remaining 6 into deck
+        // 6. Symphony of Sins resolves Movement of Greed (Draw 6) BEFORE shuffling the remaining 6 Movements into deck
         {
-            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
-            while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
-            Deck(g.Player1, "CS2_182");
-            Check(Play(g.Player1, Hand(g.Player1, "ETC_085")), "Symphony of Sins plays");
-            PickFirst(g.Player1);
-            Check(g.Player1.HandZone.All(c => !c.Card.Id.StartsWith("ETC_085t")),
-                "Selected Movement resolved before shuffling remaining 6 Movements into deck");
-            Check(g.Player1.DeckZone.Count(c => c.Card.Id.StartsWith("ETC_085t")) == 6,
-                "All 6 remaining Movements shuffled into deck after resolution");
+            bool testedGreed = false;
+            for (long seed = 1; seed <= 60; seed++)
+            {
+                var g = NewGame(CardClass.WARLOCK, CardClass.MAGE, seed: seed);
+                while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
+                for (int i = 0; i < 6; i++) Deck(g.Player1, "CS2_182");
+                Check(Play(g.Player1, Hand(g.Player1, "ETC_085")), "Symphony of Sins plays");
+                var pending = g.GetPendingDecisions().First(d => d.ControllerId == g.Player1.Id && d.Kind != DecisionKind.Options);
+                var greedOpt = pending.Options.FirstOrDefault(o =>
+                    g.IdEntityDic.TryGetValue(o.OptionId, out var ent) && ent.Card.Id == "ETC_085t7");
+                if (greedOpt == null) continue;
+                Check(g.TryAnswer(new DecisionAnswer(pending.Id, pending.ControllerId, new[] { greedOpt.OptionId }), out var err),
+                    "Pick Movement of Greed failed: " + err);
+                Check(g.Player1.HandZone.Count == 6 && g.Player1.HandZone.All(c => c.Card.Id == "CS2_182"),
+                    "Movement of Greed drew all 6 pre-existing deck cards and 0 Movements");
+                Check(g.Player1.DeckZone.Count == 6 && g.Player1.DeckZone.All(c => c.Card.Id.StartsWith("ETC_085t") && c.Card.Id != "ETC_085t7"),
+                    "All 6 other Movements shuffled into deck AFTER Movement of Greed resolved");
+                testedGreed = true;
+                break;
+            }
+            Check(testedGreed, "Found seed offering Movement of Greed (ETC_085t7)");
         }
 
         // 7. Fizzle Snapshot once-per-game guard blocks copied second Snapshot
@@ -1864,6 +1876,80 @@ internal static class FestivalProof
             Check(tgt.CantAttack, "Target still cannot attack while second Annoying Fan is alive");
             f2.Destroy(); g.DeathProcessingAndAuraUpdate();
             Check(!tgt.CantAttack, "Target can attack once both Annoying Fans die");
+        }
+
+        // Pass2-1 & Pass2-2: Generated Boneshredder (NOT in starting deck) triggers & gains Educated Elekk (SCH_714) payload Deathrattle on BOTH immediate play and subsequent death
+        {
+            var g = NewGame(CardClass.DEATHKNIGHT, CardClass.MAGE, mana: 10, corpses: true);
+            while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
+            var elekk = Board(g.Player1, "SCH_714"); // remembers spells cast while alive
+            Check(Play(g.Player1, Hand(g.Player1, "CS2_029"), g.Player2.Hero), "Cast Fireball while Educated Elekk is alive");
+            elekk.Destroy(); g.DeathProcessingAndAuraUpdate();
+            // Clear deck after Elekk's own deathrattle so we cleanly observe Boneshredder's two activations
+            while (g.Player1.DeckZone.Count > 0) g.Player1.DeckZone.Remove(0);
+            CorpseRules.Gain(g.Player1, 5);
+            g.Player1.UsedMana = 0;
+            var bs = (Minion)Hand(g.Player1, "ETC_428"); // generated post-StartGame (not in starting deck)
+            Check(Play(g.Player1, bs), "Generated Boneshredder plays");
+            Check(g.Player1.DeckZone.Count(c => c.Card.Id == "CS2_029") == 1,
+                "Boneshredder immediate Deathrattle activation resolved Educated Elekk stored Fireball via TaskQueue");
+            bs.Destroy(); g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.DeckZone.Count(c => c.Card.Id == "CS2_029") == 2,
+                "Boneshredder subsequent death ALSO resolved Educated Elekk stored Fireball");
+        }
+
+        // Pass2-2: Generated Abyssal Bassist (NOT in starting deck) tracks weapons equipped in Wild even if cleared
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE);
+            g.Player1.Hero.AddWeapon((Weapon)Entity.FromCard(g.Player1, Cards.FromId("CS2_106")));
+            g.Player1.Hero.AddWeapon((Weapon)Entity.FromCard(g.Player1, Cards.FromId("CS2_106")));
+            var bassist = Hand(g.Player1, "JAM_016"); // 7 mana - 4 = 3
+            g.DeathProcessingAndAuraUpdate();
+            Check(bassist.Cost == 3, "Generated Abyssal Bassist tracks 2 equipped weapons in Wild (7 -> 3)");
+        }
+
+        // Pass2-3: Fan aura retires when target leaves board (bounce & replay while Fans survive leaves no stale buffs/restrictions)
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE);
+            var tgt = Board(g.Player1, "CS2_231"); // 1/1 Wisp
+            var rf = (Minion)Hand(g.Player1, "ETC_107"); // +4 Atk
+            var of = (Minion)Hand(g.Player1, "ETC_108"); // Stealth
+            var af = (Minion)Hand(g.Player1, "ETC_109"); // Can't attack
+            Check(Play(g.Player1, rf, tgt), "Rowdy Fan plays");
+            Check(Play(g.Player1, of, tgt), "Obsessive Fan plays");
+            Check(Play(g.Player1, af, tgt), "Annoying Fan plays");
+            Check(tgt.AttackDamage == 5 && tgt.HasStealth && tgt.CantAttack, "All 3 Fan auras active before bounce");
+            Generic.ReturnToHandBlock(g.Player1, tgt);
+            g.AuraUpdate();
+            g.Player1.UsedMana = 0;
+            Check(Play(g.Player1, tgt), "Same Wisp entity replayed while all 3 Fans survive");
+            g.AuraUpdate();
+            Check(tgt.AttackDamage == 1 && !tgt.HasStealth && !tgt.CantAttack,
+                "Replayed Wisp has no stale Rowdy/Obsessive/Annoying Fan aura after board exit");
+        }
+
+        // Pass2-4: Copied Molten Pick of ROCK (via Audio Splitter / Generic.Copy) remains unplayable
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE, mana: 5);
+            Check(Play(g.Player1, Hand(g.Player1, "JAM_037")), "ETC Finale gives Molten Pick to P2");
+            var pick = g.Player2.HandZone.First(c => c.Card.Id == "JAM_037t");
+            var copiedPick = Generic.Copy(g.Player2, g.Player2.Hero, pick, Zone.HAND);
+            Check(PlayLockRules.BlocksPlay(copiedPick), "Copied Molten Pick is blocked by PlayLockRules");
+            EndTurn(g);
+            Check(!Play(g.Player2, copiedPick), "Copied Molten Pick cannot be played");
+        }
+
+        // Pass2-5: Melomania uses creator (ETC_367) as generation source and never self-generates ETC_367
+        {
+            var g = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+            Check(Play(g.Player1, Hand(g.Player1, "ETC_367")), "Melomania plays");
+            for (int i = 0; i < 25; i++)
+            {
+                while (g.Player1.BoardZone.Count > 0) { ((Minion)g.Player1.BoardZone[0]).Destroy(); g.DeathProcessingAndAuraUpdate(); }
+                while (g.Player1.HandZone.Count > 0) g.Player1.HandZone.Remove(0);
+                Check(Play(g.Player1, Hand(g.Player1, "CS2_231")), "Wisp triggers Melomania");
+                Check(g.Player1.HandZone.All(c => c.Card.Id != "ETC_367"), "Melomania never self-generates ETC_367");
+            }
         }
     }
 }

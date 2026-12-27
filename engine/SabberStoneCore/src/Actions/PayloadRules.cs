@@ -90,11 +90,17 @@ namespace SabberStoneCore.Actions
         internal static void CaptureTracking(Game game)
         {
             // Decide before any copy/death: a later generated consumer needs the earlier events too.
+            int tracking = 0;
+            if (game.PoolFormat == Config.GenerationFormat.Wild)
+            {
+                if (!DeathCaptureCards.IsEmpty) tracking |= 1;
+                if (!WeaponEquipTrackingCards.IsEmpty) tracking |= 4;
+            }
             var pending = new Stack<Card>(game.Player1.DeckCards.Concat(game.Player2.DeckCards));
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            int tracking = 0;
             while (pending.Count > 0)
             {
+                if (tracking == 7) break;
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
                 if (card.Id == "EDR_491" || DeathCaptureCards.Includes(card)) tracking |= 1;
@@ -391,7 +397,9 @@ namespace SabberStoneCore.Actions
                 ? Array.Empty<Enchantment>()
                 : recipient.AppliedEnchantments.Skip(before).ToArray();
             foreach (var actor in added)
-                actor.Power?.DeathrattleTask?.Process(g, c, recipient, actor, new TaskStack());
+                if (actor.Power?.DeathrattleTask != null)
+                    g.TaskQueue.Enqueue(actor.Power.DeathrattleTask, c, recipient, actor,
+                        historyTrigger: true, triggerKeyword: (int)GameTag.DEATHRATTLE);
             return true;
         }
 

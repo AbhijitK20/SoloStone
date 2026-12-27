@@ -83,7 +83,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                         TriggerSource = TriggerSource.FRIENDLY,
                         SingleTask = new CustomTask((g, c, s, t, k) =>
                         {
-                            var sp = RandomPoolCard(g, c, PoolDestination.Hand, s, x => x.Type == CardType.SPELL && CardClassRules.IsClassCard(x, CardClass.SHAMAN));
+                            IEntity origin = s is Enchantment me ? (IEntity)me.Creator ?? s : s;
+                            var sp = RandomPoolCard(g, c, PoolDestination.Hand, origin, x => x.Type == CardType.SPELL && CardClassRules.IsClassCard(x, CardClass.SHAMAN));
                             if (sp != null) AddToHand(c, sp, s);
                         })
                     },

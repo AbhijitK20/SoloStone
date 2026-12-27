@@ -37,7 +37,9 @@ namespace SabberStoneCore.Actions
             owner != null && owner.Game.CurrentPlayer == owner && CardSets.Client.Adventures.TombsOfTerror.TombsRules.MustPassTurn(owner);
 
         public static bool BlocksPlay(IPlayable target) => target.Zone == target.Controller.HandZone
-            && (BlocksTurnActions(target.Controller) || Has(target, GameTag.CANT_PLAY) || target[FestivalHandRules.RockDuelUnplayable] != 0 || CardSets.Client.Sets.ArrivalRules.BlocksPlay(target) || BossRules.HoldsCards(target)
+            && (BlocksTurnActions(target.Controller) || Has(target, GameTag.CANT_PLAY)
+                || target[FestivalHandRules.RockDuelUnplayable] != 0 || target.Card[FestivalHandRules.RockDuelUnplayable] != 0
+                || CardSets.Client.Sets.ArrivalRules.BlocksPlay(target) || BossRules.HoldsCards(target)
                 || BlocksHand(target.Controller, target.Controller.NumCardsPlayedThisTurn));
 
         internal static void HandEntry(IPlayable card)

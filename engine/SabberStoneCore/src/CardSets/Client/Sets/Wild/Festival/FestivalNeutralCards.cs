@@ -514,22 +514,26 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 if (s is not Spell pick || pick.Zone != c.HandZone || g.CurrentPlayer != c || c.RemainingMana != 0) return;
                 GiveRockPick(c.Opponent, pick, pick);
             });
-            R(98419, "JAM_037t", card => card.Power = new Power
+            R(98419, "JAM_037t", card =>
             {
-                Trigger = new MultiTrigger(
-                    new Trigger(TriggerType.LAST_MANA_SPENT) { TriggerActivation = TriggerActivation.HAND, TriggerSource = TriggerSource.FRIENDLY, SingleTask = passPick },
-                    new Trigger(TriggerType.TURN_END)
-                    {
-                        TriggerActivation = TriggerActivation.HAND,
-                        SingleTask = new CustomTask((g, c, s, t, k) =>
+                card.Tags[FestivalHandRules.RockDuelUnplayable] = 1;
+                card.Power = new Power
+                {
+                    Trigger = new MultiTrigger(
+                        new Trigger(TriggerType.LAST_MANA_SPENT) { TriggerActivation = TriggerActivation.HAND, TriggerSource = TriggerSource.FRIENDLY, SingleTask = passPick },
+                        new Trigger(TriggerType.TURN_END)
                         {
-                            if (s is not Spell pick || pick.Zone != c.HandZone) return;
-                            int dmg = pick[GameTag.TAG_SCRIPT_DATA_NUM_1];
-                            if (dmg <= 0) dmg = 8;
-                            c.SetasideZone.Add(c.HandZone.Remove(pick));
-                            c.Hero.TakeDamage(pick, dmg);
+                            TriggerActivation = TriggerActivation.HAND,
+                            SingleTask = new CustomTask((g, c, s, t, k) =>
+                            {
+                                if (s is not Spell pick || pick.Zone != c.HandZone) return;
+                                int dmg = pick[GameTag.TAG_SCRIPT_DATA_NUM_1];
+                                if (dmg <= 0) dmg = 8;
+                                c.SetasideZone.Add(c.HandZone.Remove(pick));
+                                c.Hero.TakeDamage(pick, dmg);
+                            })
                         })
-                    })
+                };
             });
         }
 
