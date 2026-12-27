@@ -141,6 +141,20 @@ namespace SabberStoneCore.Actions
 				return true;
 			};
 
+        /// <summary>Cross-controller bounce. If the destination is full, leave the original board entity untouched.</summary>
+        internal static bool ReturnToOtherHand(Controller receiver, Minion minion, IEntity source)
+        {
+            var owner = minion.Controller;
+            if (owner == receiver || minion.Zone != owner.BoardZone || receiver.HandZone.IsFull
+                || CoopRules.IsTrackedBoss(receiver.Game, minion)) return false;
+            DarkGifts.RemoveForBackwardMove(minion, Zone.PLAY, Zone.HAND);
+            if (!RemoveFromZone(owner, minion)) return false;
+            minion.Reset();
+            using var transfer = receiver.Game.Facts.CardTransfer(minion, owner.Id, Zone.PLAY, source);
+            SwapRules.TransferController(minion, receiver);
+            return AddHandPhase(receiver, minion);
+        }
+
 		public static Func<Controller, IPlayable, bool> RemoveFromZone
 			=> delegate (Controller c, IPlayable playable)
 			{
@@ -458,7 +472,7 @@ namespace SabberStoneCore.Actions
             // Jailbird's retained discount needs its actor even without presentation history.
             // Escrow marker enchantments carry bookkeeping metadata (batch ids and restore order)
             // that must survive even when no power history is recorded.
-			if (g.History || spellPower || power.RetainEnchantmentActor || EscrowRules.RetainActor(enchantmentCard) || StatGainRules.RetainActor(enchantmentCard) || LifecycleRules.RetainActor(enchantmentCard) || BonusEffects.RetainActor(enchantmentCard) || CombatRules.RetainActor(enchantmentCard) || target.Card.Shatter != null || target.Card.HandProgress != null || target.Card.Id == "CATA_615" || target.Card.Id == "CATA_615t" || power.Aura != null || power.Trigger != null || power.DeathrattleTask != null || enchantmentCard.Modular || enchantmentCard[GameTag.IS_NIGHTMARE_BONUS] == 1 || enchantmentCard.Id == "JAIL_453e" || enchantmentCard.Id == "DINO_407e2")
+			if (g.History || spellPower || power.RetainEnchantmentActor || EscrowRules.RetainActor(enchantmentCard) || StatGainRules.RetainActor(enchantmentCard) || LifecycleRules.RetainActor(enchantmentCard) || BonusEffects.RetainActor(enchantmentCard) || CombatRules.RetainActor(enchantmentCard) || StarshipRules.RetainActor(enchantmentCard) || target.Card.Shatter != null || target.Card.HandProgress != null || target.Card.Id == "CATA_615" || target.Card.Id == "CATA_615t" || power.Aura != null || power.Trigger != null || power.DeathrattleTask != null || enchantmentCard.Modular || enchantmentCard[GameTag.IS_NIGHTMARE_BONUS] == 1 || enchantmentCard.Id == "JAIL_453e" || enchantmentCard.Id == "DINO_407e2")
 			{	// Create Enchantment instance Only when it is needed.
 				// As an owner entity for Auras, Triggers or Deathrattle tasks.
 				// We also maintain Modular (Magnetic) Enchantments for Kangor's Endless Army.
@@ -466,8 +480,11 @@ namespace SabberStoneCore.Actions
 					entityId > 0 && PayloadRules.UsesReferenceTag(enchantmentCard) ? entityId : 0);
                 costEnchantmentId = enchantment.Id;
 
-				power.Aura?.Activate(enchantment);
-				power.Trigger?.Activate(enchantment);
+				if (!(target is Minion ship && (ship.IsLaunchpad || (StarshipRules.RetainActor(enchantmentCard) && ship.Zone != ship.Controller.BoardZone))))
+				{
+					power.Aura?.Activate(enchantment);
+					power.Trigger?.Activate(enchantment);
+				}
 
 				if (power.Enchant?.RemoveWhenPlayed ?? false)
 					Enchant.RemoveWhenPlayedTrigger.Activate(enchantment);
@@ -538,6 +555,7 @@ namespace SabberStoneCore.Actions
 
                 OldGodRules.Reset(p);
                 TitanRules.Reset(p as Minion);
+                StarshipRules.ChangingDefinition(p as Minion, newCard);
                 PayloadRules.Clear(p);
                 SwapRules.ChangingDefinition(p);
                 if (p.Card.Shatter != null || newCard.Shatter != null) ShatterRules.ChangingDefinition(p, newCard);
@@ -862,7 +880,7 @@ namespace SabberStoneCore.Actions
 
 		public static void OverloadBlock(Controller controller, IPlayable source, bool history)
 		{
-			if (!source.Card.HasOverload)
+			if (!source.Card.HasOverload || source.Card.IsOverloadExempt(source))
 				return;
 
 			if (source is Spell s && s.IsCountered)

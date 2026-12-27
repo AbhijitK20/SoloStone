@@ -129,7 +129,7 @@ namespace SabberStoneCore.Actions
 				}
                 source = HeroSwapRules.ResolvePhaseHero(source);
                 target = HeroSwapRules.ResolvePhaseHero(target);
-                if (PastColossalCombat.Replace(source, historyAttack.IsForced))
+                if (PastColossalCombat.Replace(source, historyAttack.IsForced) || CombatRules.ReplaceAttackHook?.Invoke(source, historyAttack.IsForced) == true)
                 {
                     historyAttack.SetTarget((ICharacter)g.CurrentEventData.EventTarget);
                     historyAttack.Finish(false);
@@ -165,6 +165,7 @@ namespace SabberStoneCore.Actions
 					var attacker = HeroSwapRules.ResolvePhaseHero(source);
 					attacker.OnAfterAttackTrigger();
 					g.TriggerManager.OnAfterAttackTrigger(attacker);
+                    if (attacker is Hero attackingHero) HandProgressRules.CaptureHeroAttack(attackingHero.Controller);
 					g.ProcessTasks();
 					g.TaskQueue.EndEvent();
 				}

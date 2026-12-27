@@ -11,6 +11,13 @@ namespace SabberStoneCore.Actions
 {
     public static class HealingRules
     {
+        private static readonly Dictionary<int,SabberStoneCore.Tasks.ISimpleTask> OverhealEffects=new();
+        internal static void DeclareOverheal(Card card,SabberStoneCore.Tasks.ISimpleTask effect)=>OverhealEffects[card.AssetId]=effect;
+        private static void Overheal(ICharacter recipient,int amount)
+        {
+            if(amount<=0||recipient is not Minion m||m.IsSilenced||m.IsDormant||m.Zone!=m.Controller.BoardZone||!OverhealEffects.TryGetValue(m.Card.AssetId,out var task))return;
+            task.Process(m.Game,m.Controller,m,null,new TaskStack());
+        }
         private const GameTag LifestealDepth = (GameTag)31280;
         private const GameTag LifestealTotal = (GameTag)31281;
         private const GameTag ConvertedHeal = (GameTag)31282;
@@ -99,11 +106,19 @@ namespace SabberStoneCore.Actions
                         || target is Minion m && m.Zone.Type != Zone.PLAY) continue;
                     if (wasFullHealth)
                     {
-                        if (heal > 0 && target is Minion overhealedFull && !SpellDamageRules.PreventsHealing(target)
-                            && OverhealRules.EligibleTarget(overhealedFull, heal))
+                        if (!SpellDamageRules.PreventsHealing(target))
                         {
-                            directOverhealed++;
-                            OverhealRules.OnOverhealed(source, overhealedFull, heal);
+                            Overheal(target, heal);
+                            if (heal > 0 && target is Minion fullOverhealed
+                                && fullOverhealed.Zone == fullOverhealed.Controller.BoardZone
+                                && !fullOverhealed.IsDead && !fullOverhealed.ToBeDestroyed)
+                                CardSets.Client.WildEffectHooks.OnMinionOverhealed?.Invoke(fullOverhealed, source, heal);
+                            if (heal > 0 && target is Minion overhealedFull
+                                && OverhealRules.EligibleTarget(overhealedFull, heal))
+                            {
+                                directOverhealed++;
+                                OverhealRules.OnOverhealed(source, overhealedFull, heal);
+                            }
                         }
                         continue;
                     }
@@ -114,6 +129,10 @@ namespace SabberStoneCore.Actions
                 int excess = heal > damageBefore ? heal - damageBefore : 0;
                 RecordHealing(source, target, restored);
                 ((Character)target).ApplyHeal(source, heal);
+                Overheal(target, excess);
+                if (excess > 0 && target is Minion overhealedHook && overhealedHook.Zone == overhealedHook.Controller.BoardZone
+                    && !overhealedHook.IsDead && !overhealedHook.ToBeDestroyed)
+                    CardSets.Client.WildEffectHooks.OnMinionOverhealed?.Invoke(overhealedHook, source, excess);
                 if (excess > 0 && game.State != State.COMPLETE && target is Minion overhealed
                     && OverhealRules.EligibleTarget(overhealed, excess))
                 {
