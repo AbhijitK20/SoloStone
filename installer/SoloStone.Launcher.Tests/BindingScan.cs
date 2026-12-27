@@ -24,6 +24,9 @@ static partial class BindingScan
         // A client type references/game does not hold, known only by name. Nothing here can check it, so it first meets a client in V1 itself: the live run proves these rows.
         public SortedSet<string> RuntimeOnly=new SortedSet<string>(StringComparer.Ordinal);
         public HashSet<string> Skipped=new HashSet<string>(StringComparer.Ordinal);
+        public HashSet<(string type,string value)> UsedAliases=new HashSet<(string,string)>();
+        public HashSet<(string type,string value)> UsedSkippedEnums=new HashSet<(string,string)>();
+        public HashSet<string> UsedSkipOutZero=new HashSet<string>(StringComparer.Ordinal);
         // From the same scan run over only the code the plugin can reach. Null when the DLL has no plugin class to start from.
         public SortedSet<string> LiveRows; public SortedSet<string> DeadSites; public SortedSet<string> DeadMethods; public SortedSet<string> LiveMethods; public HashSet<string> LiveNames; public List<string> UnreadLookups;
         // Which method each row comes from, so a dead row can name its code.
@@ -750,8 +753,16 @@ static partial class BindingScan
             return false;
         }
         public sealed class EnumInfo {
-            public string Assembly; public int ElementSize; public bool Signed;
-            public Dictionary<string,string> MemberByValue=new Dictionary<string,string>(StringComparer.Ordinal);
+            public string Assembly; public int ElementSize; public bool Signed, IsFlags;
+            public Dictionary<string,List<string>> MembersByValue=new Dictionary<string,List<string>>(StringComparer.Ordinal);
+            public Dictionary<string,List<string>> ObsoleteByValue=new Dictionary<string,List<string>>(StringComparer.Ordinal);
+            public List<(ulong mask,string formatted,List<string> members,bool obsolete)> FlagMembers=new List<(ulong,string,List<string>,bool)>();
+            public ulong RawMask(long value) {
+                if(ElementSize==1) return (byte)value;
+                if(ElementSize==2) return (ushort)value;
+                if(ElementSize==4) return (uint)value;
+                return unchecked((ulong)value);
+            }
             public string FormatValue(long value) {
                 if(!Signed) {
                     if(ElementSize==8) return unchecked((ulong)value).ToString(CultureInfo.InvariantCulture);
@@ -759,19 +770,29 @@ static partial class BindingScan
                     if(ElementSize==2) return unchecked((ushort)value).ToString(CultureInfo.InvariantCulture);
                     if(ElementSize==1) return unchecked((byte)value).ToString(CultureInfo.InvariantCulture);
                 }
+                if(ElementSize==1) return ((sbyte)value).ToString(CultureInfo.InvariantCulture);
+                if(ElementSize==2) return ((short)value).ToString(CultureInfo.InvariantCulture);
+                if(ElementSize==4) return ((int)value).ToString(CultureInfo.InvariantCulture);
                 return value.ToString(CultureInfo.InvariantCulture);
             }
         }
-        Dictionary<string,EnumInfo> enumCache;
-        public EnumInfo EnumOf(string type) {
+        Dictionary<(string assembly,string type),EnumInfo> enumCache;
+        public EnumInfo EnumOf(string type) => EnumOf(null,type);
+        public EnumInfo EnumOf(string assembly,string type) {
             if(type==null) return null;
-            if(enumCache==null) enumCache=new Dictionary<string,EnumInfo>(StringComparer.Ordinal);
-            if(enumCache.TryGetValue(type,out var cached)) return cached;
-            if(!types.TryGetValue(type,out var found) || !IsClientAssembly(found.assembly)) return enumCache[type]=null;
+            if(enumCache==null) enumCache=new Dictionary<(string,string),EnumInfo>();
+            var key=(assembly??"",type);
+            if(enumCache.TryGetValue(key,out var cached)) return cached;
+            var hit=FindType(assembly,type);
+            if(hit==null || !IsClientAssembly(hit.Value.assembly)) return enumCache[key]=null;
+            var found=hit.Value;
             var def=found.md.GetTypeDefinition(found.def);
-            if(BaseName(found.md,def)!="System.Enum") return enumCache[type]=null;
-            var info=new EnumInfo { Assembly=found.assembly, ElementSize=4, Signed=true };
-            var obsoleteValues=new Dictionary<string,string>(StringComparer.Ordinal);
+            if(BaseName(found.md,def)!="System.Enum") return enumCache[key]=null;
+            bool isFlags=def.GetCustomAttributes().Select(found.md.GetCustomAttribute).Any(ca=>
+                ca.Constructor.Kind==HandleKind.MemberReference
+                && found.md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent.Kind==HandleKind.TypeReference
+                && found.md.GetString(found.md.GetTypeReference((TypeReferenceHandle)found.md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent).Name)=="FlagsAttribute");
+            var info=new EnumInfo { Assembly=found.assembly, ElementSize=4, Signed=true, IsFlags=isFlags };
             foreach(var h in def.GetFields()) {
                 var f=found.md.GetFieldDefinition(h);
                 if((f.Attributes&FieldAttributes.Literal)==0 || f.GetDefaultValue().IsNil) continue;
@@ -793,12 +814,65 @@ static partial class BindingScan
                     ca.Constructor.Kind==HandleKind.MemberReference
                     && found.md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent.Kind==HandleKind.TypeReference
                     && found.md.GetString(found.md.GetTypeReference((TypeReferenceHandle)found.md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent).Name)=="ObsoleteAttribute");
-                if(obsolete) { if(!obsoleteValues.ContainsKey(formatted)) obsoleteValues[formatted]=fieldName; }
-                else if(!info.MemberByValue.ContainsKey(formatted)) info.MemberByValue[formatted]=fieldName;
+                var target=obsolete?info.ObsoleteByValue:info.MembersByValue;
+                if(!target.TryGetValue(formatted,out var names)) target[formatted]=names=new List<string>();
+                if(!names.Contains(fieldName)) names.Add(fieldName);
             }
-            foreach(var pair in obsoleteValues) if(!info.MemberByValue.ContainsKey(pair.Key)) info.MemberByValue[pair.Key]=pair.Value;
-            return enumCache[type]=info;
+            if(info.IsFlags) {
+                Action<Dictionary<string,List<string>>,bool> addFlags=(dict,obs)=>{
+                    foreach(var pair in dict) {
+                        if(obs && info.MembersByValue.ContainsKey(pair.Key)) continue;
+                        ulong raw=long.TryParse(pair.Key,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out long sv)?info.RawMask(sv)
+                            :ulong.TryParse(pair.Key,NumberStyles.None,CultureInfo.InvariantCulture,out ulong uv)?uv:0UL;
+                        if(raw!=0) info.FlagMembers.Add((raw,pair.Key,pair.Value,obs));
+                    }
+                };
+                addFlags(info.MembersByValue,false);
+                addFlags(info.ObsoleteByValue,true);
+                info.FlagMembers.Sort((x,y)=>{
+                    int px=PopCount(x.mask), py=PopCount(y.mask);
+                    int c=px.CompareTo(py);
+                    return c!=0?c:x.obsolete.CompareTo(y.obsolete);
+                });
+            }
+            return enumCache[key]=info;
         }
+        static int PopCount(ulong v) { int n=0; while(v!=0) { v&=v-1; n++; } return n; }
+    }
+
+    // Preserves AssemblyRef scope on TypeReferences inside ScanEnumValues without altering manifest signature formatting.
+    static readonly ISignatureTypeProvider<string,object> ScopedSignatures=new ScopedSigProvider();
+    sealed class ScopedSigProvider : ISignatureTypeProvider<string,object>
+    {
+        public string GetPrimitiveType(PrimitiveTypeCode code) => Signatures.GetPrimitiveType(code);
+        public string GetTypeFromDefinition(MetadataReader r,TypeDefinitionHandle h,byte kind) => TypeName(r,h);
+        public string GetTypeFromReference(MetadataReader r,TypeReferenceHandle h,byte kind) {
+            string scope=ScopeOf(r,h), name=TypeName(r,h);
+            return scope!=null && IsClientAssembly(scope)?scope+"::"+name:name;
+        }
+        public string GetTypeFromSpecification(MetadataReader r,object ctx,TypeSpecificationHandle h,byte kind) => r.GetTypeSpecification(h).DecodeSignature(this,ctx);
+        public string GetGenericInstantiation(string genericType,ImmutableArray<string> args) => genericType+"<"+string.Join(",",args)+">";
+        public string GetSZArrayType(string t) => t+"[]";
+        public string GetArrayType(string t,ArrayShape shape) => t+"["+shape.Rank+"]";
+        public string GetByReferenceType(string t) => t+"&";
+        public string GetPointerType(string t) => t+"*";
+        public string GetPinnedType(string t) => t;
+        public string GetModifiedType(string mod,string t,bool req) => t;
+        public string GetGenericMethodParameter(object ctx,int index) => "!!"+index;
+        public string GetGenericTypeParameter(object ctx,int index) => "!"+index;
+        public string GetFunctionPointerType(MethodSignature<string> sig) => throw new NotSupportedException();
+    }
+    static (string assembly,string type) UnwrapScoped(string raw) {
+        if(raw==null) return (null,null);
+        string u=UnwrapNullable(raw);
+        int sep=u.IndexOf("::",StringComparison.Ordinal);
+        return sep>=0?(u.Substring(0,sep),u.Substring(sep+2)):(null,u);
+    }
+    static string ScopedTypeOf(MetadataReader md,EntityHandle handle) {
+        if(handle.Kind==HandleKind.TypeReference) return ScopedSignatures.GetTypeFromReference(md,(TypeReferenceHandle)handle,0);
+        if(handle.Kind==HandleKind.TypeDefinition) return TypeName(md,(TypeDefinitionHandle)handle);
+        if(handle.Kind==HandleKind.TypeSpecification) return md.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(ScopedSignatures,null);
+        return null;
     }
 
     // ---- Baked client enum values in IL: C# compiles client enum members to raw numbers, so V rows pin each baked value.
@@ -809,21 +883,68 @@ static partial class BindingScan
         public long SwitchOffset;
         public HashSet<long> Consts;
         public FieldDefinitionHandle FieldToken;
-        public bool OutParam;
-        public static EnumSlot OfConst(long value) => new EnumSlot { Consts=new HashSet<long>{value} };
+        public bool OutParam, Wide, FromBitOp;
+        public static EnumSlot OfConst(long value,bool wide=false) => new EnumSlot { Consts=new HashSet<long>{value}, Wide=wide };
+        public static EnumSlot Clone(EnumSlot s) => s==null?Empty:new EnumSlot {
+            Type=s.Type, SwitchType=s.SwitchType, SwitchOffset=s.SwitchOffset,
+            Consts=s.Consts==null?null:new HashSet<long>(s.Consts),
+            FieldToken=s.FieldToken, OutParam=s.OutParam, Wide=s.Wide, FromBitOp=s.FromBitOp
+        };
         public static EnumSlot Merge(EnumSlot a,EnumSlot b) {
+            if(a==null || ReferenceEquals(a,Empty)) return Clone(b);
+            if(b==null || ReferenceEquals(b,Empty)) return Clone(a);
             HashSet<long> merged=null;
             if(a.Consts!=null || b.Consts!=null) {
                 merged=new HashSet<long>();
                 if(a.Consts!=null) merged.UnionWith(a.Consts);
                 if(b.Consts!=null) merged.UnionWith(b.Consts);
+                if(merged.Count>64) merged=null; // Widen to unknown on runaway loop counters.
             }
+            string type=a.Type==b.Type?a.Type:(a.Type??b.Type);
+            string swType=a.SwitchType==b.SwitchType?a.SwitchType:(a.SwitchType??b.SwitchType);
             return new EnumSlot {
-                Type=a.Type??b.Type, Consts=merged,
-                SwitchType=a.SwitchType??b.SwitchType,
+                Type=type, Consts=merged,
+                SwitchType=swType,
                 SwitchOffset=a.SwitchType!=null?a.SwitchOffset:b.SwitchOffset,
-                OutParam=a.OutParam && b.OutParam
+                OutParam=a.OutParam || b.OutParam,
+                Wide=a.Wide || b.Wide,
+                FromBitOp=a.FromBitOp || b.FromBitOp
             };
+        }
+        public static bool EqualsSlot(EnumSlot a,EnumSlot b) {
+            if(ReferenceEquals(a,b)) return true;
+            if(a==null || b==null) return false;
+            if(a.Type!=b.Type || a.SwitchType!=b.SwitchType || a.SwitchOffset!=b.SwitchOffset
+                || a.OutParam!=b.OutParam || a.Wide!=b.Wide || a.FromBitOp!=b.FromBitOp) return false;
+            if(a.Consts==null || b.Consts==null) return a.Consts==b.Consts;
+            return a.Consts.SetEquals(b.Consts);
+        }
+    }
+    static (long val,bool wide)? ConvertConst(string opName,long v,bool wasWide) {
+        switch(opName) {
+            case "conv.i1": case "conv.ovf.i1": case "conv.ovf.i1.un": return ((sbyte)v,false);
+            case "conv.u1": case "conv.ovf.u1": case "conv.ovf.u1.un": return ((byte)v,false);
+            case "conv.i2": case "conv.ovf.i2": case "conv.ovf.i2.un": return ((short)v,false);
+            case "conv.u2": case "conv.ovf.u2": case "conv.ovf.u2.un": return ((ushort)v,false);
+            case "conv.i4": case "conv.ovf.i4": case "conv.ovf.i4.un": return ((int)v,false);
+            case "conv.u4": case "conv.ovf.u4": case "conv.ovf.u4.un": return (unchecked((long)(uint)v),false);
+            case "conv.i8": case "conv.ovf.i8": return (wasWide?v:(long)(int)v,true);
+            case "conv.ovf.i8.un": return (wasWide?v:unchecked((long)(uint)v),true);
+            case "conv.u8": case "conv.ovf.u8": case "conv.ovf.u8.un": return (wasWide?v:unchecked((long)(uint)v),true);
+            case "conv.i": case "conv.ovf.i": case "conv.ovf.i.un": return (wasWide?v:(long)(int)v,wasWide);
+            case "conv.u": case "conv.ovf.u": case "conv.ovf.u.un": return (wasWide?v:unchecked((long)(uint)v),wasWide);
+            default: return null; // conv.r4, conv.r8, conv.r.un drop integer constant tracking.
+        }
+    }
+    static string FlipUnsignedOp(string opName) {
+        switch(opName) {
+            case "ble.un": case "ble.un.s": return "bge.un";
+            case "bge.un": case "bge.un.s": return "ble.un";
+            case "blt.un": case "blt.un.s": return "bgt.un";
+            case "bgt.un": case "bgt.un.s": return "blt.un";
+            case "clt.un": return "cgt.un";
+            case "cgt.un": return "clt.un";
+            default: return null;
         }
     }
     static string UnwrapNullable(string type) => type!=null && type.StartsWith("System.Nullable`1<",StringComparison.Ordinal) && type.EndsWith(">",StringComparison.Ordinal)
@@ -863,39 +984,149 @@ static partial class BindingScan
             default: return 0;
         }
     }
-    static void MergeEnumBranch(Dictionary<int,List<EnumSlot>> map,int target,List<EnumSlot> stack) {
-        if(!map.TryGetValue(target,out var existing)) { map[target]=new List<EnumSlot>(stack); return; }
-        if(existing.Count!=stack.Count) return;
-        for(int i=0;i<stack.Count;i++) existing[i]=EnumSlot.Merge(existing[i],stack[i]);
+    sealed class EnumCfgState {
+        public List<EnumSlot> Stack;
+        public Dictionary<int,EnumSlot> Locals;
+        public Dictionary<int,EnumSlot> Args;
+        public EnumCfgState(List<EnumSlot> stack,Dictionary<int,EnumSlot> locals,Dictionary<int,EnumSlot> args) {
+            Stack=stack.Select(EnumSlot.Clone).ToList();
+            Locals=locals.ToDictionary(k=>k.Key,v=>EnumSlot.Clone(v.Value));
+            Args=args.ToDictionary(k=>k.Key,v=>EnumSlot.Clone(v.Value));
+        }
     }
-    static void ScanEnumValues(PEReader pe,MetadataReader md,Scan scan,Client client,HashSet<MethodDefinitionHandle> only=null) {
-        Action<string,long,string> record=(rawType,val,site)=>{
-            string type=UnwrapNullable(rawType);
-            var info=client.EnumOf(type);
-            if(info==null) return;
-            string formatted=info.FormatValue(val);
-            if(!info.MemberByValue.TryGetValue(formatted,out string member)) return;
+    sealed class EnumInstr {
+        public int Offset, NextOffset, Operand;
+        public long Big;
+        public OpCode Op;
+        public int[] SwitchTargets;
+    }
+    static bool MergeEnumState(Dictionary<int,EnumCfgState> states,int target,List<EnumSlot> stack,Dictionary<int,EnumSlot> locals,Dictionary<int,EnumSlot> args) {
+        if(!states.TryGetValue(target,out var existing)) { states[target]=new EnumCfgState(stack,locals,args); return true; }
+        bool changed=false;
+        if(existing.Stack.Count==stack.Count) {
+            for(int i=0;i<stack.Count;i++) {
+                var merged=EnumSlot.Merge(existing.Stack[i],stack[i]);
+                if(!EnumSlot.EqualsSlot(existing.Stack[i],merged)) { existing.Stack[i]=merged; changed=true; }
+            }
+        }
+        foreach(var kv in locals) {
+            if(!existing.Locals.TryGetValue(kv.Key,out var cur)) { existing.Locals[kv.Key]=EnumSlot.Clone(kv.Value); changed=true; }
+            else {
+                var merged=EnumSlot.Merge(cur,kv.Value);
+                if(!EnumSlot.EqualsSlot(cur,merged)) { existing.Locals[kv.Key]=merged; changed=true; }
+            }
+        }
+        foreach(var kv in args) {
+            if(!existing.Args.TryGetValue(kv.Key,out var cur)) { existing.Args[kv.Key]=EnumSlot.Clone(kv.Value); changed=true; }
+            else {
+                var merged=EnumSlot.Merge(cur,kv.Value);
+                if(!EnumSlot.EqualsSlot(cur,merged)) { existing.Args[kv.Key]=merged; changed=true; }
+            }
+        }
+        return changed;
+    }
+    static void ScanEnumValues(PEReader pe,MetadataReader md,Scan scan,Client client,Extra extra=null,HashSet<MethodDefinitionHandle> only=null) {
+        var aliases=extra?.Aliases;
+        var skippedEnums=extra?.SkippedEnums;
+        var skipOutZero=extra?.SkipOutZero;
+        Func<Client.EnumInfo,string,string,List<string>,bool,string> resolveMember=(info,type,formatted,names,isObs)=>{
+            if(names.Count==1) return names[0];
+            if(aliases!=null && aliases.TryGetValue((type,formatted),out string chosen)
+                && (names.Contains(chosen) || info.ObsoleteByValue.TryGetValue(formatted,out var obsNames) && obsNames.Contains(chosen))) {
+                scan.UsedAliases.Add((type,formatted));
+                return chosen;
+            }
+            return null;
+        };
+        Action<Client.EnumInfo,string,string,string,string> emitRow=(info,type,member,formatted,site)=>{
             string row=Row("V",info.Assembly,type,member,formatted);
             scan.Rows.Add(row); scan.From(row,site);
         };
+        Action<string,long,string> record=(rawType,val,site)=>{
+            var (asm,type)=UnwrapScoped(rawType);
+            var info=client.EnumOf(asm,type);
+            if(info==null) return;
+            string formatted=info.FormatValue(val);
+            if(skippedEnums!=null && skippedEnums.Contains((type,formatted))) { scan.UsedSkippedEnums.Add((type,formatted)); return; }
+            if(info.MembersByValue.TryGetValue(formatted,out var names)) {
+                string member=resolveMember(info,type,formatted,names,false);
+                if(member!=null) { emitRow(info,type,member,formatted,site); return; }
+                scan.BodyFailures.Add("ambiguous enum alias: "+type+"="+formatted+" matches "+string.Join(", ",names)+" at "+site+"; add 'alias "+type+" "+formatted+" <Member> # why' to plugin/client-bindings.extra.txt");
+                return;
+            }
+            if(info.ObsoleteByValue.TryGetValue(formatted,out var obs)) {
+                string member=resolveMember(info,type,formatted,obs,true);
+                if(member!=null) { emitRow(info,type,member,formatted,site); return; }
+                scan.BodyFailures.Add("ambiguous enum alias: "+type+"="+formatted+" matches "+string.Join(", ",obs)+" at "+site+"; add 'alias "+type+" "+formatted+" <Member> # why' to plugin/client-bindings.extra.txt");
+                return;
+            }
+            if(info.IsFlags) {
+                ulong mask=info.RawMask(val);
+                if(mask==0) return;
+                ulong remaining=mask;
+                var matched=new List<(string member,string formatted)>();
+                bool ambiguous=false;
+                foreach(var fm in info.FlagMembers) {
+                    if(remaining==0) break;
+                    if((fm.mask&mask)!=fm.mask || (fm.mask&remaining)==0) continue;
+                    if(fm.obsolete && matched.Any(m=>true) && PopCountBits(fm.mask)>1) continue;
+                    string member=resolveMember(info,type,fm.formatted,fm.members,fm.obsolete);
+                    if(member==null) {
+                        scan.BodyFailures.Add("ambiguous enum alias: "+type+"="+fm.formatted+" matches "+string.Join(", ",fm.members)+" at "+site+"; add 'alias "+type+" "+fm.formatted+" <Member> # why' to plugin/client-bindings.extra.txt");
+                        ambiguous=true; continue;
+                    }
+                    matched.Add((member,fm.formatted));
+                    remaining&=~fm.mask;
+                }
+                if(remaining==0 && matched.Count>0) {
+                    foreach(var m in matched) emitRow(info,type,m.member,m.formatted,site);
+                    return;
+                }
+                if(!ambiguous) scan.BodyFailures.Add("unresolved flags mask: "+type+"="+formatted+" at "+site);
+                return;
+            }
+            scan.BodyFailures.Add("unresolved enum value: "+type+"="+formatted+" at "+site);
+        };
         Action<string,HashSet<long>,string> recordAll=(rawType,vals,site)=>{ if(vals!=null) foreach(long v in vals) record(rawType,v,site); };
+        Action<EnumSlot,EnumSlot,string,string> checkRange=(lhs,rhs,opName,site)=>{
+            if(rhs.Consts==null || rhs.Consts.Count!=1) return;
+            long bound=rhs.Consts.First();
+            bool inclusive=opName=="ble.un" || opName=="ble.un.s" || opName=="bgt.un" || opName=="bgt.un.s" || opName=="cgt.un";
+            bool exclusive=opName=="blt.un" || opName=="blt.un.s" || opName=="bge.un" || opName=="bge.un.s" || opName=="clt.un";
+            if(!inclusive && !exclusive) return;
+            string rawType=lhs.SwitchType; long offset=lhs.SwitchOffset;
+            if(rawType==null) {
+                if(lhs.FromBitOp || lhs.Type==null) return;
+                var (lasm,ltype)=UnwrapScoped(lhs.Type);
+                var linfo=client.EnumOf(lasm,ltype);
+                if(linfo==null) return;
+                // Exclude flag != 0 / == 0 tests (e.g. (flags & C) > 0, value == 0).
+                if(bound==0 || (exclusive && bound==1 && linfo.IsFlags)) return;
+                if(linfo.IsFlags) return;
+                rawType=lhs.Type; offset=0;
+            }
+            long span=inclusive?bound:bound-1;
+            if(span<0) return;
+            if(span>32) {
+                var (_,rt)=UnwrapScoped(rawType);
+                scan.BodyFailures.Add("enum range too wide: "+rt+" span="+(span+1)+" at "+site);
+                return;
+            }
+            for(long i=0;i<=span;i++) record(rawType,offset+i,site);
+        };
         Action<EnumSlot,EnumSlot,string,string> recordCompare=(a,b,opName,site)=>{
             if(a.Type!=null) recordAll(a.Type,b.Consts,site);
             if(b.Type!=null) recordAll(b.Type,a.Consts,site);
-            // C# compiles dense switch ranges (case 3..8) to (uint)(value - base) <= span.
-            if(a.SwitchType!=null && b.Consts!=null && b.Consts.Count==1) {
-                long bound=b.Consts.First();
-                bool inclusive=opName=="ble.un" || opName=="ble.un.s" || opName=="bgt.un" || opName=="bgt.un.s" || opName=="cgt.un";
-                bool exclusive=opName=="blt.un" || opName=="blt.un.s" || opName=="bge.un" || opName=="bge.un.s" || opName=="clt.un";
-                long span=inclusive?bound:exclusive?bound-1:-1;
-                if(span>=0 && span<=32) for(long i=0;i<=span;i++) record(a.SwitchType,a.SwitchOffset+i,site);
-            }
+            // C# compiles dense switch ranges to (uint)(value - base) <= span (or (uint)value <= span when zero-based).
+            checkRange(a,b,opName,site);
+            string flipped=FlipUnsignedOp(opName);
+            if(flipped!=null) checkRange(b,a,flipped,site);
         };
         foreach(var mh in md.MethodDefinitions) {
             if(only!=null && !only.Contains(mh)) continue;
             var def=md.GetMethodDefinition(mh);
             string site=MethodName(md,mh);
-            var sig=def.DecodeSignature(Signatures,null);
+            var sig=def.DecodeSignature(ScopedSignatures,null);
             var paramTypes=sig.ParameterTypes.ToArray();
             var outParams=new bool[paramTypes.Length];
             foreach(var ph in def.GetParameters()) {
@@ -915,180 +1146,212 @@ static partial class BindingScan
             if(def.RelativeVirtualAddress==0) continue;
             var body=pe.GetMethodBody(def.RelativeVirtualAddress);
             bool instance=(def.Attributes&MethodAttributes.Static)==0;
-            string[] localTypes=body.LocalSignature.IsNil?new string[0]:md.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(Signatures,null).ToArray();
-            var stack=new List<EnumSlot>();
-            var locals=new Dictionary<int,EnumSlot>();
-            Func<EnumSlot> pop=()=>{ if(stack.Count==0) return EnumSlot.Empty; var top=stack[stack.Count-1]; stack.RemoveAt(stack.Count-1); return top; };
-            Action<EnumSlot> push=stack.Add;
-            var il=body.GetILReader();
-            var branchStacks=new Dictionary<int,List<EnumSlot>>();
-            bool stopped=false;
-            while(il.RemainingBytes>0) {
-                if(branchStacks.TryGetValue(il.Offset,out var carried)) {
-                    if(stopped) { stack.Clear(); stack.AddRange(carried); }
-                    else if(carried.Count==stack.Count) for(int i=0;i<stack.Count;i++) stack[i]=EnumSlot.Merge(stack[i],carried[i]);
-                }
-                stopped=false;
-                int first=il.ReadByte();
-                var op=Client.OpOf(first==0xFE?0xFE00|il.ReadByte():first);
-                int operand=0; long big=0; int[] switchTargets=null;
+            string[] localTypes=body.LocalSignature.IsNil?new string[0]:md.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(ScopedSignatures,null).ToArray();
+            var instrs=new List<EnumInstr>();
+            var offsetToIdx=new Dictionary<int,int>();
+            var reader=body.GetILReader();
+            while(reader.RemainingBytes>0) {
+                int off=reader.Offset;
+                int first=reader.ReadByte();
+                var op=Client.OpOf(first==0xFE?0xFE00|reader.ReadByte():first);
+                var ins=new EnumInstr { Offset=off, Op=op };
                 switch(op.OperandType) {
                     case OperandType.InlineNone: break;
-                    case OperandType.ShortInlineBrTarget: case OperandType.ShortInlineI: case OperandType.ShortInlineVar: operand=il.ReadByte(); break;
-                    case OperandType.InlineVar: operand=il.ReadUInt16(); break;
-                    case OperandType.InlineI8: case OperandType.InlineR: big=il.ReadInt64(); break;
-                    case OperandType.InlineSwitch: { int n=il.ReadInt32(); switchTargets=new int[n]; for(int i=0;i<n;i++) switchTargets[i]=il.ReadInt32(); break; }
-                    case OperandType.ShortInlineR: il.ReadSingle(); break;
-                    default: operand=il.ReadInt32(); break;
+                    case OperandType.ShortInlineBrTarget: case OperandType.ShortInlineI: case OperandType.ShortInlineVar: ins.Operand=reader.ReadByte(); break;
+                    case OperandType.InlineVar: ins.Operand=reader.ReadUInt16(); break;
+                    case OperandType.InlineI8: case OperandType.InlineR: ins.Big=reader.ReadInt64(); break;
+                    case OperandType.InlineSwitch: { int n=reader.ReadInt32(); ins.SwitchTargets=new int[n]; for(int i=0;i<n;i++) ins.SwitchTargets[i]=reader.ReadInt32(); break; }
+                    case OperandType.ShortInlineR: reader.ReadSingle(); break;
+                    default: ins.Operand=reader.ReadInt32(); break;
                 }
-                string name=op.Name;
+                ins.NextOffset=reader.Offset;
+                offsetToIdx[off]=instrs.Count;
+                instrs.Add(ins);
+            }
+            if(instrs.Count==0) continue;
+            var initArgs=new Dictionary<int,EnumSlot>();
+            for(int i=0;i<paramTypes.Length;i++) initArgs[i+(instance?1:0)]=new EnumSlot { Type=paramTypes[i], OutParam=outParams[i] };
+            var inStates=new Dictionary<int,EnumCfgState>();
+            var queue=new Queue<int>();
+            var queued=new HashSet<int>();
+            Action<int,List<EnumSlot>,Dictionary<int,EnumSlot>,Dictionary<int,EnumSlot>> enqueue=(target,st,loc,ar)=>{
+                if(!offsetToIdx.ContainsKey(target)) return;
+                if(MergeEnumState(inStates,target,st,loc,ar) && queued.Add(target)) queue.Enqueue(target);
+            };
+            enqueue(instrs[0].Offset,new List<EnumSlot>(),new Dictionary<int,EnumSlot>(),initArgs);
+            int budget=Math.Max(2000,instrs.Count*32), steps=0;
+            while(queue.Count>0 && ++steps<=budget) {
+                int startOff=queue.Dequeue(); queued.Remove(startOff);
+                var st=inStates[startOff];
+                var stack=st.Stack.Select(EnumSlot.Clone).ToList();
+                var locals=st.Locals.ToDictionary(k=>k.Key,v=>EnumSlot.Clone(v.Value));
+                var args=st.Args.ToDictionary(k=>k.Key,v=>EnumSlot.Clone(v.Value));
+                int idx=offsetToIdx[startOff];
+                var ins=instrs[idx];
+                var op=ins.Op; string name=op.Name;
+                Func<EnumSlot> pop=()=>{ if(stack.Count==0) return EnumSlot.Empty; var top=stack[stack.Count-1]; stack.RemoveAt(stack.Count-1); return top; };
+                Action<EnumSlot> push=stack.Add;
                 if(name=="switch") {
                     var top=pop();
-                    int baseOff=il.Offset, defaultTarget=baseOff;
-                    if(il.RemainingBytes>0) {
-                        int saved=il.Offset; byte next=il.ReadByte();
-                        if(next==0x2B && il.RemainingBytes>=1) defaultTarget=il.Offset+1+(sbyte)il.ReadByte();
-                        else if(next==0x38 && il.RemainingBytes>=4) defaultTarget=il.Offset+4+il.ReadInt32();
-                        il.Offset=saved;
+                    int baseOff=ins.NextOffset, defaultTarget=baseOff;
+                    if(idx+1<instrs.Count) {
+                        var nxt=instrs[idx+1];
+                        if(nxt.Op.Name=="br.s") defaultTarget=nxt.NextOffset+(sbyte)nxt.Operand;
+                        else if(nxt.Op.Name=="br") defaultTarget=nxt.NextOffset+nxt.Operand;
                     }
                     string swType=top.SwitchType??top.Type; long swBase=top.SwitchOffset;
-                    for(int i=0;i<switchTargets.Length;i++) {
-                        int target=baseOff+switchTargets[i];
+                    for(int i=0;i<ins.SwitchTargets.Length;i++) {
+                        int target=baseOff+ins.SwitchTargets[i];
                         if(swType!=null && target!=defaultTarget) record(swType,swBase+i,site);
-                        MergeEnumBranch(branchStacks,target,stack);
+                        enqueue(target,stack,locals,args);
                     }
+                    enqueue(ins.NextOffset,stack,locals,args);
                     continue;
                 }
                 if(op.FlowControl==FlowControl.Branch || op.FlowControl==FlowControl.Cond_Branch) {
                     bool shortForm=op.OperandType==OperandType.ShortInlineBrTarget;
                     int popN=EnumPops(op.StackBehaviourPop);
                     if(popN==2) { var b=pop(); var a=pop(); recordCompare(a,b,name,site); }
-                    else if(popN==1) { var a=pop(); if(a.Type!=null && client.EnumOf(a.Type)!=null) record(a.Type,0,site); }
-                    if(op.OperandType==OperandType.ShortInlineBrTarget || op.OperandType==OperandType.InlineBrTarget) {
-                        int target=il.Offset+(shortForm?(sbyte)operand:operand);
-                        MergeEnumBranch(branchStacks,target,stack);
+                    else if(popN==1) {
+                        var a=pop();
+                        if(a.Type!=null && !a.FromBitOp && (name=="brfalse" || name=="brfalse.s" || name=="brtrue" || name=="brtrue.s")) {
+                            var (aasm,atype)=UnwrapScoped(a.Type);
+                            var ainfo=client.EnumOf(aasm,atype);
+                            if(ainfo!=null && !ainfo.IsFlags) record(a.Type,0,site);
+                        }
                     }
-                    if(op.FlowControl==FlowControl.Branch) stopped=true;
+                    if(op.OperandType==OperandType.ShortInlineBrTarget || op.OperandType==OperandType.InlineBrTarget) {
+                        int target=ins.NextOffset+(shortForm?(sbyte)ins.Operand:ins.Operand);
+                        enqueue(target,stack,locals,args);
+                    }
+                    if(op.FlowControl==FlowControl.Cond_Branch) enqueue(ins.NextOffset,stack,locals,args);
                     continue;
                 }
-                if(op.FlowControl==FlowControl.Throw) { stack.Clear(); stopped=true; continue; }
+                if(op.FlowControl==FlowControl.Throw) continue;
                 if(name=="sub") {
                     var b=pop(); var a=pop();
-                    if(a.Type!=null && client.EnumOf(a.Type)!=null && b.Consts!=null && b.Consts.Count==1)
+                    if(a.Type!=null && client.EnumOf(UnwrapScoped(a.Type).assembly,UnwrapScoped(a.Type).type)!=null && b.Consts!=null && b.Consts.Count==1)
                         push(new EnumSlot { SwitchType=a.Type, SwitchOffset=b.Consts.First() });
                     else if(a.SwitchType!=null && b.Consts!=null && b.Consts.Count==1)
                         push(new EnumSlot { SwitchType=a.SwitchType, SwitchOffset=a.SwitchOffset+b.Consts.First() });
                     else push(EnumSlot.Empty);
-                    continue;
                 }
-                if(name=="and" || name=="or" || name=="xor") {
+                else if(name=="and" || name=="or" || name=="xor") {
                     var b=pop(); var a=pop();
                     if(a.Type!=null) recordAll(a.Type,b.Consts,site);
                     if(b.Type!=null) recordAll(b.Type,a.Consts,site);
-                    push(new EnumSlot { Type=a.Type??b.Type }); continue;
+                    push(new EnumSlot { Type=a.Type??b.Type, FromBitOp=true });
                 }
-                if(name=="ceq" || name=="clt" || name=="clt.un" || name=="cgt" || name=="cgt.un") {
+                else if(name=="ceq" || name=="clt" || name=="clt.un" || name=="cgt" || name=="cgt.un") {
                     var b=pop(); var a=pop(); recordCompare(a,b,name,site);
-                    push(new EnumSlot { Type="System.Int32" }); continue;
+                    push(new EnumSlot { Type="System.Int32" });
                 }
-                if(name.StartsWith("conv.",StringComparison.Ordinal)) {
-                    var top=pop(); push(top); continue;
-                }
-                if(name.StartsWith("ldc.i4",StringComparison.Ordinal)) {
-                    int val=name=="ldc.i4"?operand:name=="ldc.i4.s"?(sbyte)operand:name=="ldc.i4.m1"?-1:name.Length>7?name[7]-'0':0;
-                    push(EnumSlot.OfConst(val)); continue;
-                }
-                if(name=="ldc.i8") { push(EnumSlot.OfConst(big)); continue; }
-                if(name=="ldnull") { push(EnumSlot.Empty); continue; }
-                if(name=="dup") { var top=pop(); push(top); push(top); continue; }
-                if(name=="ldtoken") {
-                    var handle=(EntityHandle)MetadataTokens.Handle(operand);
-                    push(new EnumSlot { FieldToken=handle.Kind==HandleKind.FieldDefinition?(FieldDefinitionHandle)handle:default(FieldDefinitionHandle) });
-                    continue;
-                }
-                if(name.StartsWith("ldarg",StringComparison.Ordinal) && !name.StartsWith("ldarga",StringComparison.Ordinal)) {
-                    int idx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':operand;
-                    int slot=idx-(instance?1:0);
-                    push(slot>=0 && slot<paramTypes.Length?new EnumSlot { Type=paramTypes[slot], OutParam=outParams[slot] }:EnumSlot.Empty);
-                    continue;
-                }
-                if(name.StartsWith("stloc",StringComparison.Ordinal)) {
-                    int idx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':operand;
-                    var v=pop();
-                    string lt=idx<localTypes.Length?localTypes[idx]:null;
-                    if(lt!=null) recordAll(lt,v.Consts,site);
-                    locals[idx]=new EnumSlot { Type=lt??v.Type, Consts=v.Consts, SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset };
-                    continue;
-                }
-                if(name.StartsWith("ldloc",StringComparison.Ordinal) && !name.StartsWith("ldloca",StringComparison.Ordinal)) {
-                    int idx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':operand;
-                    string lt=idx<localTypes.Length?localTypes[idx]:null;
-                    if(locals.TryGetValue(idx,out var lv)) push(new EnumSlot { Type=lt??lv.Type, Consts=lv.Consts, SwitchType=lv.SwitchType, SwitchOffset=lv.SwitchOffset });
-                    else push(new EnumSlot { Type=lt });
-                    continue;
-                }
-                if(name=="box") {
+                else if(name.StartsWith("conv.",StringComparison.Ordinal)) {
                     var top=pop();
-                    var handle=(EntityHandle)MetadataTokens.Handle(operand);
-                    string bt=handle.Kind==HandleKind.TypeReference?TypeName(md,(TypeReferenceHandle)handle):handle.Kind==HandleKind.TypeDefinition?TypeName(md,(TypeDefinitionHandle)handle):null;
-                    if(bt!=null) recordAll(bt,top.Consts,site);
-                    push(new EnumSlot { Type=bt }); continue;
+                    HashSet<long> converted=null; bool wide=top.Wide;
+                    if(top.Consts!=null) {
+                        converted=new HashSet<long>();
+                        foreach(long v in top.Consts) {
+                            var cv=ConvertConst(name,v,top.Wide);
+                            if(cv==null) { converted=null; break; }
+                            converted.Add(cv.Value.val); wide=cv.Value.wide;
+                        }
+                    }
+                    push(new EnumSlot { Type=top.Type, Consts=converted, Wide=wide });
                 }
-                if(name=="stfld" || name=="stsfld") {
+                else if(name.StartsWith("ldc.i4",StringComparison.Ordinal)) {
+                    int val=name=="ldc.i4"?ins.Operand:name=="ldc.i4.s"?(sbyte)ins.Operand:name=="ldc.i4.m1"?-1:name.Length>7?name[7]-'0':0;
+                    push(EnumSlot.OfConst(val,wide:false));
+                }
+                else if(name=="ldc.i8") push(EnumSlot.OfConst(ins.Big,wide:true));
+                else if(name=="ldnull") push(EnumSlot.Empty);
+                else if(name=="dup") { var top=pop(); push(EnumSlot.Clone(top)); push(EnumSlot.Clone(top)); }
+                else if(name=="ldtoken") {
+                    var handle=(EntityHandle)MetadataTokens.Handle(ins.Operand);
+                    push(new EnumSlot { FieldToken=handle.Kind==HandleKind.FieldDefinition?(FieldDefinitionHandle)handle:default(FieldDefinitionHandle) });
+                }
+                else if(name.StartsWith("ldarg",StringComparison.Ordinal) && !name.StartsWith("ldarga",StringComparison.Ordinal)) {
+                    int aidx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':ins.Operand;
+                    push(args.TryGetValue(aidx,out var av)?EnumSlot.Clone(av):EnumSlot.Empty);
+                }
+                else if(name=="starg" || name=="starg.s") {
+                    int aidx=ins.Operand; int slot=aidx-(instance?1:0);
+                    var v=pop();
+                    string pt=slot>=0 && slot<paramTypes.Length?paramTypes[slot]:null;
+                    if(pt!=null) recordAll(pt,v.Consts,site);
+                    args[aidx]=new EnumSlot { Type=pt??v.Type, Consts=v.Consts==null?null:new HashSet<long>(v.Consts), SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset, OutParam=slot>=0 && slot<outParams.Length && outParams[slot], Wide=v.Wide, FromBitOp=v.FromBitOp };
+                }
+                else if(name.StartsWith("stloc",StringComparison.Ordinal)) {
+                    int lidx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':ins.Operand;
+                    var v=pop();
+                    string lt=lidx<localTypes.Length?localTypes[lidx]:null;
+                    if(lt!=null) recordAll(lt,v.Consts,site);
+                    locals[lidx]=new EnumSlot { Type=lt??v.Type, Consts=v.Consts==null?null:new HashSet<long>(v.Consts), SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset, Wide=v.Wide, FromBitOp=v.FromBitOp };
+                }
+                else if(name.StartsWith("ldloc",StringComparison.Ordinal) && !name.StartsWith("ldloca",StringComparison.Ordinal)) {
+                    int lidx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':ins.Operand;
+                    string lt=lidx<localTypes.Length?localTypes[lidx]:null;
+                    if(locals.TryGetValue(lidx,out var lv)) push(new EnumSlot { Type=lt??lv.Type, Consts=lv.Consts==null?null:new HashSet<long>(lv.Consts), SwitchType=lv.SwitchType, SwitchOffset=lv.SwitchOffset, Wide=lv.Wide, FromBitOp=lv.FromBitOp });
+                    else push(new EnumSlot { Type=lt });
+                }
+                else if(name=="box") {
+                    var top=pop();
+                    string bt=ScopedTypeOf(md,(EntityHandle)MetadataTokens.Handle(ins.Operand));
+                    if(bt!=null) recordAll(bt,top.Consts,site);
+                    push(new EnumSlot { Type=bt });
+                }
+                else if(name=="stfld" || name=="stsfld") {
                     var val=pop();
                     if(name=="stfld") pop();
-                    var handle=(EntityHandle)MetadataTokens.Handle(operand);
-                    string ft=handle.Kind==HandleKind.FieldDefinition?md.GetFieldDefinition((FieldDefinitionHandle)handle).DecodeSignature(Signatures,null)
-                        :handle.Kind==HandleKind.MemberReference?md.GetMemberReference((MemberReferenceHandle)handle).DecodeFieldSignature(Signatures,null):null;
+                    var handle=(EntityHandle)MetadataTokens.Handle(ins.Operand);
+                    string ft=handle.Kind==HandleKind.FieldDefinition?md.GetFieldDefinition((FieldDefinitionHandle)handle).DecodeSignature(ScopedSignatures,null)
+                        :handle.Kind==HandleKind.MemberReference?md.GetMemberReference((MemberReferenceHandle)handle).DecodeFieldSignature(ScopedSignatures,null):null;
                     if(ft!=null) recordAll(ft,val.Consts,site);
-                    continue;
                 }
-                if(name=="ldfld" || name=="ldsfld") {
+                else if(name=="ldfld" || name=="ldsfld") {
                     if(name=="ldfld") pop();
-                    var handle=(EntityHandle)MetadataTokens.Handle(operand);
-                    string ft=handle.Kind==HandleKind.FieldDefinition?md.GetFieldDefinition((FieldDefinitionHandle)handle).DecodeSignature(Signatures,null)
-                        :handle.Kind==HandleKind.MemberReference?md.GetMemberReference((MemberReferenceHandle)handle).DecodeFieldSignature(Signatures,null):null;
-                    push(new EnumSlot { Type=ft }); continue;
+                    var handle=(EntityHandle)MetadataTokens.Handle(ins.Operand);
+                    string ft=handle.Kind==HandleKind.FieldDefinition?md.GetFieldDefinition((FieldDefinitionHandle)handle).DecodeSignature(ScopedSignatures,null)
+                        :handle.Kind==HandleKind.MemberReference?md.GetMemberReference((MemberReferenceHandle)handle).DecodeFieldSignature(ScopedSignatures,null):null;
+                    push(new EnumSlot { Type=ft });
                 }
-                if(name=="newarr") {
+                else if(name=="newarr") {
                     var len=pop();
-                    var handle=(EntityHandle)MetadataTokens.Handle(operand);
-                    string et=handle.Kind==HandleKind.TypeReference?TypeName(md,(TypeReferenceHandle)handle):handle.Kind==HandleKind.TypeDefinition?TypeName(md,(TypeDefinitionHandle)handle):null;
-                    push(new EnumSlot { Type=et!=null?et+"[]":null, Consts=len.Consts }); continue;
+                    string et=ScopedTypeOf(md,(EntityHandle)MetadataTokens.Handle(ins.Operand));
+                    push(new EnumSlot { Type=et!=null?et+"[]":null, Consts=len.Consts });
                 }
-                if(name.StartsWith("stelem",StringComparison.Ordinal)) {
+                else if(name.StartsWith("stelem",StringComparison.Ordinal)) {
                     var val=pop(); pop(); var arr=pop();
                     string et=ArrayElement(arr.Type);
                     if(et!=null) recordAll(et,val.Consts,site);
-                    continue;
                 }
-                if(name.StartsWith("ldelem",StringComparison.Ordinal)) {
-                    pop(); var arr=pop(); push(new EnumSlot { Type=ArrayElement(arr.Type) }); continue;
+                else if(name.StartsWith("ldelem",StringComparison.Ordinal)) {
+                    pop(); var arr=pop(); push(new EnumSlot { Type=ArrayElement(arr.Type) });
                 }
-                if(name=="call" || name=="callvirt" || name=="newobj") {
-                    var target=(EntityHandle)MetadataTokens.Handle(operand);
+                else if(name=="call" || name=="callvirt" || name=="newobj") {
+                    var target=(EntityHandle)MetadataTokens.Handle(ins.Operand);
                     string[] methodArgs=null;
                     if(target.Kind==HandleKind.MethodSpecification) {
                         var spec=md.GetMethodSpecification((MethodSpecificationHandle)target);
-                        methodArgs=spec.DecodeSignature(Signatures,null).ToArray();
+                        methodArgs=spec.DecodeSignature(ScopedSignatures,null).ToArray();
                         target=spec.Method;
                     }
                     MethodSignature<string> msig; string owner=null, mname=null;
                     if(target.Kind==HandleKind.MethodDefinition) {
                         var d=md.GetMethodDefinition((MethodDefinitionHandle)target);
-                        msig=d.DecodeSignature(Signatures,null); owner=TypeName(md,d.GetDeclaringType()); mname=md.GetString(d.Name);
+                        msig=d.DecodeSignature(ScopedSignatures,null); owner=TypeName(md,d.GetDeclaringType()); mname=md.GetString(d.Name);
                     } else if(target.Kind==HandleKind.MemberReference) {
                         var mr=md.GetMemberReference((MemberReferenceHandle)target);
-                        msig=mr.DecodeMethodSignature(Signatures,null); mname=md.GetString(mr.Name);
-                        owner=mr.Parent.Kind==HandleKind.TypeReference?TypeName(md,(TypeReferenceHandle)mr.Parent)
-                            :mr.Parent.Kind==HandleKind.TypeSpecification?md.GetTypeSpecification((TypeSpecificationHandle)mr.Parent).DecodeSignature(Signatures,null):null;
-                    } else { stack.Clear(); push(EnumSlot.Empty); continue; }
+                        msig=mr.DecodeMethodSignature(ScopedSignatures,null); mname=md.GetString(mr.Name);
+                        owner=ScopedTypeOf(md,mr.Parent);
+                    } else { stack.Clear(); push(EnumSlot.Empty); enqueue(ins.NextOffset,stack,locals,args); continue; }
                     var callArgs=new EnumSlot[msig.ParameterTypes.Length];
                     for(int i=callArgs.Length-1;i>=0;i--) callArgs[i]=pop();
                     if(msig.Header.IsInstance && name!="newobj") pop();
                     if(owner=="System.Runtime.CompilerServices.RuntimeHelpers" && mname=="InitializeArray" && callArgs.Length==2 && !callArgs[1].FieldToken.IsNil) {
                         string et=ArrayElement(callArgs[0].Type);
-                        var einfo=client.EnumOf(et);
+                        var (easm,etype)=UnwrapScoped(et);
+                        var einfo=client.EnumOf(easm,etype);
                         if(einfo!=null && callArgs[0].Consts!=null && callArgs[0].Consts.Count==1) {
                             int count=(int)callArgs[0].Consts.First();
                             int rva=md.GetFieldDefinition(callArgs[1].FieldToken).GetRelativeVirtualAddress();
@@ -1103,53 +1366,57 @@ static partial class BindingScan
                                 }
                             }
                         }
-                        continue;
+                    } else {
+                        string[] ownerArgs=null;
+                        if(owner!=null && owner.IndexOf('<') is int lt && lt>=0 && owner.EndsWith(">",StringComparison.Ordinal))
+                            ownerArgs=SplitGenericArgs(owner.Substring(lt+1,owner.Length-lt-2));
+                        for(int i=0;i<callArgs.Length;i++)
+                            recordAll(SubstituteGeneric(msig.ParameterTypes[i],ownerArgs,methodArgs),callArgs[i].Consts,site);
+                        if(name=="newobj") push(new EnumSlot { Type=owner });
+                        else if(msig.ReturnType!="System.Void") push(new EnumSlot { Type=SubstituteGeneric(msig.ReturnType,ownerArgs,methodArgs) });
                     }
-                    string[] ownerArgs=null;
-                    if(owner!=null && owner.IndexOf('<') is int lt && lt>=0 && owner.EndsWith(">",StringComparison.Ordinal))
-                        ownerArgs=SplitGenericArgs(owner.Substring(lt+1,owner.Length-lt-2));
-                    for(int i=0;i<callArgs.Length;i++)
-                        recordAll(SubstituteGeneric(msig.ParameterTypes[i],ownerArgs,methodArgs),callArgs[i].Consts,site);
-                    if(name=="newobj") push(new EnumSlot { Type=owner });
-                    else if(msig.ReturnType!="System.Void") push(new EnumSlot { Type=SubstituteGeneric(msig.ReturnType,ownerArgs,methodArgs) });
+                }
+                else if(name=="ret") {
+                    if(sig.ReturnType!="System.Void" && stack.Count>0) { var v=pop(); recordAll(sig.ReturnType,v.Consts,site); }
                     continue;
                 }
-                if(name=="ret") {
-                    if(sig.ReturnType!="System.Void" && stack.Count>0) { var v=pop(); recordAll(sig.ReturnType,v.Consts,site); }
-                    stack.Clear(); stopped=true; continue;
-                }
-                if(name=="stind.i4" || name=="stind.i2" || name=="stind.i1" || name=="stind.i8") {
+                else if(name=="stind.i4" || name=="stind.i2" || name=="stind.i1" || name=="stind.i8") {
                     var val=pop(); var addr=pop();
                     if(addr.Type!=null && addr.Type.EndsWith("&",StringComparison.Ordinal) && val.Consts!=null) {
                         string target=addr.Type.Substring(0,addr.Type.Length-1);
-                        foreach(long v in val.Consts) if(!(addr.OutParam && v==0)) record(target,v,site);
+                        foreach(long v in val.Consts) {
+                            if(addr.OutParam && v==0 && skipOutZero!=null && skipOutZero.Contains(site)) { scan.UsedSkipOutZero.Add(site); continue; }
+                            record(target,v,site);
+                        }
                     }
-                    continue;
                 }
-                if(name=="ldind.i4" || name=="ldind.i2" || name=="ldind.i1" || name=="ldind.i8") {
+                else if(name=="ldind.i4" || name=="ldind.i2" || name=="ldind.i1" || name=="ldind.i8") {
                     var addr=pop();
                     push(new EnumSlot { Type=addr.Type!=null && addr.Type.EndsWith("&",StringComparison.Ordinal)?addr.Type.Substring(0,addr.Type.Length-1):null });
-                    continue;
                 }
-                for(int i=0;i<EnumPops(op.StackBehaviourPop);i++) pop();
-                for(int i=0;i<EnumPushes(op.StackBehaviourPush);i++) push(EnumSlot.Empty);
+                else {
+                    for(int i=0;i<EnumPops(op.StackBehaviourPop);i++) pop();
+                    for(int i=0;i<EnumPushes(op.StackBehaviourPush);i++) push(EnumSlot.Empty);
+                }
+                enqueue(ins.NextOffset,stack,locals,args);
             }
         }
     }
+    static int PopCountBits(ulong v) { int n=0; while(v!=0) { v&=v-1; n++; } return n; }
 
-    public static Scan Read(string dll,Client client,HashSet<string> skip=null) {
+    public static Scan Read(string dll,Client client,HashSet<string> skip=null,Extra extra=null) {
         var scan=new Scan();
         using(var pe=new PEReader(File.OpenRead(dll))) {
             var md=pe.GetMetadataReader();
             Compiled(md,scan);
             new Interpreter(pe,md,scan,client,skip??new HashSet<string>(StringComparer.Ordinal)).Run();
-            ScanEnumValues(pe,md,scan,client);
+            ScanEnumValues(pe,md,scan,client,extra);
             var live=Reach(pe,md);
             if(live!=null) {
                 var reached=new Scan();
                 Compiled(md,reached,live.Refs);
                 new Interpreter(pe,md,reached,client,skip??new HashSet<string>(StringComparer.Ordinal)).Run(live.Methods,live.Named);
-                ScanEnumValues(pe,md,reached,client,live.Methods);
+                ScanEnumValues(pe,md,reached,client,extra,live.Methods);
                 scan.LiveNames=live.Named; scan.UnreadLookups=live.UnreadLookups;
                 scan.LiveRows=reached.Rows;
                 scan.DeadSites=new SortedSet<string>(scan.Unresolved.Except(reached.Unresolved),StringComparer.Ordinal);
@@ -1172,7 +1439,15 @@ static partial class BindingScan
     // plugin/client-bindings.extra.txt. "row <kind> <type> <member> <signature> # why": a target a site reaches that the IL does not show.
     // "site <site> # why": an unresolved site, written as the scan prints it, that its rows above cover. A stale line fails, so the list cannot rot.
     // "skip <Class.Method> # why": this code tolerates a missing target, a diagnostic or cosmetic read, so a retail patch must not block every player over it. No rows come from it.
-    public sealed class Extra { public List<string> Rows=new List<string>(); public HashSet<string> Sites=new HashSet<string>(StringComparer.Ordinal); public HashSet<string> Skips=new HashSet<string>(StringComparer.Ordinal); public List<string> Problems=new List<string>(); }
+    public sealed class Extra {
+        public List<string> Rows=new List<string>();
+        public HashSet<string> Sites=new HashSet<string>(StringComparer.Ordinal);
+        public HashSet<string> Skips=new HashSet<string>(StringComparer.Ordinal);
+        public Dictionary<(string type,string value),string> Aliases=new Dictionary<(string,string),string>();
+        public HashSet<(string type,string value)> SkippedEnums=new HashSet<(string,string)>();
+        public HashSet<string> SkipOutZero=new HashSet<string>(StringComparer.Ordinal);
+        public List<string> Problems=new List<string>();
+    }
     public static Extra ReadExtra(string file,Client client) {
         var extra=new Extra();
         if(!File.Exists(file)) return extra;
@@ -1183,6 +1458,17 @@ static partial class BindingScan
             if(hash<0) { extra.Problems.Add("extra line without a reason: "+line); continue; }
             string body=line.Substring(0,hash).Trim();
             if(body.StartsWith("site ",StringComparison.Ordinal)) extra.Sites.Add(body.Substring(5).Replace(" | ","\t"));
+            else if(body.StartsWith("skip-enum ",StringComparison.Ordinal)) {
+                string[] p=body.Substring(10).Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
+                if(p.Length!=2 || !ClientBindings.ValidEnumValue(p[1])) { extra.Problems.Add("bad skip-enum line: "+line); continue; }
+                extra.SkippedEnums.Add((p[0],p[1]));
+            }
+            else if(body.StartsWith("skip-out-zero ",StringComparison.Ordinal)) extra.SkipOutZero.Add(body.Substring(14).Trim());
+            else if(body.StartsWith("alias ",StringComparison.Ordinal)) {
+                string[] p=body.Substring(6).Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
+                if(p.Length!=3 || !ClientBindings.ValidEnumValue(p[1])) { extra.Problems.Add("bad alias line: "+line); continue; }
+                extra.Aliases[(p[0],p[1])]=p[2];
+            }
             else if(body.StartsWith("skip ",StringComparison.Ordinal)) extra.Skips.Add(body.Substring(5).Trim());
             else if(body.StartsWith("row ",StringComparison.Ordinal)) {
                 string[] p=body.Substring(4).Split(new[]{' '},4,StringSplitOptions.RemoveEmptyEntries);
@@ -1210,10 +1496,12 @@ static partial class BindingScan
         outcome.Failures.AddRange(extra.Problems);
         var unresolved=new SortedSet<string>(StringComparer.Ordinal); var runtimeOnly=new HashSet<string>(StringComparer.Ordinal);
         var skipped=new HashSet<string>(StringComparer.Ordinal);
+        var usedAliases=new HashSet<(string,string)>(); var usedSkippedEnums=new HashSet<(string,string)>(); var usedSkipOutZero=new HashSet<string>(StringComparer.Ordinal);
         var deadRows=new SortedSet<string>(StringComparer.Ordinal); var liveRows=new HashSet<string>(StringComparer.Ordinal); var deadSites=new SortedSet<string>(StringComparer.Ordinal);
         var sources=new Dictionary<string,SortedSet<string>>(StringComparer.Ordinal); HashSet<string> names=null; var unreadLookups=new SortedSet<string>(StringComparer.Ordinal);
         foreach(string plugin in plugins) {
-            var scan=Read(plugin,client,extra.Skips);
+            var scan=Read(plugin,client,extra.Skips,extra);
+            usedAliases.UnionWith(scan.UsedAliases); usedSkippedEnums.UnionWith(scan.UsedSkippedEnums); usedSkipOutZero.UnionWith(scan.UsedSkipOutZero);
             foreach(var source in scan.Sources) { if(!sources.TryGetValue(source.Key,out var known)) sources[source.Key]=known=new SortedSet<string>(StringComparer.Ordinal); known.UnionWith(source.Value); }
             if(scan.LiveRows!=null) { names=names??new HashSet<string>(StringComparer.Ordinal); names.UnionWith(scan.LiveNames); unreadLookups.UnionWith(scan.UnreadLookups); deadRows.UnionWith(scan.Rows); liveRows.UnionWith(scan.LiveRows); deadSites.UnionWith(scan.DeadSites); outcome.DeadMethods.UnionWith(scan.DeadMethods); outcome.LiveMethods.UnionWith(scan.LiveMethods); }
             outcome.Failures.AddRange(scan.BodyFailures.Where(f=>!outcome.Failures.Contains(f))); outcome.Rows.UnionWith(scan.Rows); unresolved.UnionWith(scan.Unresolved); runtimeOnly.UnionWith(scan.RuntimeOnly); skipped.UnionWith(scan.Skipped); }
@@ -1230,6 +1518,9 @@ static partial class BindingScan
         if(names!=null) foreach(string row in extra.Rows.SelectMany(ClientBindings.Alternatives)) { string[] p=row.Split('\t'); if(p[0]!="T" && p[0]!="V" && p[3]!=".ctor" && !identifiers.Contains(p[3])) outcome.Failures.Add("plugin/client-bindings.extra.txt has a row no string in live code names, so V1 would block a player over it: "+row.Replace('\t',' ')); }
         foreach(string site in deadSites) outcome.Failures.Add("only code the plugin cannot reach has this binding site"+DeadFix+site.Replace("\t"," | "));
         foreach(string stale in extra.Skips.Where(s=>!skipped.Contains(s))) outcome.Failures.Add("stale skip in plugin/client-bindings.extra.txt: "+stale);
+        foreach(var stale in extra.Aliases.Keys.Where(k=>!usedAliases.Contains(k))) outcome.Failures.Add("stale alias in plugin/client-bindings.extra.txt: "+stale.type+" "+stale.value);
+        foreach(var stale in extra.SkippedEnums.Where(k=>!usedSkippedEnums.Contains(k))) outcome.Failures.Add("stale skip-enum in plugin/client-bindings.extra.txt: "+stale.type+" "+stale.value);
+        foreach(string stale in extra.SkipOutZero.Where(s=>!usedSkipOutZero.Contains(s))) outcome.Failures.Add("stale skip-out-zero in plugin/client-bindings.extra.txt: "+stale);
         foreach(string site in unresolved) if(!extra.Sites.Contains(site)) outcome.Failures.Add("binding site not covered, add it to plugin/client-bindings.extra.txt with what it reaches: "+site.Replace("\t"," | "));
         foreach(string stale in extra.Sites) if(!unresolved.Contains(stale)) outcome.Failures.Add("stale site in plugin/client-bindings.extra.txt: "+stale.Replace("\t"," | "));
         foreach(string row in outcome.Rows.Where(r=>!runtimeOnly.Contains(r))) { string problem=client.Problem(row); if(problem!=null) outcome.Failures.Add(problem+"   ("+row.Replace('\t',' ')+")"); }

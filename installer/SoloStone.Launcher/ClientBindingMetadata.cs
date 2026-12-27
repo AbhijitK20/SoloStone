@@ -78,6 +78,14 @@ static partial class BindingScan
             modules.Clear();
         }
         public bool HasAssembly(string name) => modules.Any(m=>string.Equals(m.assembly,name,StringComparison.OrdinalIgnoreCase));
+        internal (string assembly,MetadataReader md,TypeDefinitionHandle def)? FindType(string assembly,string type) {
+            if(type==null) return null;
+            if(!string.IsNullOrEmpty(assembly) && assembly!="*") {
+                if(!declared.TryGetValue((assembly,type),out var handle)) return null;
+                return (assembly,modules.First(m=>m.assembly==assembly).md,handle);
+            }
+            return types.TryGetValue(type,out var found)?found:((string,MetadataReader,TypeDefinitionHandle)?)null;
+        }
         // Null: present. Otherwise why not. Mirrors ClientBindings.Missing.
         public string Problem(string row) {
             var alternatives=ClientBindings.Alternatives(row).Select(option=>option.Split('\t')).ToArray();

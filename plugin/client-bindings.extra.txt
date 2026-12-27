@@ -793,3 +793,8 @@ row V PegasusUtil.DraftRemovePremiumsResponse+PacketID ID 355 # NativeArena pack
 row V PegasusUtil.DraftRetired+PacketID ID 247 # NativeArena packet id constant cast to int
 row V PegasusUtil.DraftRewardsAcked+PacketID ID 288 # NativeArena packet id constant cast to int
 row V PegasusUtil.SaveArenaDeckResponse+PacketID ID 716 # NativeArena packet id constant cast to int
+
+# Explicit enum aliases and intentional raw sentinel/default values (#853 review)
+alias UnityEngine.CameraClearFlags 2 SolidColor # NativeShopTileArt.Draw sets CameraClearFlags.SolidColor (shares value 2 with Color)
+skip-enum GameSaveKeyId 0 # NativeRunModes.IgnoresKey checks (int)key == 0 (no save key sentinel, not a named enum member)
+skip-enum ScreenCategory 0 # NativeTouchUiOption.Initialize sets local previousScreen = default before reading PlatformSettings.s_screen

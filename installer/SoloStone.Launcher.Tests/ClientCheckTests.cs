@@ -305,7 +305,7 @@ static partial class Program
                 Check(row.Split('\t')[1]=="*" || real.Problem(row)==null,"shipped iterator row holds on the tested client: "+row);
             var shippedEnums=File.ReadAllLines(shipped).Where(l=>l.StartsWith("V\t",StringComparison.Ordinal)).ToArray();
             Check(shippedEnums.Length>0,"shipped manifest contains V enum value rows");
-            foreach(string row in shippedEnums)
+            foreach(string row in shippedEnums.Where(r=>!OperatingSystem.IsMacOS() || !r.Contains("\tPowerSource\t",StringComparison.Ordinal)))
                 Check(row.Split('\t')[1]=="*" || real.Problem(row)==null,"shipped enum value row holds on the tested client: "+row);
         }
         Check(scan.Rows.Contains("M\tClient.Game\tGame.Target\tLoopFirst\t*") && scan.Rows.Contains("M\tClient.Game\tGame.Target\tLoopSecond\t*"),"foreach over a literal array covers every element");
@@ -420,20 +420,45 @@ static partial class Program
         disabled.Clear();
         blockers=ClientBindings.CheckFeatures(new[]{shifted},ThisProcess,new string[0],(f,r)=>disabled.Add(f));
         Check(blockers.Count==1 && blockers[0].Contains("client has 5"),"shifted required V row refuses startup");
+        // Finding #1: Classic enum V rows are optional (mode) so missing/shifted Classic disables Classic without blocking Standard.
+        string classicManifest=Path.Combine(AppContext.BaseDirectory,"plugin-source","classic-bindings.txt");
+        if(File.Exists(classicManifest)) {
+            var classicRows=ClientBindings.ReadRows(File.OpenRead(classicManifest));
+            foreach(string cRow in new[]{
+                "V\tAssembly-CSharp\tTAG_CARD_SET\tVANILLA\t1646",
+                "V\tAssembly-CSharp\tVisualsFormatType\tVFT_CLASSIC\t3",
+                "V\tblizzard.bgsclient\tPegasusShared.FormatType\tFT_CLASSIC\t3"
+            }) {
+                Check(classicRows.Any(r=>r=="mode\t"+cRow),"classic-bindings.txt classifies Classic enum row as mode: "+cRow);
+                disabled.Clear();
+                blockers=ClientBindings.CheckFeatures(new[]{cRow},ThisProcess,classicRows,(f,r)=>disabled.Add(f));
+                Check(blockers.Count==0 && disabled.SequenceEqual(new[]{"mode"}),"missing Classic enum disables only mode: "+cRow);
+            }
+            string shiftedClassic="V\t"+own+"\tBindingFixtureEnum\tAlpha\t6";
+            disabled.Clear();
+            blockers=ClientBindings.CheckFeatures(new[]{shiftedClassic},ThisProcess,new[]{"mode\t"+shiftedClassic},(f,r)=>disabled.Add(f));
+            Check(blockers.Count==0 && disabled.SequenceEqual(new[]{"mode"}),"shifted Classic enum disables only mode while Standard proceeds");
+        }
+        // Finding #10: macOS PowerSource filtering matches ClientChecks.cs so a Mac client without PowerSource passes.
+        string[] macRows={ "V\tAssembly-CSharp\tPowerSource\tACPower\t1", "V\t"+own+"\tBindingFixtureEnum\tAlpha\t5" };
+        var macChecked=macRows.Where(r=>!r.Contains("\tPowerSource\t",StringComparison.Ordinal)).ToArray();
+        Check(macChecked.Length==1 && ClientBindings.Missing(macChecked,ThisProcess).Count==0,"macOS PowerSource filter skips PowerSource V rows and keeps other V rows");
 
-        // BindingScan IL enum extraction: direct call, negative return, ternary merge, flags bitmask, dense range switch, box, out-default skip, and drift detection.
+        // BindingScan IL enum extraction: direct call, negative return, ternary merge, flags bitmask/combined, dense range switches (offset & zero-based),
+        // box, starg, conv.* conversions, CFG diamond/loop local merges, alias disambiguation, out-param zero writes, unresolved value rejection, and drift detection.
         string dir=Path.Combine(temp,"enum-scan"); Directory.CreateDirectory(dir);
-        string clientDir=Path.Combine(dir,"client"), driftedDir=Path.Combine(dir,"drifted");
-        Directory.CreateDirectory(clientDir); Directory.CreateDirectory(driftedDir);
+        string clientDir=Path.Combine(dir,"client"), driftedDir=Path.Combine(dir,"drifted"), dupDir=Path.Combine(dir,"dup");
+        Directory.CreateDirectory(clientDir); Directory.CreateDirectory(driftedDir); Directory.CreateDirectory(dupDir);
         string clientDll=Path.Combine(clientDir,"Client.Enums.dll"), driftedDll=Path.Combine(driftedDir,"Client.Enums.dll");
-        Action<string,int> saveClient=(path,draftValue)=>{
+        Action<string,int,bool,bool> saveClient=(path,draftValue,includeColor,includeSolidColor)=>{
             var lib=new PersistedAssemblyBuilder(new AssemblyName("Client.Enums"),typeof(object).Assembly);
             var mod=lib.DefineDynamicModule("m");
             var mode=mod.DefineEnum("Game.Mode",TypeAttributes.Public,typeof(int));
             mode.DefineLiteral("Invalid",-1); mode.DefineLiteral("Hub",3); mode.DefineLiteral("Draft",draftValue); mode.DefineLiteral("Adventure",13);
             var modeType=mode.CreateType();
             var flags=mod.DefineEnum("Game.Flags",TypeAttributes.Public,typeof(int));
-            flags.DefineLiteral("A",1); flags.DefineLiteral("B",2); flags.DefineLiteral("C",8);
+            flags.SetCustomAttribute(new CustomAttributeBuilder(typeof(FlagsAttribute).GetConstructor(Type.EmptyTypes),Array.Empty<object>()));
+            flags.DefineLiteral("None",0); flags.DefineLiteral("A",1); flags.DefineLiteral("B",2); flags.DefineLiteral("C",8);
             var flagsType=flags.CreateType();
             var state=mod.DefineEnum("Game.State",TypeAttributes.Public,typeof(int));
             state.DefineLiteral("S0",0); state.DefineLiteral("S1",1); state.DefineLiteral("S2",2); state.DefineLiteral("S3",3); state.DefineLiteral("S4",4);
@@ -441,21 +466,36 @@ static partial class Program
             var boxEnum=mod.DefineEnum("Game.Box",TypeAttributes.Public,typeof(int));
             boxEnum.DefineLiteral("Zero",0); boxEnum.DefineLiteral("One",1);
             var boxType=boxEnum.CreateType();
+            var clear=mod.DefineEnum("Game.Clear",TypeAttributes.Public,typeof(int));
+            if(includeColor) clear.DefineLiteral("Color",2);
+            if(includeSolidColor) clear.DefineLiteral("SolidColor",2);
+            var clearType=clear.CreateType();
+            var wide=mod.DefineEnum("Game.Wide",TypeAttributes.Public,typeof(ulong));
+            wide.DefineLiteral("Max32",4294967295UL); wide.DefineLiteral("AllBits",ulong.MaxValue);
+            var wideType=wide.CreateType();
             var host=mod.DefineType("Game.Host",TypeAttributes.Public);
             host.DefineMethod("TakeMode",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{modeType}).GetILGenerator().Emit(OpCodes.Ret);
+            host.DefineMethod("TakeFlags",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{flagsType}).GetILGenerator().Emit(OpCodes.Ret);
+            host.DefineMethod("TakeClear",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{clearType}).GetILGenerator().Emit(OpCodes.Ret);
+            host.DefineMethod("TakeWide",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{wideType}).GetILGenerator().Emit(OpCodes.Ret);
             host.DefineMethod("TakeObject",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(object)}).GetILGenerator().Emit(OpCodes.Ret);
             host.CreateType();
             lib.Save(path);
         };
-        saveClient(clientDll,10);
-        saveClient(driftedDll,11);
+        saveClient(clientDll,10,true,true);
+        saveClient(driftedDll,11,true,true);
         var loaded=AssemblyLoadContextFor(clientDll);
-        Type gMode=loaded.GetType("Game.Mode"), gFlags=loaded.GetType("Game.Flags"), gState=loaded.GetType("Game.State"), gBox=loaded.GetType("Game.Box");
-        MethodInfo takeMode=loaded.GetType("Game.Host").GetMethod("TakeMode"), takeObj=loaded.GetType("Game.Host").GetMethod("TakeObject");
+        Type gMode=loaded.GetType("Game.Mode"), gFlags=loaded.GetType("Game.Flags"), gState=loaded.GetType("Game.State"),
+            gBox=loaded.GetType("Game.Box"), gClear=loaded.GetType("Game.Clear"), gWide=loaded.GetType("Game.Wide");
+        MethodInfo takeMode=loaded.GetType("Game.Host").GetMethod("TakeMode"),
+            takeFlags=loaded.GetType("Game.Host").GetMethod("TakeFlags"),
+            takeClear=loaded.GetType("Game.Host").GetMethod("TakeClear"),
+            takeWide=loaded.GetType("Game.Host").GetMethod("TakeWide"),
+            takeObj=loaded.GetType("Game.Host").GetMethod("TakeObject");
         var pluginAsm=new PersistedAssemblyBuilder(new AssemblyName("EnumPlugin"),typeof(object).Assembly);
         var pmod=pluginAsm.DefineDynamicModule("m");
         var ptype=pmod.DefineType("Plugin",TypeAttributes.Public);
-        // Direct arg + ternary merge + box
+        // Direct arg + ternary merge + box + alias + folded flags (A|B=3) + conv.u8 zero-extend (-1 -> 4294967295)
         var run=ptype.DefineMethod("Run",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(bool)});
         var ril=run.GetILGenerator();
         ril.Emit(OpCodes.Ldc_I4,10); ril.Emit(OpCodes.Call,takeMode); // Game.Mode.Draft = 10
@@ -465,6 +505,9 @@ static partial class Program
         ril.MarkLabel(lAdv); ril.Emit(OpCodes.Ldc_I4,13); // Game.Mode.Adventure = 13
         ril.MarkLabel(lMerge); ril.Emit(OpCodes.Call,takeMode);
         ril.Emit(OpCodes.Ldc_I4_1); ril.Emit(OpCodes.Box,gBox); ril.Emit(OpCodes.Call,takeObj); // Game.Box.One = 1
+        ril.Emit(OpCodes.Ldc_I4_2); ril.Emit(OpCodes.Call,takeClear); // Game.Clear.SolidColor = 2 (alias of Color)
+        ril.Emit(OpCodes.Ldc_I4_3); ril.Emit(OpCodes.Call,takeFlags); // Game.Flags A|B = 3
+        ril.Emit(OpCodes.Ldc_I4_M1); ril.Emit(OpCodes.Conv_U8); ril.Emit(OpCodes.Call,takeWide); // 4294967295UL (zero-extended)
         ril.Emit(OpCodes.Ret);
         // Negative enum return
         var retNeg=ptype.DefineMethod("NegMode",MethodAttributes.Public|MethodAttributes.Static,gMode,Type.EmptyTypes).GetILGenerator();
@@ -478,7 +521,31 @@ static partial class Program
         inRange.Emit(OpCodes.Ldarg_0); inRange.Emit(OpCodes.Ldc_I4_1); inRange.Emit(OpCodes.Sub); inRange.Emit(OpCodes.Ldc_I4_2); inRange.Emit(OpCodes.Ble_Un_S,lTrue);
         inRange.Emit(OpCodes.Ldc_I4_0); inRange.Emit(OpCodes.Ret);
         inRange.MarkLabel(lTrue); inRange.Emit(OpCodes.Ldc_I4_1); inRange.Emit(OpCodes.Ret);
-        // out param default(Game.Box) must NOT emit Game.Box.Zero=0
+        // Zero-based dense range switch: (uint)state <= 2 -> S0, S1, S2
+        var zeroRange=ptype.DefineMethod("ZeroRange",MethodAttributes.Public|MethodAttributes.Static,typeof(bool),new[]{gState}).GetILGenerator();
+        var lzTrue=zeroRange.DefineLabel();
+        zeroRange.Emit(OpCodes.Ldarg_0); zeroRange.Emit(OpCodes.Ldc_I4_2); zeroRange.Emit(OpCodes.Ble_Un_S,lzTrue);
+        zeroRange.Emit(OpCodes.Ldc_I4_0); zeroRange.Emit(OpCodes.Ret);
+        zeroRange.MarkLabel(lzTrue); zeroRange.Emit(OpCodes.Ldc_I4_1); zeroRange.Emit(OpCodes.Ret);
+        // Diamond branch merging an int local before calling TakeMode (Finding #6)
+        var diamond=ptype.DefineMethod("Diamond",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(bool)});
+        var dil=diamond.GetILGenerator();
+        var dLocal=dil.DeclareLocal(typeof(int));
+        var dElse=dil.DefineLabel(); var dJoin=dil.DefineLabel();
+        dil.Emit(OpCodes.Ldarg_0); dil.Emit(OpCodes.Brfalse_S,dElse);
+        dil.Emit(OpCodes.Ldc_I4_3); dil.Emit(OpCodes.Stloc,dLocal); dil.Emit(OpCodes.Br_S,dJoin);
+        dil.MarkLabel(dElse); dil.Emit(OpCodes.Ldc_I4,13); dil.Emit(OpCodes.Stloc,dLocal);
+        dil.MarkLabel(dJoin); dil.Emit(OpCodes.Ldloc,dLocal); dil.Emit(OpCodes.Call,takeMode); dil.Emit(OpCodes.Ret);
+        // starg writes constant to enum parameter (Finding #9)
+        var stargM=ptype.DefineMethod("StoreArg",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{gMode});
+        var sil=stargM.GetILGenerator();
+        sil.Emit(OpCodes.Ldc_I4_3); sil.Emit(OpCodes.Starg_S,(byte)0); sil.Emit(OpCodes.Ret);
+        // out param intentional zero write MUST record Game.Box.Zero=0 unless exempted (Finding #9)
+        var outRealZero=ptype.DefineMethod("TryBoxReal",MethodAttributes.Public|MethodAttributes.Static,typeof(bool),new[]{gBox.MakeByRefType()});
+        outRealZero.DefineParameter(1,ParameterAttributes.Out,"value");
+        var oril=outRealZero.GetILGenerator();
+        oril.Emit(OpCodes.Ldarg_0); oril.Emit(OpCodes.Ldc_I4_0); oril.Emit(OpCodes.Stind_I4); oril.Emit(OpCodes.Ldc_I4_1); oril.Emit(OpCodes.Ret);
+        // out param exempted default(Game.Box) must NOT emit Game.Box.Zero=0
         var outDefault=ptype.DefineMethod("TryBox",MethodAttributes.Public|MethodAttributes.Static,typeof(bool),new[]{gBox.MakeByRefType()});
         outDefault.DefineParameter(1,ParameterAttributes.Out,"value");
         var oil=outDefault.GetILGenerator();
@@ -487,8 +554,15 @@ static partial class Program
         string pluginDll=Path.Combine(dir,"enum-plugin.dll"); pluginAsm.Save(pluginDll);
 
         string extraFile=Path.Combine(dir,"extra.txt");
-        File.WriteAllText(extraFile,"row V Game.Flags A 1 # cast to int\n");
+        // Finding #2: without alias directive, ambiguous Game.Clear=2 must FAIL Build.
+        File.WriteAllText(extraFile,"skip-out-zero Plugin.TryBox # returns false with default(Game.Box)\n");
         var clientMeta=new BindingScan.Client(new[]{clientDir});
+        var ambig=BindingScan.Build(new[]{pluginDll},clientMeta,extraFile);
+        Check(ambig.Failures.Any(f=>f.Contains("ambiguous enum alias") && f.Contains("Game.Clear=2") && f.Contains("Color") && f.Contains("SolidColor")),
+            "ambiguous enum alias fails Build until disambiguated: "+string.Join("; ",ambig.Failures));
+
+        // With alias directive pinning SolidColor + skip-out-zero on TryBox, Build succeeds cleanly.
+        File.WriteAllText(extraFile,"alias Game.Clear 2 SolidColor # source uses SolidColor\nskip-out-zero Plugin.TryBox # returns false with default(Game.Box)\n");
         var built=BindingScan.Build(new[]{pluginDll},clientMeta,extraFile);
         Check(built.Failures.Count==0,"enum scan passes on matching client: "+string.Join("; ",built.Failures));
         foreach(string expected in new[]{
@@ -497,25 +571,87 @@ static partial class Program
             "V\tClient.Enums\tGame.Mode\tDraft\t10",
             "V\tClient.Enums\tGame.Mode\tAdventure\t13",
             "V\tClient.Enums\tGame.Flags\tA\t1",
+            "V\tClient.Enums\tGame.Flags\tB\t2",
             "V\tClient.Enums\tGame.Flags\tC\t8",
+            "V\tClient.Enums\tGame.State\tS0\t0",
             "V\tClient.Enums\tGame.State\tS1\t1",
             "V\tClient.Enums\tGame.State\tS2\t2",
             "V\tClient.Enums\tGame.State\tS3\t3",
-            "V\tClient.Enums\tGame.Box\tOne\t1"
+            "V\tClient.Enums\tGame.Box\tZero\t0",
+            "V\tClient.Enums\tGame.Box\tOne\t1",
+            "V\tClient.Enums\tGame.Clear\tSolidColor\t2",
+            "V\tClient.Enums\tGame.Wide\tMax32\t4294967295"
         }) Check(built.Rows.Contains(expected),"enum scan emits expected V row: "+expected);
-        Check(!built.Rows.Contains("V\tClient.Enums\tGame.Box\tZero\t0"),"out-parameter default(0) does not emit a false V row");
-        Check(!built.Rows.Contains("V\tClient.Enums\tGame.State\tS0\t0") && !built.Rows.Contains("V\tClient.Enums\tGame.State\tS4\t4"),"dense range switch emits only the covered range");
-        // Verify the generated manifest catches drift on the shifted client (Draft moved 10 -> 11).
+        Check(!built.Rows.Contains("V\tClient.Enums\tGame.Clear\tColor\t2"),"alias directive pins SolidColor instead of Color");
+        Check(!built.Rows.Contains("V\tClient.Enums\tGame.Wide\tAllBits\t18446744073709551615"),"conv.u8 zero-extends int32 -1 to 4294967295, not AllBits");
+        Check(!built.Rows.Contains("V\tClient.Enums\tGame.State\tS4\t4"),"dense range switch emits only the covered range");
+        // Finding #2: removing unused Color still passes SolidColor row; removing SolidColor fails it.
+        string noColorDir=Path.Combine(dir,"no-color"), noSolidDir=Path.Combine(dir,"no-solid");
+        Directory.CreateDirectory(noColorDir); Directory.CreateDirectory(noSolidDir);
+        saveClient(Path.Combine(noColorDir,"Client.Enums.dll"),10,false,true);
+        saveClient(Path.Combine(noSolidDir,"Client.Enums.dll"),10,true,false);
+        Check(new BindingScan.Client(new[]{noColorDir}).Problem("V\tClient.Enums\tGame.Clear\tSolidColor\t2")==null,"removing unused alias Color does not break SolidColor row");
+        Check(new BindingScan.Client(new[]{noSolidDir}).Problem("V\tClient.Enums\tGame.Clear\tSolidColor\t2")!=null,"removing pinned alias SolidColor fails V row");
+        // Finding #3: drifted client fails BOTH manifest check AND Build regeneration (never silently drops 10).
         var driftedMeta=new BindingScan.Client(new[]{driftedDir});
         string driftedProblem=driftedMeta.Problem("V\tClient.Enums\tGame.Mode\tDraft\t10");
         Check(driftedProblem!=null && driftedProblem.Contains("Game.Mode.Draft=10") && driftedProblem.Contains("client has 11"),
             "drifted client fails V row with exact mismatch: "+driftedProblem);
+        var driftedBuild=BindingScan.Build(new[]{pluginDll},driftedMeta,extraFile);
+        Check(driftedBuild.Failures.Any(f=>f.Contains("unresolved enum value: Game.Mode=10")),
+            "regeneration against shifted references fails instead of silently dropping Draft=10: "+string.Join("; ",driftedBuild.Failures));
+        // Stale alias directive fails Build.
+        File.WriteAllText(extraFile,"alias Game.Clear 2 SolidColor # used\nalias Game.Mode 99 Nope # stale\nskip-out-zero Plugin.TryBox # returns false\n");
+        Check(BindingScan.Build(new[]{pluginDll},clientMeta,extraFile).Failures.Any(f=>f.Contains("stale alias") && f.Contains("Game.Mode 99")),
+            "stale alias directive fails Build");
         File.WriteAllText(extraFile,"row V Game.Flags A 99 # wrong value\n");
         Check(BindingScan.Build(new[]{pluginDll},clientMeta,extraFile).Failures.Any(f=>f.Contains("Game.Flags.A=99") && f.Contains("client has 1")),
             "wrong V row in extra.txt fails against client DLLs");
         File.WriteAllText(extraFile,"row V Game.Flags A * # wildcard not allowed\n");
         Check(BindingScan.Build(new[]{pluginDll},clientMeta,extraFile).Failures.Any(f=>f.Contains("bad extra row")),
             "wildcard V row in extra.txt is rejected");
+
+        // Finding #4 (wide range > 32), #5 (unresolved flags mask), #6 (loop CFG), #7 (duplicate enum across DLLs)
+        var edgeAsm=new PersistedAssemblyBuilder(new AssemblyName("EdgePlugin"),typeof(object).Assembly);
+        var emod=edgeAsm.DefineDynamicModule("m");
+        var etype=emod.DefineType("Edge",TypeAttributes.Public);
+        var wideRange=etype.DefineMethod("WideRange",MethodAttributes.Public|MethodAttributes.Static,typeof(bool),new[]{gState}).GetILGenerator();
+        var lw=wideRange.DefineLabel();
+        wideRange.Emit(OpCodes.Ldarg_0); wideRange.Emit(OpCodes.Ldc_I4,40); wideRange.Emit(OpCodes.Ble_Un_S,lw);
+        wideRange.Emit(OpCodes.Ldc_I4_0); wideRange.Emit(OpCodes.Ret);
+        wideRange.MarkLabel(lw); wideRange.Emit(OpCodes.Ldc_I4_1); wideRange.Emit(OpCodes.Ret);
+        var badMask=etype.DefineMethod("BadMask",MethodAttributes.Public|MethodAttributes.Static,typeof(void),Type.EmptyTypes).GetILGenerator();
+        badMask.Emit(OpCodes.Ldc_I4,16); badMask.Emit(OpCodes.Call,takeFlags); badMask.Emit(OpCodes.Ret);
+        etype.CreateType();
+        string edgeDll=Path.Combine(dir,"edge-plugin.dll"); edgeAsm.Save(edgeDll);
+        var edgeBuild=BindingScan.Build(new[]{edgeDll},clientMeta,Path.Combine(dir,"no-extra"));
+        Check(edgeBuild.Failures.Any(f=>f.Contains("enum range too wide") && f.Contains("Game.State")),
+            "wide enum range > 32 reports a failure instead of dropping silently");
+        Check(edgeBuild.Failures.Any(f=>f.Contains("unresolved flags mask") && f.Contains("Game.Flags=16")),
+            "unresolved [Flags] mask reports a failure instead of dropping silently");
+        // Duplicate enum name across two client DLLs resolves to the referenced assembly.
+        string dllA=Path.Combine(dupDir,"Client.A.dll"), dllB=Path.Combine(dupDir,"Client.B.dll");
+        Action<string,string,int> saveDup=(path,asmName,val)=>{
+            var lib=new PersistedAssemblyBuilder(new AssemblyName(asmName),typeof(object).Assembly);
+            var m=lib.DefineDynamicModule("m");
+            var en=m.DefineEnum("Shared.Kind",TypeAttributes.Public,typeof(int)); en.DefineLiteral("X",val); var et=en.CreateType();
+            var h=m.DefineType("Shared.Use"+asmName.Last(),TypeAttributes.Public);
+            h.DefineMethod("Take",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{et}).GetILGenerator().Emit(OpCodes.Ret);
+            h.CreateType(); lib.Save(path);
+        };
+        saveDup(dllA,"Client.A",1); saveDup(dllB,"Client.B",7);
+        var takeB=AssemblyLoadContextFor(dllB).GetType("Shared.UseB").GetMethod("Take");
+        var dupPlug=new PersistedAssemblyBuilder(new AssemblyName("DupPlugin"),typeof(object).Assembly);
+        var dm=dupPlug.DefineDynamicModule("m");
+        var dt=dm.DefineType("Dup",TypeAttributes.Public);
+        var dmRun=dt.DefineMethod("Run",MethodAttributes.Public|MethodAttributes.Static,typeof(void),Type.EmptyTypes).GetILGenerator();
+        dmRun.Emit(OpCodes.Ldc_I4_7); dmRun.Emit(OpCodes.Call,takeB); dmRun.Emit(OpCodes.Ret);
+        dt.CreateType();
+        string dupPlugDll=Path.Combine(dir,"dup-plugin.dll"); dupPlug.Save(dupPlugDll);
+        var dupMeta=new BindingScan.Client(new[]{dupDir});
+        var dupBuild=BindingScan.Build(new[]{dupPlugDll},dupMeta,Path.Combine(dir,"no-extra"));
+        Check(dupBuild.Failures.Count==0 && dupBuild.Rows.Contains("V\tClient.B\tShared.Kind\tX\t7"),
+            "duplicate enum name across DLLs resolves to referenced Client.B: "+string.Join("; ",dupBuild.Failures)+" rows="+string.Join(",",dupBuild.Rows.Where(r=>r.StartsWith("V\t"))));
     }
     const int ClientChecks42=42;
     static void PatchBodyTests(string temp) {
