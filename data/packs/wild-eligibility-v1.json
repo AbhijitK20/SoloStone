@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 11,
+  "currentPoolVersion": 12,
   "boosterId": 714,
   "expansions": [
     {
@@ -2487,6 +2487,13 @@
         "SCH_617", "SCH_618", "SCH_621", "SCH_622", "SCH_623", "SCH_700", "SCH_701", "SCH_702", "SCH_703", "SCH_704",
         "SCH_705", "SCH_706", "SCH_707", "SCH_708", "SCH_709", "SCH_710", "SCH_711", "SCH_712", "SCH_713", "SCH_714",
         "SCH_717"
+      ]
+    },
+    {
+      "poolVersion": 12,
+      "label": "wave-12-totally-totems",
+      "cards": [
+        "WON_091"
       ]
     }
   ]
