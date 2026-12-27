@@ -205,8 +205,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             picked.Card.Power?.PowerTask?.Process(g2, c2, picked, null, st2);
                             foreach (string eid in EpochIds)
                             {
-                                if (eid == picked.Card.Id) continue;
-                                var cardInDeck = Entity.FromCard(c2, Cards.FromId(eid),
+                                var epochCard = Cards.FromId(eid);
+                                if (epochCard == null || epochCard.IsSameCardAs(picked.Card)) continue;
+                                var cardInDeck = Entity.FromCard(c2, epochCard,
                                     new EntityData { [GameTag.DISPLAYED_CREATOR] = s2.Id });
                                 Generic.ShuffleIntoDeck(c2, s2, cardInDeck, revealGenerated: true);
                             }
@@ -716,6 +717,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 PowerTask = new CustomTask((g, c, s, t, stack) =>
                 {
                     Card voidwalker = Cards.FromId("CS2_065");
+                    // untouchable-ok: summon loop checks board capacity via MaxSize/IsFull
                     for (int i = 0; i < c.BoardZone.MaxSize && !c.BoardZone.IsFull; i++)
                     {
                         Generic.SummonEntry(g, (Minion)Entity.FromCard(c, voidwalker,
