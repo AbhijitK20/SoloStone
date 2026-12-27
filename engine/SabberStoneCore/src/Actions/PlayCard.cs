@@ -98,6 +98,7 @@ namespace SabberStoneCore.Actions
                 {
                     StayInHandRules.Capture(source);
                     PoweredAim.CapturePlay(source);
+                    CardSets.Client.WildEffectHooks.OnCaptureHandPlay?.Invoke(source);
                 }
                 var miniaturizeForms = playedFromHand && (source is Minion || source is Weapon)
                     ? MiniaturizeRules.FormsFor(source.Card.Id) : Array.Empty<string>();
@@ -197,6 +198,7 @@ namespace SabberStoneCore.Actions
             OutcastRules.EndPrimary(source);
             StayInHandRules.Finish(source);
             PoweredAim.FinishPlay(source);
+            CardSets.Client.WildEffectHooks.OnFinishHandPlay?.Invoke(source);
             source[RepeatRules.PlayedCost] = 0;
             var game = c.Game;
             bool history = game.History;
@@ -534,8 +536,9 @@ namespace SabberStoneCore.Actions
                         if (c.IsComboActive && game.State != State.COMPLETE)
                         {
                             game.Facts.ComboActivated(minion);
+                            bool comboTwice = ConsumeNextComboTwice(c, minion);
                             minion.ActivateTask(PowerActivation.COMBO, target);
-                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1)
+                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)
                                 minion.ActivateTask(PowerActivation.COMBO, target);
                         }
                     }
@@ -543,7 +546,11 @@ namespace SabberStoneCore.Actions
                     {
                         // Lean dg14b: double the selected branch once, including Combo/Choose One.
                         var activation = minion.Combo && c.IsComboActive ? PowerActivation.COMBO : PowerActivation.POWER;
-                        if(activation==PowerActivation.COMBO) game.Facts.ComboActivated(minion);
+                        if (activation == PowerActivation.COMBO)
+                        {
+                            game.Facts.ComboActivated(minion);
+                            ConsumeNextComboTwice(c, minion);
+                        }
                         minion.ActivateTask(activation, target, chooseOne);
                         minion.ActivateTask(activation, target, chooseOne);
                     }
@@ -552,8 +559,9 @@ namespace SabberStoneCore.Actions
                         if (minion.Combo && c.IsComboActive)
                         {
                             game.Facts.ComboActivated(minion);
+                            bool comboTwice = ConsumeNextComboTwice(c, minion);
                             minion.ActivateTask(PowerActivation.COMBO, target);
-                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1)
+                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)
                                 minion.ActivateTask(PowerActivation.COMBO, target);
                         }
                         else
@@ -578,6 +586,14 @@ namespace SabberStoneCore.Actions
                 FinishMinionPlay(c, game, minion);
                 return true;
             }
+
+        internal static bool ConsumeNextComboTwice(Controller c, IPlayable source)
+        {
+            if (source is not Minion || c[(GameTag)35115] <= 0) return false;
+            c[(GameTag)35115] = c[(GameTag)35115] - 1;
+            CardSets.Client.WildEffectHooks.OnConsumeNextComboTwice?.Invoke(c);
+            return true;
+        }
 
         private static void FinishMinionPlay(Controller c, Game game, Minion minion, bool summoned = true)
         {

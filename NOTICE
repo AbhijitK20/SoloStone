@@ -100,6 +100,24 @@ SoloStone contributors implemented Starship piece storage via uncapped PayloadRu
 via StarshipLaunchedFact, native SpellburstRules integration, DecisionBattlecryTask protocols, and fresh
 plugin wiring. Files inside engine/ are licensed under AGPL-3.0.
 
+The Great Dark Beyond (non-Starship GDB_*) card scripts in
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/GreatDarkBeyond/ reference OpenHS Server card logic.
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834, specifically:
+               Server/src/HsServer.Rules/src/CardSets/HsServer/CorpseCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs2.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs3.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs4.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs5.cs
+
+SoloStone contributors implemented these cards natively on SoloStone's engine APIs (BoardZone.Interactable,
+OfflineCardPools, CostRules, DormantRules, AuraSpellRules, SpellburstRules, DecisionBattlecryTask, DecisionSpellTask,
+and PayloadRules). Files inside engine/ are licensed under AGPL-3.0.
+
 Wild expansion foundation helpers in engine/SabberStoneCore/src/Actions/ (PoweredAim.cs, StayInHandRules.cs,
 KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers from ChronoClash.
 

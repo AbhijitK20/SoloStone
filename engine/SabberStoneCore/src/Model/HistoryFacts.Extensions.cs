@@ -9,7 +9,7 @@ namespace SabberStoneCore.Model
 {
     public enum HistoryDeathCause { None, Combat, SpellOrEffect, Poisonous, Destroy }
     public enum HistoryDamageCause { Combat, SpellOrEffect, HeroPower, Fatigue }
-    public enum HistoryBurnReason { FullHand }
+    public enum HistoryBurnReason { FullHand, OffboardDestroy }
     public enum HistoryKeyword { Frozen }
     public enum HistoryBoardLeaveReason { Other }
     public enum HistoryPlayerActionKind { PlayCard, MinionAttack, HeroAttack, HeroPower, TradeCard, PrepareCard, ActivateLocation, ActivateOldGod, ForgeCard, ActivateTitan, LaunchStarship }
@@ -354,6 +354,11 @@ namespace SabberStoneCore.Model
             if(_handEntity!=card.Id || _handKind!=HistoryHandEntryKind.Draw && _handKind!=HistoryHandEntryKind.TurnStartDraw) return;
             var source=_executingSource;Store.Append(new CardBurnedFact(Seq,Turn,card.Controller.Id,Active,card.Id,source?.Id??0,source?.Controller?.Id??0,
                 CastId(source as IPlayable),_game.Resolution.Current.SequenceId,HistoryBurnReason.FullHand));
+        }
+        internal void CardDestroyedOffboard(IPlayable card,IEntity source=null)
+        {
+            var actual=HistorySource(source??_executingSource);Store.Append(new CardBurnedFact(Seq,Turn,card.Controller.Id,Active,card.Id,actual?.Id??0,actual?.Controller?.Id??0,
+                CastId(actual as IPlayable),_game.Resolution.Current.SequenceId,HistoryBurnReason.OffboardDestroy));
         }
         internal void CorpsesSpent(Controller controller,int amount,IEntity source=null)
         {

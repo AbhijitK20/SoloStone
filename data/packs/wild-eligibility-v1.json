@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 13,
+  "currentPoolVersion": 14,
   "boosterId": 714,
   "expansions": [
     {
@@ -2507,6 +2507,25 @@
         "GDB_110", "GDB_111", "GDB_112", "GDB_120", "GDB_124", "GDB_130", "GDB_340", "GDB_465", "GDB_466", "GDB_474",
         "GDB_476", "GDB_845", "GDB_856", "GDB_876", "SC_400", "SC_401", "SC_403", "SC_404", "SC_405", "SC_406",
         "SC_407", "SC_408", "SC_409", "SC_410", "SC_411", "SC_412", "SC_413", "SC_414"
+      ]
+    },
+    {
+      "poolVersion": 14,
+      "label": "wave-14-great-dark-beyond",
+      "cards": [
+        "GDB_113", "GDB_116", "GDB_117", "GDB_118", "GDB_119", "GDB_121", "GDB_122", "GDB_123", "GDB_125", "GDB_126",
+        "GDB_127", "GDB_128", "GDB_129", "GDB_131", "GDB_132", "GDB_133", "GDB_134", "GDB_135", "GDB_136", "GDB_137",
+        "GDB_138", "GDB_139", "GDB_140", "GDB_141", "GDB_142", "GDB_143", "GDB_144", "GDB_145", "GDB_226", "GDB_227",
+        "GDB_228", "GDB_229", "GDB_230", "GDB_231", "GDB_232", "GDB_233", "GDB_234", "GDB_235", "GDB_237", "GDB_301",
+        "GDB_302", "GDB_303", "GDB_304", "GDB_305", "GDB_310", "GDB_311", "GDB_320", "GDB_321", "GDB_322", "GDB_330",
+        "GDB_331", "GDB_333", "GDB_341", "GDB_343", "GDB_434", "GDB_435", "GDB_439", "GDB_440", "GDB_441", "GDB_442",
+        "GDB_443", "GDB_444", "GDB_445", "GDB_447", "GDB_448", "GDB_450", "GDB_451", "GDB_452", "GDB_454", "GDB_455",
+        "GDB_456", "GDB_457", "GDB_460", "GDB_461", "GDB_462", "GDB_463", "GDB_464", "GDB_467", "GDB_468", "GDB_469",
+        "GDB_470", "GDB_471", "GDB_472", "GDB_473", "GDB_475", "GDB_477", "GDB_478", "GDB_479", "GDB_720", "GDB_721",
+        "GDB_722", "GDB_723", "GDB_726", "GDB_728", "GDB_840", "GDB_841", "GDB_842", "GDB_843", "GDB_844", "GDB_846",
+        "GDB_851", "GDB_852", "GDB_854", "GDB_855", "GDB_857", "GDB_860", "GDB_861", "GDB_862", "GDB_863", "GDB_864",
+        "GDB_870", "GDB_873", "GDB_874", "GDB_875", "GDB_877", "GDB_878", "GDB_881", "GDB_882", "GDB_883", "GDB_901",
+        "GDB_902"
       ]
     }
   ]

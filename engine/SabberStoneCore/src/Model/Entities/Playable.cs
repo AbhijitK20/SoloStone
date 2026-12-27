@@ -641,7 +641,7 @@ namespace SabberStoneCore.Model.Entities
 
 		public bool Combo => Card.Combo;
 
-		public bool ChooseOne => Card.ChooseOne;
+		public bool ChooseOne => Card.ChooseOne || this[GameTag.CHOOSE_ONE] > 0;
 
 		//public bool JustPlayed
 		//{

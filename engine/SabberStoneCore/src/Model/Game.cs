@@ -1746,6 +1746,7 @@ namespace SabberStoneCore.Model
                 else minion.Damage = Math.Max(0, minion.BaseHealth - 1);
 				int position = Math.Min(source.LastBoardPosition, controller.BoardZone.SlotCount);
 				using (Facts.Rebirth(source,minion)) Generic.SummonBlock.Invoke(this, minion, position, source);
+				CardSets.Client.WildEffectHooks.OnRebornSummoned?.Invoke(minion);
 			}
 			_rebornMinions.Clear();
             DarkGiftRebirths.Clear();
