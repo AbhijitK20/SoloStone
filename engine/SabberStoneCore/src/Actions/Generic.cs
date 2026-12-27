@@ -348,6 +348,8 @@ namespace SabberStoneCore.Actions
 		{
 			if (card?.Zone?.Type != Zone.HAND) return;
 			var owner = card.Controller;
+			foreach (var enchant in card.AppliedEnchantments?.ToArray() ?? Array.Empty<Enchantment>())
+				enchant.Remove();
 			owner.HandZone.Remove(card);
 			card[GameTag.ZONE_POSITION] = 0;
 			if (owner.Game.History)
