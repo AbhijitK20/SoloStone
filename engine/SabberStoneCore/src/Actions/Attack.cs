@@ -129,7 +129,7 @@ namespace SabberStoneCore.Actions
 				}
                 source = HeroSwapRules.ResolvePhaseHero(source);
                 target = HeroSwapRules.ResolvePhaseHero(target);
-                if (PastColossalCombat.Replace(source, historyAttack.IsForced))
+                if (PastColossalCombat.Replace(source, historyAttack.IsForced) || CombatRules.ReplaceAttackHook?.Invoke(source, historyAttack.IsForced) == true)
                 {
                     historyAttack.SetTarget((ICharacter)g.CurrentEventData.EventTarget);
                     historyAttack.Finish(false);
@@ -165,6 +165,7 @@ namespace SabberStoneCore.Actions
 					var attacker = HeroSwapRules.ResolvePhaseHero(source);
 					attacker.OnAfterAttackTrigger();
 					g.TriggerManager.OnAfterAttackTrigger(attacker);
+                    if (attacker is Hero attackingHero) HandProgressRules.CaptureHeroAttack(attackingHero.Controller);
 					g.ProcessTasks();
 					g.TaskQueue.EndEvent();
 				}
@@ -415,7 +416,7 @@ namespace SabberStoneCore.Actions
 				// remove durability from weapon if hero attack
 				if (hero?.Weapon != null)
 					SabberStoneCore.CardSets.Client.Adventures.TombsOfTerror.TombsRules.RecordWeaponAttack(hero.Controller);
-				if (hero?.Weapon != null && !hero.Weapon.IsImmune)
+				if (hero?.Weapon != null && !hero.Weapon.IsImmune && !CombatRules.WeaponKeepsDurability(hero.Weapon))
 				{
 					//hero.Weapon.Durability -= hero.Weapon.Durability > 0 ? 1 : 0;
 					hero.Weapon.Damage += 1;

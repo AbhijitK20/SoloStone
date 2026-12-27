@@ -143,7 +143,7 @@ namespace SabberStoneCore.Model.Entities
 				IsExhausted = NumAttacksThisTurn >= AttackLimit;
 		}
 
-		public override bool HasLifeSteal => this[GameTag.LIFESTEAL] > 0 || (Weapon?.HasLifeSteal ?? false);
+		public override bool HasLifeSteal => (AuraEffects?.Lifesteal ?? false) || this[GameTag.LIFESTEAL] > 0 || (Weapon?.HasLifeSteal ?? false);
 
 		public override bool IsImmune
 		{
@@ -175,6 +175,8 @@ namespace SabberStoneCore.Model.Entities
 				UpdateAttackReadinessAfterAttackLimitChange(previousLimit);
 			}
 
+            if (Actions.PayloadRules.TracksWeaponEquips(Game))
+                Controller[Actions.FestivalHandRules.WeaponsEquippedThisGame]++;
             Game.Facts.HeistProgress(Controller, HeistProgressKind.WeaponEquipped);
 			Game.TriggerManager.OnEquipWeaponTrigger(weapon);
 		}
@@ -190,7 +192,17 @@ namespace SabberStoneCore.Model.Entities
 			if (Weapon.HasDeathrattle)
 				Weapon.ActivateTask(PowerActivation.DEATHRATTLE);
 
-			Game.TriggerManager.OnDeathTrigger(Weapon);
+			if (_equippingWeapon)
+				Weapon[Actions.FestivalHandRules.ReplacedWeapon] = 1;
+			try
+			{
+				Game.TriggerManager.OnDeathTrigger(Weapon);
+			}
+			finally
+			{
+				if (_equippingWeapon)
+					Weapon.NativeTags.Remove(Actions.FestivalHandRules.ReplacedWeapon);
+			}
 
 			Game.Log(LogLevel.INFO, BlockType.PLAY, "Hero", !Game.Logging? "":$"Butcher's knife incoming to graveyard, say 'gugus' to {Weapon}");
 			Weapon.MarkDestroyed();
@@ -218,6 +230,30 @@ namespace SabberStoneCore.Model.Entities
 			removedWeapon.PublishArmorAttackChange(previousWeaponAttack);
 			UpdateAttackReadinessAfterAttackLimitChange(previousLimit);
 		}
+
+        internal Weapon DetachBorrowedWeapon()
+        {
+            var weapon = Weapon;
+            if (weapon == null) return null;
+            int previousLimit = AttackLimit;
+            int attack = weapon.AttackDamage;
+            Actions.WeaponBorrowRules.SuspendBindings(weapon);
+            foreach (var actor in weapon.AppliedEnchantments?.ToArray() ?? Array.Empty<Enchantment>())
+                Actions.WeaponBorrowRules.SuspendBindings(actor);
+            Weapon = null;
+            EquippedWeapon = 0;
+            weapon.PublishArmorAttackChange(attack);
+            UpdateAttackReadinessAfterAttackLimitChange(previousLimit);
+            return weapon;
+        }
+
+        internal void RestoreBorrowedWeapon(Weapon weapon)
+        {
+            Actions.WeaponBorrowRules.ResumeBindings(weapon);
+            foreach (var actor in weapon.AppliedEnchantments?.ToArray() ?? Array.Empty<Enchantment>())
+                Actions.WeaponBorrowRules.ResumeBindings(actor);
+            AddWeapon(weapon);
+        }
 
 		public override IPlayable Clone(in Controller controller)
 		{

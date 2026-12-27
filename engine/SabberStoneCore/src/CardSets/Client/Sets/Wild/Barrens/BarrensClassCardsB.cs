@@ -406,7 +406,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 new Effect(GameTag.RUSH, EffectOperator.SET, 1), Effects.Windfury));
 
             // [BAR_048] Bru'kan (5/4) — Nature Spell Damage +3 (wired in SpellDamageRules.Bonus).
-            Reg(63074, "BAR_048");
+            Reg(63074, "BAR_048", card => SpellDamageRules.DeclareMinionSchoolSpellPower(card, 4, 3));
 
             // [BAR_750] Earth Revenant (2/6) — Taunt. Battlecry: Deal 1 damage to all enemy minions.
             Reg(63508, "BAR_750", card => card.Power = new Power { PowerTask = new DamageTask(1, EntityType.OP_MINIONS) });
