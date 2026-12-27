@@ -47,7 +47,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             Register(61462, "DMF_061", upgrade: "DMF_061t");
             Register(61463, "DMF_061a", new DrawTask());
             Register(61464, "DMF_061b", new SummonTask("DMF_061t2"));
-            Register(61466, "DMF_061t", ComplexTask.Create(new SummonTask("DMF_061t2"), new DrawTask()));
+            Register(61466, "DMF_061t", ComplexTask.DrawAfter(new SummonTask("DMF_061t2")));
             Register(61465, "DMF_061t2");
             Register(61271, "DMF_248", upgrade: "DMF_248t");
             Register(61272, "DMF_248t");
@@ -413,8 +413,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             {
                 int count = Math.Min(7, c.BoardZone.FreeSpace);
                 if (count == 0) return;
-                var group = Enchantment.GetInstance(c, (IPlayable)s, c, Cards.FromId("DMF_224e"), count);
-                group.Power.Trigger.Activate(group);
+                var group = Enchantment.GetInstance(c, (IPlayable)s, c, Cards.FromId("DMF_224e"), 0);
+                var before = new HashSet<int>(c.BoardZone.Interactable.Select(m => m.Id));
                 int spawned = 0;
                 for (int i = 0; i < count && !c.BoardZone.IsFull; i++)
                 {
@@ -423,14 +423,17 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     Generic.SummonBlock(g, token, -1, s);
                     spawned++;
                 }
-                int alive = c.BoardZone.Count(m => m[GameTag.CREATOR] == group.Id);
-                group[GameTag.TAG_SCRIPT_DATA_NUM_1] = alive;
-                if (alive == 0)
+                var wave1 = c.BoardZone.Interactable.Where(m => !before.Contains(m.Id) && m[GameTag.CREATOR] == group.Id).ToArray();
+                if (wave1.Length == 0)
                 {
                     var creator = group.Creator;
                     group.Remove();
                     if (spawned > 0) new SummonTask("BT_036t", 7).Process(g, c, creator, null, stack);
+                    return;
                 }
+                foreach (var m in wave1) m[PayloadRules.Link] = group.Id;
+                group[GameTag.TAG_SCRIPT_DATA_NUM_1] = wave1.Length;
+                group.Power.Trigger.Activate(group);
             }), configure: Slots);
             Register(61145, "DMF_224e", configure: card =>
             {
@@ -440,8 +443,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     TriggerSource = TriggerSource.ALL_MINIONS,
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (!(s is Enchantment group) || !(t is Minion token) || token[GameTag.CREATOR] != group.Id ||
-                            --group[GameTag.TAG_SCRIPT_DATA_NUM_1] != 0) return;
+                        if (!(s is Enchantment group) || !(t is Minion token) || token[PayloadRules.Link] != group.Id) return;
+                        token.NativeTags.Remove(PayloadRules.Link);
+                        if (--group[GameTag.TAG_SCRIPT_DATA_NUM_1] != 0) return;
                         var creator = group.Creator;
                         group.Remove();
                         new SummonTask("BT_036t", 7).Process(g, c, creator, null, stack);

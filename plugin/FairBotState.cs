@@ -1108,6 +1108,20 @@ public sealed class FairBotState
         if (malevolentStrikes.Count != 0)
         {
             int requiredForeign = malevolentStrikes.Max(s => s.RootDiscount);
+            if (observations != null && (options == null || (!options.TrackOwnDeck && !materialize)))
+            {
+                var ledgerOriginals = new Dictionary<string, int>(StringComparer.Ordinal);
+                observations.Sample(source, chooser, artificialSeed, null, ledgerOriginals);
+                int observableForeign = Math.Max(0, copyChooser.DeckZone.Count - ledgerOriginals.Values.Sum());
+                if (observableForeign > requiredForeign && malevolentStrikes.All(s =>
+                {
+                    new SabberStoneCore.Auras.AdaptiveCostEffect(_ => observableForeign).Activate(s.Held);
+                    int quoted = s.Held.Cost;
+                    s.Held.OngoingEffect?.Remove();
+                    return quoted == s.Price;
+                }))
+                    requiredForeign = observableForeign;
+            }
             int alreadyForeign = copyChooser.DeckZone.Count(x =>
                 copy.HistoryFacts.Query.KnownOrigin(x.Id, copyChooser.Id) == false
                 || sampledOrigins.TryGetValue(x.Id, out bool orig) && !orig);

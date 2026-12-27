@@ -1430,21 +1430,37 @@ internal static class DarkmoonFaireProof
                 "Killing all 6 wave-1 tokens with Khadgar triggers the second wave");
         }
 
-        // Codex round-5 #2: Transmogrifier (DRG_092) + Shenanigans (YOP_017) resolve against live entity in hand.
+        // Codex round-5 #2 + round-6 #6: Transmogrifier (DRG_092) + Shenanigans (YOP_017) resolve against live entity in both trigger orders.
+        foreach (bool transmogrifierFirst in new[] { true, false })
         {
             var g = NewGame(CardClass.ROGUE, seed: 7);
             var p = g.Player1;
             var o = g.Player2;
-            Summon(p, "DRG_092"); // Transmogrifier
-            Core2026Proof.End(g);
-            Play(g, AddToHand(o, "YOP_017")); // Shenanigans
-            Core2026Proof.End(g); // Draw #1
+            if (transmogrifierFirst)
+            {
+                Summon(p, "DRG_092"); // Transmogrifier registered first -> Shenanigans runs second -> Banana
+                Core2026Proof.End(g);
+                Play(g, AddToHand(o, "YOP_017")); // Shenanigans
+                Core2026Proof.End(g);
+            }
+            else
+            {
+                Core2026Proof.End(g);
+                Play(g, AddToHand(o, "YOP_017")); // Shenanigans registered first -> Transmogrifier runs second -> Legendary minion
+                Core2026Proof.End(g);
+                Summon(p, "DRG_092");
+            }
             var spell = Entity.FromCard(p, Cards.FromId("CS2_029"), zone: p.DeckZone);
             int drawId = spell.Id;
             var drawn = Generic.Draw(p, spell);
             var live = g.IdEntityDic[drawId];
-            Check(drawn.Id == live.Id && drawn.Card.Id == live.Card.Id && p.HandZone.Contains(live),
-                "Transmogrifier + Shenanigans leave hand and entity registry consistent");
+            Check(ReferenceEquals(drawn, live) && p.HandZone.Any(x => ReferenceEquals(x, live)) && o.SecretZone.Count == 0,
+                $"Transmogrifier + Shenanigans (transmogrifierFirst={transmogrifierFirst}) leave live entity consistent and consume Secret");
+            if (transmogrifierFirst)
+                Check(live.Card.Id == "DMF_065t", $"Transmogrifier-first ends as Banana (got {live.Card.Id})");
+            else
+                Check(live is Minion && live.Card.Rarity == Rarity.LEGENDARY,
+                    $"Shenanigans-first ends as Legendary minion (got {live.Card.Id})");
         }
 
         // Codex round-5 #3: Living Seed (BAR_536) does not discount a Shenanigans Banana (DMF_065t).
@@ -1465,7 +1481,8 @@ internal static class DarkmoonFaireProof
                 "Living Seed does not discount a Shenanigans Banana");
         }
 
-        // Codex round-5 #4: Malevolent Strike (DMF_518) preserves surplus discount at zero cost (6 -> 5 -> 4 => 0 -> 0 -> 1).
+        // Codex round-5 #4 + round-6 #4: Malevolent Strike (DMF_518) marks all observable surplus foreign slots regardless of draw order.
+        foreach (bool drawLowestFirst in new[] { true, false })
         {
             var g = NewGame(CardClass.ROGUE);
             var p = g.Player1;
@@ -1478,15 +1495,20 @@ internal static class DarkmoonFaireProof
             var masked = FairBotState.Create(g, p.PlayerId, 99, DeckStyle.Control);
             var mg = masked.FingerprintGame;
             var ms = mg.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
-            Check(ms.Cost == 0, $"Masked Strike at 6 non-original cards costs 0 (got {ms.Cost})");
-            Generic.Draw(mg.Player1);
+            int foreignCount = mg.Player1.DeckZone.Count(x => !mg.HistoryFacts.Query.StartedInDeck(x.Id, mg.Player1.Id));
+            Check(foreignCount == 6 && ms.Cost == 0,
+                $"Masked Strike marks all 6 observable foreign slots and costs 0 (foreign={foreignCount}, cost={ms.Cost})");
+            var ordered = (drawLowestFirst
+                ? mg.Player1.DeckZone.OrderBy(x => x.Id)
+                : mg.Player1.DeckZone.OrderByDescending(x => x.Id)).ToArray();
+            Generic.Draw(mg.Player1, ordered[0]);
             mg.DeathProcessingAndAuraUpdate();
             Check(mg.Player1.DeckZone.Count == 5 && ms.Cost == 0,
-                $"Masked Strike at 5 non-original cards stays 0 (got {ms.Cost})");
-            Generic.Draw(mg.Player1);
+                $"Masked Strike (drawLowestFirst={drawLowestFirst}) at 5 non-original cards stays 0 (got {ms.Cost})");
+            Generic.Draw(mg.Player1, ordered[1]);
             mg.DeathProcessingAndAuraUpdate();
             Check(mg.Player1.DeckZone.Count == 4 && ms.Cost == 1,
-                $"Masked Strike at 4 non-original cards rises to 1 (got {ms.Cost})");
+                $"Masked Strike (drawLowestFirst={drawLowestFirst}) at 4 non-original cards rises to 1 (got {ms.Cost})");
         }
 
         // Codex round-5 #5: Acrobatics (DMF_249e) remaps tracked card returned to deck in !exact FairBotState.
@@ -1511,6 +1533,132 @@ internal static class DarkmoonFaireProof
             Play(pvg, pvg.Player1.HandZone.Single(x => x.Id == second.Id));
             Check(pvg.Player1.HandZone.Count == beforePlay - 1,
                 "Playing only the remaining hand card does not falsely trigger Acrobatics");
+        }
+
+        // Codex round-6 #1: Arbor Up (YOP_026) still buffs minions on a 6- or 7-minion board.
+        foreach (int startCount in new[] { 6, 7 })
+        {
+            var g = NewGame(CardClass.DRUID);
+            var p = g.Player1;
+            for (int i = 0; i < startCount; i++) Summon(p, "CS2_231"); // 1/1 Wisp
+            Play(g, AddToHand(p, "YOP_026"));
+            int expectedBoard = 7;
+            Check(p.BoardZone.Count == expectedBoard,
+                $"Arbor Up on {startCount}-minion board fills to {expectedBoard} (got {p.BoardZone.Count})");
+            Check(p.BoardZone.All(m => m.AppliedEnchantments?.Any(e => e.Card.Id == "YOP_026e") == true),
+                $"Arbor Up on {startCount}-minion board buffs every minion including summoned Treant");
+        }
+
+        // Codex round-6 #2: Corrupted Faire Arborist (DMF_061t) still draws when played onto the 7th board slot.
+        {
+            var g = NewGame(CardClass.DRUID);
+            var p = g.Player1;
+            for (int i = 0; i < 6; i++) Summon(p, "CS2_231");
+            int handBefore = p.HandZone.Count;
+            Play(g, AddToHand(p, "DMF_061t"));
+            Check(p.BoardZone.Count == 7 && p.HandZone.Count == handBefore + 1,
+                $"Corrupted Faire Arborist on 7th slot still draws 1 (board={p.BoardZone.Count}, hand={p.HandZone.Count} vs {handBefore + 1})");
+        }
+
+        // Codex round-6 #3: Later copies of an Expendable Performers (DMF_224) token do not decrement the wave-1 counter.
+        foreach (bool preserveState in new[] { false, true })
+        {
+            var g = NewGame(CardClass.DEMONHUNTER);
+            var p = g.Player1;
+            for (int i = 0; i < 5; i++) Summon(p, "CS2_231");
+            Play(g, AddToHand(p, "DMF_224")); // 2 wave-1 Illidari tokens
+            var group = p.AppliedEnchantments.Single(e => e.Card.Id == "DMF_224e");
+            var wave1 = p.BoardZone.Where(m => m[SabberStoneCore.Actions.PayloadRules.Link] == group.Id).ToArray();
+            Check(wave1.Length == 2 && group[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2,
+                $"Expendable Performers stamped 2 wave-1 tokens (got {wave1.Length}, count={group[GameTag.TAG_SCRIPT_DATA_NUM_1]})");
+            // Free 1 slot, copy a wave-1 token, kill the copy: counter must stay at 1 (only original #1 died).
+            wave1[0].TakeDamage(p.Hero, 10);
+            g.DeathProcessingAndAuraUpdate();
+            Check(group[GameTag.TAG_SCRIPT_DATA_NUM_1] == 1, "Killing first wave-1 token drops counter to 1");
+            var copy = (Minion)Generic.Copy(p, p.Hero, wave1[1], Zone.PLAY, preserveBoardMinionState: preserveState);
+            Check(copy[SabberStoneCore.Actions.PayloadRules.Link] == 0,
+                $"Generic.Copy (preserveState={preserveState}) does not inherit wave-1 membership link");
+            copy.TakeDamage(p.Hero, 10);
+            g.DeathProcessingAndAuraUpdate();
+            Check(group[GameTag.TAG_SCRIPT_DATA_NUM_1] == 1 && p.AppliedEnchantments.Contains(group),
+                $"Killing copied token (preserveState={preserveState}) does not decrement wave-1 counter or fire wave 2");
+            wave1[1].TakeDamage(p.Hero, 10);
+            g.DeathProcessingAndAuraUpdate();
+            Check(!p.AppliedEnchantments.Contains(group) && p.BoardZone.Count(m => m.Card.Id == "BT_036t") == 2,
+                $"Killing final original wave-1 token (preserveState={preserveState}) triggers wave 2");
+        }
+
+        // Codex round-6 #5: Deck of Lunacy (DMF_108) updates OwnDeckLedger Track() and FairBotState sampling.
+        {
+            var deck = Enumerable.Repeat("CS2_231", 6)
+                .Concat(new[] { "CS2_029", "CS2_029", "CS2_029", "CS2_024", "CS2_182", "CS2_182" })
+                .Concat(Enumerable.Repeat("CS2_231", 6))
+                .Select(Cards.FromId).ToList();
+            var g = NewGame(CardClass.MAGE, seed: 19, deck: deck);
+            var p = g.Player1;
+            var opts = new FairOptions { RemoveOpponentSecrets = true, TrackOwnDeck = true };
+            // Observe pre-Lunacy state.
+            var beforeLedger = OwnDeckLedger.Observe(g, p, null, shared: false);
+            var beforeTrack = beforeLedger.Track(g, p);
+            Check(beforeTrack.Known.GetValueOrDefault("CS2_029") == 3
+                && beforeTrack.Known.GetValueOrDefault("CS2_024") == 1
+                && beforeTrack.Known.GetValueOrDefault("CS2_182") == 2,
+                "Pre-Lunacy OwnDeckLedger knows initial spells and minions");
+
+            // Counterspelled DMF_108 must NOT erase known spells.
+            var cs = AddToHand(g.Player2, "EX1_287");
+            Core2026Proof.End(g); Play(g, cs); Core2026Proof.End(g);
+            Play(g, AddToHand(p, "DMF_108"));
+            Check(g.Player2.SecretZone.Count == 0, "Counterspell actually triggered on Deck of Lunacy");
+            var afterCounterLedger = OwnDeckLedger.Observe(g, p, beforeLedger, shared: false);
+            var afterCounter = afterCounterLedger.Track(g, p);
+            Check(afterCounter.Known.GetValueOrDefault("CS2_029") == 3 && afterCounter.Known.GetValueOrDefault("CS2_024") == 1,
+                "Counterspelled Deck of Lunacy preserves known spells in OwnDeckLedger");
+
+            // Completed DMF_108 transforms spells in place into unknown +3-cost spells while keeping minions known.
+            int remainingMinions = p.DeckZone.Count(x => x.Card.Type == CardType.MINION);
+            int remainingWisps = p.DeckZone.Count(x => x.Card.Id == "CS2_231");
+            var lunacy = AddToHand(p, "DMF_108");
+            Play(g, lunacy);
+            var ledger = OwnDeckLedger.Observe(g, p, null, shared: false);
+            var tracked = ledger.Track(g, p);
+            Check(!tracked.Known.ContainsKey("CS2_029") && !tracked.Known.ContainsKey("CS2_024")
+                && tracked.Known.GetValueOrDefault("CS2_182") == 2
+                && tracked.Known.GetValueOrDefault("CS2_231") == remainingWisps
+                && tracked.Unknown == 4
+                && tracked.Remaining == p.DeckZone.Count,
+                $"Deck of Lunacy moves 4 spells from Known to Unknown while keeping {remainingMinions} minions (unknown={tracked.Unknown}, rem={tracked.Remaining})");
+
+            var view = FairBotState.Create(g, p.PlayerId, 41, DeckStyle.Control, opts);
+            var pool7 = Cards.RandomPool(g, PoolDestination.Other, controller: p).All
+                .Where(c => c.Type == CardType.SPELL && c.Cost == 7).Select(c => c.Id).ToHashSet();
+            var pool5 = Cards.RandomPool(g, PoolDestination.Other, controller: p).All
+                .Where(c => c.Type == CardType.SPELL && c.Cost == 5).Select(c => c.Id).ToHashSet();
+            Check(view.Facts.OwnDeckKnowledge.GetValueOrDefault("CS2_182") == 2
+                && view.Facts.OwnDeckKnowledge.GetValueOrDefault("CS2_231") == remainingWisps
+                && view.Facts.OwnDeckKnowledge.Values.Sum() == p.DeckZone.Count
+                && view.Facts.OwnDeckKnowledge.Keys.All(id => id == "CS2_182" || id == "CS2_231" || pool7.Contains(id) || pool5.Contains(id)),
+                "Deck of Lunacy FairBotState samples only +3-cost spells for transformed slots");
+
+            // Twin with mutated hidden deck definitions must produce identical FairBotState fingerprint.
+            var twin = g.CloneExact(history: true);
+            twin.PowerHistory.Full.AddRange(g.PowerHistory.Full);
+            foreach (var d in twin.Player1.DeckZone.Where(x => x.Card.Type == CardType.SPELL)) d.Card = Cards.FromId("CS2_029");
+            var twinView = FairBotState.Create(twin, p.PlayerId, 41, DeckStyle.Control, new FairOptions { RemoveOpponentSecrets = true, TrackOwnDeck = true });
+            string Sig(FairBotState v) => string.Join(",", v.Facts.OwnDeckKnowledge.OrderBy(x => x.Key).Select(x => x.Key + "=" + x.Value))
+                + "|" + string.Join(",", v.FingerprintGame.Player1.DeckZone.OrderBy(x => x.Id).Select(x => x.Id + ":" + x.Card.Id));
+            Check(Sig(view) == Sig(twinView),
+                "Deck of Lunacy sampling does not read hidden transformed spell definitions");
+
+            // Drawing one transformed spell consumes a ?lunacy slot without dropping CS2_182.
+            var drawnSpell = p.DeckZone.First(x => x.Card.Type == CardType.SPELL);
+            Generic.Draw(p, drawnSpell);
+            var afterDraw = OwnDeckLedger.Observe(g, p, ledger, shared: false).Track(g, p);
+            Check(afterDraw.Known.GetValueOrDefault("CS2_182") == 2
+                && afterDraw.Known.GetValueOrDefault("CS2_231") == remainingWisps
+                && afterDraw.Unknown == 3
+                && afterDraw.Remaining == p.DeckZone.Count,
+                $"Drawing Lunacy-transformed spell consumes a ?lunacy slot (unknown={afterDraw.Unknown}, rem={afterDraw.Remaining})");
         }
     }
 }

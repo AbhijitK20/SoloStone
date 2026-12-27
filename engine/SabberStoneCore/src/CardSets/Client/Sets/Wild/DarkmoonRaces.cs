@@ -166,8 +166,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     c.OverloadThisGame++;
                     g.TriggerManager.OnOverloadTrigger((IPlayable)s, 1);
                 })), configure: card => card.HasOverload = false);
-            Register(61964, "YOP_026", ComplexTask.Create(new SummonTask("DMF_061t2", 2),
-                new AddEnchantmentTask("YOP_026e", EntityType.MINIONS)));
+            Register(61964, "YOP_026", new CustomTask((g, c, s, t, stack) =>
+            {
+                new SummonTask("DMF_061t2", 2).Process(g, c, s, t, stack);
+                new AddEnchantmentTask("YOP_026e", EntityType.MINIONS).Process(g, c, s, t, stack);
+            }));
             Register(63818, "YOP_026e", configure: Buff(2, 1));
             Register(61965, "YOP_027", ComplexTask.Create(new IncludeAdjacentTask(EntityType.TARGET),
                 new DamageTask(1, EntityType.TARGET, spellDmg: true),

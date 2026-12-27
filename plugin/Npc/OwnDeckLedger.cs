@@ -207,6 +207,18 @@ internal sealed partial class OwnDeckLedger
         return result;
     }
 
+    private const int LunacyDbfId = 61587;
+    private const string DruidSlot = "?druid", LunacyPrefix = "?lunacy:";
+    private static bool IsLunacySlot(string def) => def != null && def.StartsWith(LunacyPrefix, StringComparison.Ordinal);
+    private static int LunacyCost(string def) => int.Parse(def.Substring(LunacyPrefix.Length));
+    private static string LunacySlot(int cost) => LunacyPrefix + cost;
+    private static bool IsUnknownSlot(string def) => def == null || def == DruidSlot || IsLunacySlot(def);
+    private static Dictionary<int, SabberStoneCore.Model.Card[]> LunacySpellPool(EngineGame game, EngineController player) =>
+        Cards.RandomPool(game, PoolDestination.Other, controller: player).All
+            .Where(c => c.Type == CardType.SPELL)
+            .GroupBy(c => c.Cost)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+
     // originals (optional) receives, per sampled definition, how many sampled copies are bag slots that started
     // in this deck: decklist slots, and observed returns of the owner's own original cards. Flags ride along with
     // definitions, so the sampled multiset and its RNG draws are unchanged.
@@ -228,14 +240,17 @@ internal sealed partial class OwnDeckLedger
         var startCopies = new HashSet<long>(additions.Where(f => f.Sequence < openingEnd).Reverse().Take(copies.Length).Select(f => f.Sequence));
         int copy = 0;
         var random = new Random(seed);
-        const string druidSlot = "?druid";
         IReadOnlyList<SabberStoneCore.Model.Card> druidPool = null;
+        Dictionary<int, SabberStoneCore.Model.Card[]> lunacyPool = null;
+        Dictionary<int, SabberStoneCore.Model.Card[]> GetLunacyPool() => lunacyPool ?? (lunacyPool = LunacySpellPool(game, player));
         string SampleDruid()
         {
             druidPool = druidPool ?? OfflineCardPools.Candidates(game, player.BaseClass,
                 new OfflinePoolFilter(classMode: PoolClassMode.Exact, exactClass: CardClass.DRUID), 116495, controller: player);
             return druidPool.Count == 0 ? null : druidPool[random.Next(druidPool.Count)].Id;
         }
+        string SampleLunacy(int cost) =>
+            GetLunacyPool().TryGetValue(cost, out var opts) && opts.Length > 0 ? opts[random.Next(opts.Length)].Id : null;
         // The owner sees whether its own observed cards were created; unobserved cards never read an origin.
         bool Original(int entity) => game.HistoryFacts.Query.KnownOrigin(entity, player.Id) == true;
         bool Remove(string definition, bool original)
@@ -245,23 +260,51 @@ internal sealed partial class OwnDeckLedger
             if (index < 0) return false;
             bag.RemoveAt(index); return true;
         }
+        bool RemoveAnyLunacy(bool original)
+        {
+            int index = bag.FindIndex(s => IsLunacySlot(s.Definition) && s.Original == original);
+            if (index < 0) index = bag.FindIndex(s => IsLunacySlot(s.Definition));
+            if (index < 0) return false;
+            bag.RemoveAt(index); return true;
+        }
         Slot RemoveUnknown()
         {
             if (bag.Count == 0) return new Slot(null, false);
             bag.Sort(Slot.Order);
             int index = random.Next(bag.Count);
             var slot = bag[index]; bag.RemoveAt(index);
-            return slot.Definition == druidSlot ? new Slot(SampleDruid(), slot.Original) : slot;
+            return slot.Definition == DruidSlot ? new Slot(SampleDruid(), slot.Original)
+                : IsLunacySlot(slot.Definition) ? new Slot(SampleLunacy(LunacyCost(slot.Definition)), slot.Original)
+                : slot;
         }
         var transforms = facts.OfType<CardPlayedFact>().Where(f => neutralTransforms.Contains(f.Sequence));
-        foreach (var operation in moves.Where(f => !initial.Contains(f.Sequence)).Cast<HistoryFact>().Concat(transforms).OrderBy(f => f.Sequence))
+        var lunacyCasts = facts.OfType<SpellCastFact>().Where(f => f.ControllerId == player.Id && f.DefinitionKnown && f.DbfId == LunacyDbfId && f.Outcome == HistoryCastOutcome.Completed);
+        foreach (var operation in moves.Where(f => !initial.Contains(f.Sequence)).Cast<HistoryFact>().Concat(transforms).Concat(lunacyCasts).OrderBy(f => f.Sequence))
         {
             if (operation is CardPlayedFact)
             {
                 // Envoy's public battlecry changes neutral slots, but never reveals their replacement identities.
                 for (int i = 0; i < bag.Count; i++)
-                    if (bag[i].Definition != null && bag[i].Definition != druidSlot && Cards.FromId(bag[i].Definition).Class == CardClass.NEUTRAL)
-                        bag[i] = new Slot(druidSlot, bag[i].Original);
+                    if (!IsUnknownSlot(bag[i].Definition) && Cards.FromId(bag[i].Definition).Class == CardClass.NEUTRAL)
+                        bag[i] = new Slot(DruidSlot, bag[i].Original);
+                continue;
+            }
+            if (operation is SpellCastFact)
+            {
+                var pool = GetLunacyPool();
+                for (int i = 0; i < bag.Count; i++)
+                {
+                    var def = bag[i].Definition;
+                    if (def == null || IsLunacySlot(def)) continue;
+                    if (def == DruidSlot) { bag[i] = new Slot(null, bag[i].Original); continue; }
+                    var card = Cards.FromId(def);
+                    if (card.Type == CardType.SPELL)
+                    {
+                        int targetCost = Math.Min(10, card.Cost + 3);
+                        if (pool.TryGetValue(targetCost, out var opts) && opts.Length > 0)
+                            bag[i] = new Slot(LunacySlot(targetCost), bag[i].Original);
+                    }
+                }
                 continue;
             }
             var move = (ResidenceChangedFact)operation;
@@ -289,18 +332,35 @@ internal sealed partial class OwnDeckLedger
             string departure = moveDefinitions.TryGetValue(move.Sequence, out string frozenDeparture) ? frozenDeparture
                 : appearance != null && (destination == null || appearance.Sequence < destination.Sequence) ? Cards.FromAssetId(appearance.DbfId).Id : null;
             bool departed = departure != null && Original(move.EntityId);
-            if ((observed || moveDefinitions.ContainsKey(move.Sequence)) && departure != null
-                && (Remove(departure, departed) || bag.Any(s => s.Definition == druidSlot)
+            if ((observed || moveDefinitions.ContainsKey(move.Sequence)) && departure != null)
+            {
+                if (Remove(departure, departed)) continue;
+                if (bag.Any(s => s.Definition == DruidSlot)
                     && OfflineCardPools.Candidates(game, player.BaseClass,
                         new OfflinePoolFilter(classMode: PoolClassMode.Exact, exactClass: CardClass.DRUID), 116495, controller: player).Any(c => c.Id == departure)
-                    && Remove(druidSlot, departed) || Remove(null, departed))) continue;
+                    && Remove(DruidSlot, departed)) continue;
+                if (bag.Any(s => IsLunacySlot(s.Definition)))
+                {
+                    var depCard = Cards.FromId(departure);
+                    if (depCard.Type == CardType.SPELL)
+                    {
+                        var pool = GetLunacyPool();
+                        if (pool.TryGetValue(depCard.Cost, out var exactOpts) && exactOpts.Any(c => c.Id == departure)
+                            && Remove(LunacySlot(depCard.Cost), departed)) continue;
+                        if (pool.Values.Any(opts => opts.Any(c => c.Id == departure)) && RemoveAnyLunacy(departed)) continue;
+                    }
+                }
+                if (Remove(null, departed)) continue;
+            }
             var removed = RemoveUnknown();
             if (retained != null && game.IdEntityDic.TryGetValue(move.EntityId, out var actor)
                 && actor.Zone == player.SetasideZone && SabberStoneCore.Actions.PayloadRules.IsStored(actor)) retained.Add(removed.Definition);
         }
         // Counts remain observable even when a restored snapshot has no definition witness.
         while (bag.Count > player.DeckZone.Count) RemoveUnknown();
-        var sampled = bag.Select(s => s.Definition == druidSlot ? new Slot(SampleDruid(), s.Original) : s).Where(s => s.Definition != null).ToArray();
+        var sampled = bag.Select(s => s.Definition == DruidSlot ? new Slot(SampleDruid(), s.Original)
+            : IsLunacySlot(s.Definition) ? new Slot(SampleLunacy(LunacyCost(s.Definition)), s.Original)
+            : s).Where(s => s.Definition != null).ToArray();
         if (originals != null)
             foreach (var group in sampled.Where(s => s.Original).GroupBy(s => s.Definition, StringComparer.Ordinal))
                 originals[group.Key] = group.Count();
