@@ -140,9 +140,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 {
                     var choice = stack.Playables.LastOrDefault();
                     if (choice == null || choice.Zone != c.DeckZone) return;
+                    bool known = !(choice is Unknown);
+                    var chosenCard = choice.Card;
                     Generic.Draw(c, choice);
-                    if (choice is Unknown) return;
-                    foreach (var card in c.DeckZone.Where(x => !(x is Unknown) && x.Card.IsSameCardAs(choice.Card)).ToArray())
+                    if (!known) return;
+                    foreach (var card in c.DeckZone.Where(x => !(x is Unknown) && x.Card.IsSameCardAs(chosenCard)).ToArray())
                         if (card.Zone == c.DeckZone) Generic.Draw(c, card);
                 })));
             Register(61169, "DMF_518", new DestroyTask(EntityType.TARGET), configure: card =>

@@ -764,6 +764,18 @@ public sealed class FairBotState
                 if (copy.IdEntityDic.TryGetValue(card[SabberStoneCore.Actions.PayloadRules.Owner], out var ship)
                     && ship.Card.Id == "TSC_660t" && crewSources.Contains(ship[GameTag.CREATOR])) knownCrew.Add(card.Id);
         }
+        // Keywarden Ivory's chooser knows its discovered dual-class spell until Spellburst fires.
+        var ivoryPayloads = copyChooser.SetasideZone.Where(c => c[SabberStoneCore.Actions.PayloadRules.Key] == 61956).ToArray();
+        if (ivoryPayloads.Length != 0)
+        {
+            var ivorySources = new HashSet<int>(copy.HistoryFacts.Query.Discoveries()
+                .Where(d => d.ControllerId == copyChooser.Id && d.EntityIdsKnown)
+                .SelectMany(d => d.SelectedEntityIds).Where(copy.IdEntityDic.ContainsKey)
+                .Select(id => copy.IdEntityDic[id][GameTag.DISPLAYED_CREATOR]));
+            foreach (var card in ivoryPayloads)
+                if (copy.IdEntityDic.TryGetValue(card[SabberStoneCore.Actions.PayloadRules.Owner], out var ivory)
+                    && ivory.Card.Id == "YOP_018" && ivorySources.Contains(ivory.Id)) knownCrew.Add(card.Id);
+        }
         // carried-cards: a stored payload its owner's own hand/board card displays by identity (the card text names it, e.g.
         // a carved Treant's "Battlecry: Cast {0}" = TAG_SCRIPT_DATA_NUM_1 of the stored spell's dbf) is the owner's
         // knowledge. Live 2026-11-01 (tater96): masking it made the search play a carved Typhoon Treant as a plain 2/2.
@@ -1074,8 +1086,18 @@ public sealed class FairBotState
                 var held = copyChooser.HandZone[i];
                 if (held.Card.Id != "DMF_518") continue;
                 var price = chooser.HandZone[i].Cost;
+                int maxDiscount = copyChooser.DeckZone.Count;
                 held.OngoingEffect?.Remove();
-                int rootDiscount = Math.Max(0, held.Cost - price);
+                int rootDiscount = Math.Min(maxDiscount, Math.Max(0, held.Cost - price));
+                while (rootDiscount < maxDiscount)
+                {
+                    int candidate = rootDiscount;
+                    new SabberStoneCore.Auras.AdaptiveCostEffect(_ => candidate).Activate((Playable)held);
+                    int quoted = held.Cost;
+                    held.OngoingEffect?.Remove();
+                    if (quoted <= price) break;
+                    rootDiscount++;
+                }
                 int baselineNonOriginal = copyChooser.DeckZone.Count(x =>
                     !copy.HistoryFacts.Query.StartedInDeck(x.Id, copyChooser.Id));
                 new SabberStoneCore.Auras.AdaptiveCostEffect(p =>

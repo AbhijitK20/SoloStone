@@ -29,6 +29,7 @@ namespace SabberStoneCore.Actions
             try
             {
                 foreach (var move in transfers) move.Minion.Controller.BoardZone.Remove(move.Minion);
+                transfers.FirstOrDefault().Minion?.Game.AuraUpdate();
                 foreach (var move in transfers)
                 {
                     var minion = move.Minion;

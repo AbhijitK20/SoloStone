@@ -1125,5 +1125,150 @@ internal static class DarkmoonFaireProof
                 && p.BoardZone.Count(m => m.Card.Id == "CS2_125") == 1,
                 "Rally! excludes 4-cost Herald Soldier from 1-cost resurrection slot");
         }
+
+        // Codex round-3 #1: Shenanigans (YOP_017) turning a Summoned-When-Drawn minion into a Banana keeps IdEntityDic consistent.
+        {
+            var g = NewGame(CardClass.ROGUE, seed: 7);
+            var p = g.Player1;
+            var o = g.Player2;
+            Core2026Proof.End(g);
+            Play(g, AddToHand(o, "YOP_017")); // Shenanigans on opponent's turn
+            Core2026Proof.End(g); // Turn switches back to p; turn-start draw is draw #1!
+            var illusion = Entity.FromCard(p, Cards.FromId("EDR_260t"), zone: p.DeckZone); // Summoned When Drawn minion
+            int illusionId = illusion.Id;
+            var drawn = Generic.Draw(p, illusion);
+            Check(o.SecretZone.Count == 0
+                && drawn is Spell && drawn.Card.Id == "DMF_065t"
+                && g.IdEntityDic[illusionId] is Spell && g.IdEntityDic[illusionId].Card.Id == "DMF_065t"
+                && p.HandZone.Contains(drawn)
+                && !p.BoardZone.Any(m => m.Card.Id == "EDR_260t"),
+                "Shenanigans transforms Summoned-When-Drawn minion into Banana without summoning retired body");
+        }
+
+        // Codex round-3 #2: BoardRotationRules flushes aura removal before reassigning controller (Fandral Staghelm).
+        {
+            var g = NewGame(CardClass.DRUID);
+            var p = g.Player1;
+            var o = g.Player2;
+            var fandral = Summon(p, "OG_044");
+            g.DeathProcessingAndAuraUpdate();
+            Check(p[GameTag.CHOOSE_BOTH] == 1 && o[GameTag.CHOOSE_BOTH] == 0, "Fandral grants CHOOSE_BOTH to owner");
+            BoardRotationRules.SwitchSides(new System.Collections.Generic.List<(Minion, int)> { (fandral, 0) }, o.Hero);
+            Check(p[GameTag.CHOOSE_BOTH] == 0 && o[GameTag.CHOOSE_BOTH] == 1,
+                "Rotating Fandral moves CHOOSE_BOTH cleanly from previous controller to new controller");
+        }
+
+        // Codex round-3 #3: Shek'zara (DMF_516) captures selected card identity before Shenanigans (YOP_017) can transform the drawn copy.
+        {
+            var g = NewGame(CardClass.ROGUE, seed: 3);
+            var p = g.Player1;
+            var o = g.Player2;
+            foreach (var old in p.DeckZone.ToArray()) p.DeckZone.Remove(old);
+            Entity.FromCard(p, Cards.FromId("CS2_029"), zone: p.DeckZone);
+            Entity.FromCard(p, Cards.FromId("CS2_029"), zone: p.DeckZone);
+            Entity.FromCard(p, Cards.FromId("CS2_029"), zone: p.DeckZone);
+            Core2026Proof.End(g);
+            Play(g, AddToHand(o, "YOP_017")); // Shenanigans on opponent's turn
+            Core2026Proof.End(g); // Turn-start draw already consumed draw #1 of turn (or draws 1 of the 3 Fireballs; let's re-add 3rd Fireball if drawn)
+            while (p.DeckZone.Count < 3) Entity.FromCard(p, Cards.FromId("CS2_029"), zone: p.DeckZone);
+            int beforeFireballs = p.HandZone.Count(x => x.Card.Id == "CS2_029");
+            Play(g, AddToHand(p, "DMF_516"));
+            Check(p.Choice != null, "Shek'zara opens Discover against Shenanigans");
+            PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
+            Check(o.SecretZone.Count == 0
+                && p.HandZone.Any(x => x.Card.Id == "DMF_065t")
+                && p.HandZone.Count(x => x.Card.Id == "CS2_029") == beforeFireballs + 2
+                && p.DeckZone.Count == 0,
+                "Shek'zara still draws remaining copies after Shenanigans turns first drawn copy into a Banana");
+        }
+
+        // Codex round-3 #4: Bounced Sweet Tooth (DMF_517) keeps upgraded printed Stealth after Corrupting to DMF_517a.
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            var sweet = Summon(p, "DMF_517");
+            Play(g, AddToHand(p, "EX1_144"), sweet); // Shadowstep bounces Sweet Tooth (calls Minion.Reset)
+            Check(sweet.Zone == p.HandZone, "Sweet Tooth bounced back to hand");
+            p.UsedMana = 0;
+            Play(g, AddToHand(p, "CS2_182")); // 4-cost card corrupts Sweet Tooth (2) -> DMF_517a (Stealth)
+            var upgraded = (Minion)p.HandZone.Single(x => x.Id == sweet.Id);
+            Check(upgraded.Card.Id == "DMF_517a" && upgraded.HasStealth,
+                "Bounced Sweet Tooth retains printed Stealth after Corrupting into DMF_517a");
+        }
+
+        // Codex round-3 #5: Malevolent Strike (DMF_518) root discount handles capped Frost Plague + Loatheb accurately.
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            var o = g.Player2;
+            var strike = AddToHand(p, "DMF_518");
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            Core2026Proof.End(g);
+            Play(g, AddToHand(o, "FP1_030")); // Loatheb (+5 next turn)
+            Core2026Proof.End(g); // Back to p's turn; may draw 1 card from deck.
+            // Ensure exactly 2 non-original deck cards remain for this assertion.
+            foreach (var extra in p.DeckZone.Where(x => !g.HistoryFacts.Query.StartedInDeck(x.Id, p.Id)).ToArray())
+                p.DeckZone.Remove(extra);
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            CostRules.GrantFrostTax(p, o.Hero);
+            g.DeathProcessingAndAuraUpdate();
+            int expected = strike.Cost;
+            Check(expected == 9, $"Strike with 2 non-origin, Loatheb (+5), and Frost Plague (+1 capped at 10) costs 9 (got {expected})");
+            var masked = FairBotState.Create(g, p.PlayerId, 95, DeckStyle.Control);
+            var mg = masked.FingerprintGame;
+            var ms = mg.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            mg.AuraUpdate();
+            Check(ms.Cost == 9, $"Masked Strike preserves capped root cost 9 (got {ms.Cost})");
+            var cloned = mg.CloneExact();
+            var cs = cloned.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            cloned.AuraUpdate();
+            Check(cs.Cost == 9, $"Cloned masked Strike preserves capped root cost 9 (got {cs.Cost})");
+            Play(mg, AddToHand(mg.Player1, "LOOT_026")); // Consumes Frost Plague (+1) and adds +3 non-original spiders (-3): 9 - 1 - 3 = 5.
+            mg.DeathProcessingAndAuraUpdate();
+            Check(ms.Cost == 5, $"Masked Strike under Loatheb drops to 5 after Fal'dorei Strider consumes Frost Plague (got {ms.Cost})");
+        }
+
+        // Codex round-3 #6: Silencing Felsaber (YOP_002) publishes cleared CANT_ATTACK tag change on wire.
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, history: true);
+            var p = g.Player1;
+            var felsaber = Summon(p, "YOP_002");
+            g.DeathProcessingAndAuraUpdate();
+            Check(felsaber.CantAttack && felsaber[GameTag.CANT_ATTACK] == 1, "Felsaber starts unable to attack");
+            int cursor = g.PowerHistory.Full.Count;
+            felsaber.Silence();
+            g.DeathProcessingAndAuraUpdate();
+            Check(!felsaber.CantAttack && felsaber[GameTag.CANT_ATTACK] == 0, "Silenced Felsaber can attack");
+            var cleared = g.PowerHistory.Full.Skip(cursor).OfType<SabberStoneCore.Kettle.PowerHistoryTagChange>()
+                .Any(tc => tc.EntityId == felsaber.Id && tc.Tag == GameTag.CANT_ATTACK && tc.Value == 0);
+            Check(cleared, "Silencing Felsaber publishes CANT_ATTACK=0 tag change");
+        }
+
+        // Codex round-3 #7: Keywarden Ivory (YOP_018) keeps stored Discover reward for chooser only in FairBotState.
+        {
+            var g = NewGame(CardClass.MAGE, seed: 5);
+            var p = g.Player1;
+            var o = g.Player2;
+            Play(g, AddToHand(p, "YOP_018"));
+            Check(p.Choice != null && p.Choice.Choices.Count > 0, "Keywarden Ivory opens Discover");
+            string pickedId = g.IdEntityDic[p.Choice.Choices[0]].Card.Id;
+            PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
+
+            var chooserView = FairBotState.Create(g, p.PlayerId, 19, DeckStyle.Control);
+            var cvg = chooserView.FingerprintGame;
+            int cvHand = cvg.Player1.HandZone.Count;
+            Play(cvg, AddToHand(cvg.Player1, "GAME_005"));
+            Check(cvg.Player1.HandZone.Count == cvHand + 1 && cvg.Player1.HandZone.Any(x => x.Card.Id == pickedId),
+                "Keywarden Ivory chooser's FairBotState retains the discovered Spellburst reward");
+
+            var oppView = FairBotState.Create(g, o.PlayerId, 19, DeckStyle.Control);
+            var ovg = oppView.FingerprintGame;
+            var hiddenPayload = ovg.Player1.SetasideZone.Concat(ovg.Player2.SetasideZone)
+                .FirstOrDefault(x => x[SabberStoneCore.Actions.PayloadRules.Key] == 61956);
+            Check(hiddenPayload == null || hiddenPayload is Unknown,
+                "Opponent FairBotState still masks Keywarden Ivory's stored payload");
+        }
     }
 }

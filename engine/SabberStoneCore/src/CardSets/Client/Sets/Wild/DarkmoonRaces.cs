@@ -105,11 +105,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 }, DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, stack) =>
                 {
-                    if (stack.Playables.Count > 0) PayloadRules.StoreCard(s, 1, stack.Playables[0].Card);
+                    if (stack.Playables.Count > 0) PayloadRules.StoreCard(s, 61956, stack.Playables[0].Card);
                 }), TakeOffer()), configure: card => card.Power.Trigger = SpellburstRules.AfterSpell(
                     new CustomTask((g, c, s, t, stack) =>
                     {
-                        var stored = PayloadRules.Entries(s, 1).LastOrDefault();
+                        var stored = PayloadRules.Entries(s, 61956).LastOrDefault();
                         if (stored != null) Generic.DrawCard(c, stored.Card);
                     })));
             Register(61957, "YOP_019", new AddCardTo("YOP_019t", EntityType.HAND));
