@@ -239,6 +239,32 @@ namespace SabberStoneCore.Actions
             return true;
         }
 
+        /// <summary>Installs a quest directly into the secret zone alongside existing quests (e.g. Quest Accepted!
+        /// beginning three Shaman Quests simultaneously, or a Questline advancing to its next stage).</summary>
+        public static bool ForceInstall(Spell spell)
+        {
+            if (spell == null) return false;
+            var zone = spell.Controller.SecretZone;
+            if (zone.IsFull) return false;
+            if (QuestDefinition.TryGet(spell.Card.AssetId, out var definition))
+            {
+                if (zone.ModernQuests.Any(q => q.Card.IsSameCardAs(spell.Card))) return false;
+                spell.QuestState = new QuestState();
+                if (DamageListeners.ContainsKey(spell.Card.AssetId)) spell.Controller.MayHaveModernDamageListeners = true;
+                spell.QuestProgress = 0;
+                spell[GameTag.QUEST_PROGRESS_TOTAL] = definition.RequiredProgress;
+                zone.AddCoexistingQuest(spell, modern: true);
+                spell.Power.Trigger?.Activate(spell);
+                spell.IsExhausted = true;
+                return true;
+            }
+            if (zone.Quest != null) return false;
+            spell.Power.Trigger?.Activate(spell);
+            zone.AddCoexistingQuest(spell, modern: false);
+            spell.IsExhausted = true;
+            return true;
+        }
+
         // Most quests use effect 1 for progress and 0 for completion. Some cards list the two
         // effects in reverse order. Completion is always a sibling TRIGGER with the QUEST or QUESTLINE keyword.
         // The client builds the quest-complete animation and history tile from that second block (opposing_maestra, friendly_maestra and

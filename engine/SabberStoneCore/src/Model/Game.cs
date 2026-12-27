@@ -377,13 +377,29 @@ namespace SabberStoneCore.Model
 			// add power history create game
 			if (history) PowerHistory.Add(PowerHistoryBuilder.CreateGame(this, _players));
 
+			WhizbangRules.RecipeDeck p1Recipe = null, p2Recipe = null;
+			if (WhizbangRules.TryGetPrebuiltCardId(gameConfig.Player1Deck, out string p1Prebuilt))
+			{
+				DeckbuildingRules.Validate(new[] { p1Prebuilt }, gameConfig.Player1Sideboards, gameConfig.FormatType, drafted: gameConfig.DraftedDecks);
+				p1Recipe = WhizbangRules.SelectDeck(p1Prebuilt, Seed, 1);
+			}
+			if (WhizbangRules.TryGetPrebuiltCardId(gameConfig.Player2Deck, out string p2Prebuilt))
+			{
+				DeckbuildingRules.Validate(new[] { p2Prebuilt }, gameConfig.Player2Sideboards, gameConfig.FormatType, drafted: gameConfig.DraftedDecks);
+				p2Recipe = WhizbangRules.SelectDeck(p2Prebuilt, Seed, 2);
+			}
+
 			if (setupHeroes)
 			{
-				_players[0].AddHeroAndPower(gameConfig.Player1HeroCard ?? Cards.HeroCard(gameConfig.Player1HeroClass), gameConfig.Player1HeroPower);
+				var p1HeroCard = p1Recipe != null ? Cards.FromId(p1Recipe.HeroId) : gameConfig.Player1HeroCard ?? Cards.HeroCard(gameConfig.Player1HeroClass);
+				var p1PowerCard = p1Recipe != null ? (p1Recipe.HeroPowerId != null ? Cards.FromId(p1Recipe.HeroPowerId) : null) : gameConfig.Player1HeroPower;
+				_players[0].AddHeroAndPower(p1HeroCard, p1PowerCard);
 				_players[0].BaseClass = _players[0].HeroClass;
 				ApplyStartingHealth(_players[0], gameConfig.Player1StartingHealth);
 
-				_players[1].AddHeroAndPower(gameConfig.Player2HeroCard ?? Cards.HeroCard(gameConfig.Player2HeroClass), gameConfig.Player2HeroPower);
+				var p2HeroCard = p2Recipe != null ? Cards.FromId(p2Recipe.HeroId) : gameConfig.Player2HeroCard ?? Cards.HeroCard(gameConfig.Player2HeroClass);
+				var p2PowerCard = p2Recipe != null ? (p2Recipe.HeroPowerId != null ? Cards.FromId(p2Recipe.HeroPowerId) : null) : gameConfig.Player2HeroPower;
+				_players[1].AddHeroAndPower(p2HeroCard, p2PowerCard);
 				_players[1].BaseClass = _players[1].HeroClass;
 				ApplyStartingHealth(_players[1], gameConfig.Player2StartingHealth);
 			}
@@ -394,22 +410,25 @@ namespace SabberStoneCore.Model
 			OneTurnEffectEnchantments = new List<Enchantment>();
 
             bool reverseDecks = !gameConfig.Shuffle && !gameConfig.DrawWithRandom;
-            if (reverseDecks) gameConfig.Player2Deck?.Reverse();
+            if (reverseDecks && p2Recipe == null) gameConfig.Player2Deck?.Reverse();
 
             // Keep the configured player deck aligned with its slots across restarts.
-            if (gameConfig.Player1Deck != null)
-                foreach (var card in reverseDecks ? gameConfig.Player1Deck.AsEnumerable().Reverse() : gameConfig.Player1Deck)
+            var p1SourceDeck = p1Recipe != null ? p1Recipe.CardIds.Select(Cards.FromId).ToList() : gameConfig.Player1Deck;
+            if (p1SourceDeck != null)
+                foreach (var card in reverseDecks ? p1SourceDeck.AsEnumerable().Reverse() : p1SourceDeck)
                 {
                     Player1.DeckCards.Add(card);
                     FromCard(Player1, card, null, Player1.DeckZone);
                 }
-			gameConfig.Player2Deck?.ForEach(p =>
-			{
-				Player2.DeckCards.Add(p);
-				FromCard(Player2, p, null, Player2.DeckZone);
-			});
-            DeckbuildingRules.Bind(Player1, gameConfig.Player1Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
-            DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
+            var p2SourceDeck = p2Recipe != null ? p2Recipe.CardIds.Select(Cards.FromId).ToList() : gameConfig.Player2Deck;
+            if (p2SourceDeck != null)
+                foreach (var p in reverseDecks && p2Recipe != null ? p2SourceDeck.AsEnumerable().Reverse() : p2SourceDeck)
+                {
+                    Player2.DeckCards.Add(p);
+                    FromCard(Player2, p, null, Player2.DeckZone);
+                }
+            if (p1Recipe == null) DeckbuildingRules.Bind(Player1, gameConfig.Player1Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
+            if (p2Recipe == null) DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
 			if (gameConfig.DrawWithRandom)
 			{
 				gameConfig.Shuffle = false;
@@ -891,6 +910,10 @@ namespace SabberStoneCore.Model
             if (slotIds != null || passiveSlots != null)
                 RunDeckRules.InitializeSlots(Player1, slottedCards, _gameConfig.Player1RunLastSlot);
 			StartOfGameRules.AddLoadout(Player2, _gameConfig.Player2Loadout);
+            if (WhizbangRules.TryResolveStartOfGameCard(_gameConfig.Player1Deck, Seed, 1, out string p1Sog))
+                StartOfGameRules.AddLoadout(Player1, new[] { p1Sog });
+            if (WhizbangRules.TryResolveStartOfGameCard(_gameConfig.Player2Deck, Seed, 2, out string p2Sog))
+                StartOfGameRules.AddLoadout(Player2, new[] { p2Sog });
 			AddStartingBoard(Player1, _gameConfig.Player1StartingBoard);
 			AddStartingBoard(Player2, _gameConfig.Player2StartingBoard);
 			AddStartingWeapon(Player1, _gameConfig.Player1StartingWeapon);
@@ -1077,7 +1100,7 @@ namespace SabberStoneCore.Model
 					// Mulligan resolves (MainBegin), so the choice never includes them.
 					int slots = p == FirstPlayer ? 3 : 4;
 					var reserved = p.DeckZone.Where(q => q is Spell && q.Card[GameTag.SIDEQUEST] == 0
-						&& (q.Card[GameTag.QUEST] != 0 || q.Card[QuestRules.QuestlineTag] != 0)
+						&& (q.Card[GameTag.QUEST] != 0 || q.Card[QuestRules.QuestlineTag] != 0 || StartOfGameRules.IsGuaranteedOpening(q))
                         && !StartOfGameRules.Excluded(q))
 						.OrderBy(q => q.Card[QuestRules.QuestlineTag] != 0).Take(slots).ToArray();
 					foreach (var quest in reserved) Generic.Draw(p, quest);

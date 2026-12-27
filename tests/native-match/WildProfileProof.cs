@@ -33,7 +33,7 @@ internal static partial class Program
         Check(pool.Count == 52 && pool.All(c => LocalDecks.IsAdmittedWildCard(c.Id) && LocalDecks.IsLegalWildCard(c.Id)),
             "Wave-1 Wild pack pool matches 52 launch candidates");
         Check(LocalDecks.IsAdmittedWildCard("GVG_054") && LocalDecks.IsLegalWildCard("GVG_054"), "Ogre Warmaul is legal in Wild");
-        Check(!LocalDecks.IsLegalWildCard("BOT_914") && !LocalDecks.IsLegalWildCard("VAN_CS2_029"),
+        Check(!LocalDecks.IsLegalWildCard("TSC_032") && !LocalDecks.IsLegalWildCard("VAN_CS2_029"),
             "Unadmitted Wild cards and Classic VAN_ cards are excluded from Wild legality");
         Check(LocalDecks.IsLegalWildCard("CORE_CS2_029") && LocalDecks.IsLegalWildCard("GVG_001"),
             "Standard Core and admitted Wild cards are legal in Wild");
@@ -52,7 +52,7 @@ internal static partial class Program
             && NativeUIProjection.ForcesWildPlayability(true, "ICC_831")
             && NativeUIProjection.ForcesWildPlayability(true, "FP1_022")
             && NativeUIProjection.ForcesWildPlayability(true, "OG_133")
-            && !NativeUIProjection.ForcesWildPlayability(true, "BOT_914")
+            && !NativeUIProjection.ForcesWildPlayability(true, "TSC_032")
             && !NativeUIProjection.ForcesWildPlayability(true, "VAN_CS2_029")
             && !NativeUIProjection.ForcesWildPlayability(true, null),
             "Native gameplay-event playability bypass covers Wild admissions when active");
@@ -134,7 +134,7 @@ internal static partial class Program
             var ledger = new LocalCraftingLedger(p);
             Check(ledger.CommitBatch("GVG_110", CraftDirection.Craft, 1, p.OwnedCount("GVG_110")).Ok
                 && p.OwnedCount("GVG_110") >= 1, "admitted Wild Legendary (Dr. Boom) crafts");
-            Check(!ledger.CommitBatch("BOT_914", CraftDirection.Craft, 1, 0).Ok, "unadmitted Wild card is refused by crafting");
+            Check(!ledger.CommitBatch("TSC_032", CraftDirection.Craft, 1, 0).Ok, "unadmitted Wild card is refused by crafting");
             foreach (string id in mechMagePairs.Where(id => !LocalCardCatalog.IsCore(id)))
             {
                 int need = Math.Max(0, 2 - p.OwnedCount(id));
@@ -180,7 +180,7 @@ internal static partial class Program
             wildMatch.Start();
             Check(wildMatch.Game.PoolFormat == GenerationFormat.Wild, "Wild match runs with GenerationFormat.Wild pool");
             var matchPool = Cards.RandomPool(wildMatch.Game, PoolDestination.Hand);
-            Check(matchPool.All.Any(c => c.Id == "GVG_001") && !matchPool.All.Any(c => c.Id == "BOT_914"),
+            Check(matchPool.All.Any(c => c.Id == "GVG_001") && !matchPool.All.Any(c => c.Id == "TSC_032"),
                 "Wild match random pool contains admitted Wild cards and excludes unadmitted ones");
 
             var ranked = p.Begin("custom:" + wildDeckId, "priest", 42, null, null, null, CasualRules.WildRanked);
@@ -399,11 +399,11 @@ internal static partial class Program
         Check(LocalLadderMilestones.DisplayName("wild-legend") == "Wild Legend"
             && LocalLadderMilestones.DisplayName("wild-45") == "Wild Silver 5",
             "Wild milestone DisplayName formats floors and Legend");
-        var storedOutOfPool = LocalDecks.WildDraft("Rotated Wild", "HERO_08", new[] { "BOT_914" }, null, complete: false, stored: true);
-        Check(storedOutOfPool.IsWild && storedOutOfPool.CardIds.SequenceEqual(new[] { "BOT_914" }),
+        var storedOutOfPool = LocalDecks.WildDraft("Rotated Wild", "HERO_08", new[] { "TSC_032" }, null, complete: false, stored: true);
+        Check(storedOutOfPool.IsWild && storedOutOfPool.CardIds.SequenceEqual(new[] { "TSC_032" }),
             "stored Wild deck tolerates future rotated/unadmitted card on profile load");
         bool strictRejected = false;
-        try { LocalDecks.WildDraft("Rotated Wild", "HERO_08", new[] { "BOT_914" }, null, complete: false, stored: false); }
+        try { LocalDecks.WildDraft("Rotated Wild", "HERO_08", new[] { "TSC_032" }, null, complete: false, stored: false); }
         catch (InvalidOperationException) { strictRejected = true; }
         Check(strictRejected, "strict WildDraft still rejects unadmitted card on save/play");
         var beast = Cards.All.First(c => c.Collectible && LocalDecks.IsLegalWildCard(c.Id)
