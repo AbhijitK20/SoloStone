@@ -10038,12 +10038,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-secret-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-secret-mage",
+        "changes": "Matches NPC list npc-wild-secret-mage."
       }
     },
     {
@@ -10147,12 +10147,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-mech-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-mech-mage",
+        "changes": "Matches NPC list npc-wild-mech-mage."
       }
     },
     {
@@ -10264,12 +10264,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-secret-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-secret-paladin",
+        "changes": "Matches NPC list npc-wild-secret-paladin."
       }
     },
     {
@@ -10373,12 +10373,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-cube-warlock",
-        "changes": ""
+        "deckCode": "npc:npc-wild-cube-warlock",
+        "changes": "Matches NPC list npc-wild-cube-warlock."
       }
     },
     {
@@ -10478,12 +10478,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-jade-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-jade-druid",
+        "changes": "Matches NPC list npc-wild-jade-druid."
       }
     },
     {
@@ -10591,12 +10591,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-pirate-warrior",
-        "changes": ""
+        "deckCode": "npc:npc-wild-pirate-warrior",
+        "changes": "Matches NPC list npc-wild-pirate-warrior."
       }
     },
     {
@@ -10700,12 +10700,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-overload-shaman",
-        "changes": ""
+        "deckCode": "npc:npc-wild-overload-shaman",
+        "changes": "Matches NPC list npc-wild-overload-shaman."
       }
     },
     {
@@ -10805,12 +10805,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-kingsbane-rogue",
-        "changes": ""
+        "deckCode": "npc:npc-wild-kingsbane-rogue",
+        "changes": "Matches NPC list npc-wild-kingsbane-rogue."
       }
     },
     {
@@ -10966,12 +10966,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-reno-priest",
-        "changes": ""
+        "deckCode": "npc:npc-wild-reno-priest",
+        "changes": "Matches NPC list npc-wild-reno-priest."
       }
     },
     {
@@ -11075,12 +11075,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-11",
         "patch": "37.0.0.254477 (Wild Wave 1-3)",
-        "deckCode": "curated:npc-wild-deathstalker-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-deathstalker-hunter",
+        "changes": "Matches NPC list npc-wild-deathstalker-hunter."
       }
     },
     {
@@ -11187,12 +11187,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-odd-demon-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-odd-demon-hunter",
+        "changes": "Matches NPC list npc-wild-odd-demon-hunter."
       }
     },
     {
@@ -11300,12 +11300,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-outcast-demon-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-outcast-demon-hunter",
+        "changes": "Matches NPC list npc-wild-outcast-demon-hunter."
       }
     },
     {
@@ -11409,12 +11409,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-deathrattle-demon-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-deathrattle-demon-hunter",
+        "changes": "Matches NPC list npc-wild-deathrattle-demon-hunter."
       }
     },
     {
@@ -11516,12 +11516,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-even-unholy-dk",
-        "changes": ""
+        "deckCode": "npc:npc-wild-even-unholy-dk",
+        "changes": "Matches NPC list npc-wild-even-unholy-dk."
       }
     },
     {
@@ -11625,12 +11625,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-frost-burn-dk",
-        "changes": ""
+        "deckCode": "npc:npc-wild-frost-burn-dk",
+        "changes": "Matches NPC list npc-wild-frost-burn-dk."
       }
     },
     {
@@ -11762,12 +11762,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-blood-dk",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-blood-dk",
+        "changes": "Matches NPC list npc-wild-xl-blood-dk."
       }
     },
     {
@@ -11875,12 +11875,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-odd-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-odd-paladin",
+        "changes": "Matches NPC list npc-wild-odd-paladin."
       }
     },
     {
@@ -12076,12 +12076,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-reno-cariel-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-reno-cariel-paladin",
+        "changes": "Matches NPC list npc-wild-xl-reno-cariel-paladin."
       }
     },
     {
@@ -12184,12 +12184,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-even-shaman",
-        "changes": ""
+        "deckCode": "npc:npc-wild-even-shaman",
+        "changes": "Matches NPC list npc-wild-even-shaman."
       }
     },
     {
@@ -12385,12 +12385,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-reno-shudderwock-shaman",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-reno-shudderwock-shaman",
+        "changes": "Matches NPC list npc-wild-xl-reno-shudderwock-shaman."
       }
     },
     {
@@ -12538,12 +12538,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-guff-ramp-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-guff-ramp-druid",
+        "changes": "Matches NPC list npc-wild-xl-guff-ramp-druid."
       }
     },
     {
@@ -12651,12 +12651,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-cthun-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-cthun-druid",
+        "changes": "Matches NPC list npc-wild-cthun-druid."
       }
     },
     {
@@ -12758,12 +12758,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-shadow-aggro-priest",
-        "changes": ""
+        "deckCode": "npc:npc-wild-shadow-aggro-priest",
+        "changes": "Matches NPC list npc-wild-shadow-aggro-priest."
       }
     },
     {
@@ -12871,12 +12871,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-big-priest",
-        "changes": ""
+        "deckCode": "npc:npc-wild-big-priest",
+        "changes": "Matches NPC list npc-wild-big-priest."
       }
     },
     {
@@ -12984,12 +12984,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-odd-boom-warrior",
-        "changes": ""
+        "deckCode": "npc:npc-wild-odd-boom-warrior",
+        "changes": "Matches NPC list npc-wild-odd-boom-warrior."
       }
     },
     {
@@ -13185,12 +13185,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-reno-rokara-warrior",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-reno-rokara-warrior",
+        "changes": "Matches NPC list npc-wild-xl-reno-rokara-warrior."
       }
     },
     {
@@ -13298,12 +13298,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-odd-rogue",
-        "changes": ""
+        "deckCode": "npc:npc-wild-odd-rogue",
+        "changes": "Matches NPC list npc-wild-odd-rogue."
       }
     },
     {
@@ -13419,12 +13419,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-scabbs-lackey-rogue",
-        "changes": ""
+        "deckCode": "npc:npc-wild-scabbs-lackey-rogue",
+        "changes": "Matches NPC list npc-wild-scabbs-lackey-rogue."
       }
     },
     {
@@ -13620,12 +13620,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-reno-dawngrasp-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-reno-dawngrasp-mage",
+        "changes": "Matches NPC list npc-wild-xl-reno-dawngrasp-mage."
       }
     },
     {
@@ -13729,12 +13729,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-magnetic-mech-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-magnetic-mech-hunter",
+        "changes": "Matches NPC list npc-wild-magnetic-mech-hunter."
       }
     },
     {
@@ -13930,12 +13930,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-xl-reno-tamsin-warlock",
-        "changes": ""
+        "deckCode": "npc:npc-wild-xl-reno-tamsin-warlock",
+        "changes": "Matches NPC list npc-wild-xl-reno-tamsin-warlock."
       }
     },
     {
@@ -14039,12 +14039,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-casual-waygate-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-casual-waygate-mage",
+        "changes": "Matches NPC list npc-wild-casual-waygate-mage."
       }
     },
     {
@@ -14147,12 +14147,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-casual-zuljin-spell-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-casual-zuljin-spell-hunter",
+        "changes": "Matches NPC list npc-wild-casual-zuljin-spell-hunter."
       }
     },
     {
@@ -14256,12 +14256,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-casual-mill-rogue",
-        "changes": ""
+        "deckCode": "npc:npc-wild-casual-mill-rogue",
+        "changes": "Matches NPC list npc-wild-casual-mill-rogue."
       }
     },
     {
@@ -14369,12 +14369,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-casual-mech-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-casual-mech-paladin",
+        "changes": "Matches NPC list npc-wild-casual-mech-paladin."
       }
     },
     {
@@ -14482,12 +14482,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-casual-rafaam-darkglare-warlock",
-        "changes": ""
+        "deckCode": "npc:npc-wild-casual-rafaam-darkglare-warlock",
+        "changes": "Matches NPC list npc-wild-casual-rafaam-darkglare-warlock."
       }
     },
     {
@@ -14591,12 +14591,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-12",
         "patch": "37.0.0.254477 (Wild Waves 1-6)",
-        "deckCode": "curated:npc-wild-casual-cagehead-deathrattle-dk",
-        "changes": ""
+        "deckCode": "npc:npc-wild-casual-cagehead-deathrattle-dk",
+        "changes": "Matches NPC list npc-wild-casual-cagehead-deathrattle-dk."
       }
     },
     {
@@ -14701,12 +14701,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-14",
         "patch": "37.2.0.258741 (Wild Wave 7 - Ashes of Outland)",
-        "deckCode": "curated:npc-wild-outland-tempo-dh",
-        "changes": ""
+        "deckCode": "npc:npc-wild-outland-tempo-dh",
+        "changes": "Matches NPC list npc-wild-outland-tempo-dh."
       }
     },
     {
@@ -14810,12 +14810,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-14",
         "patch": "37.2.0.258741 (Wild Wave 7 - Ashes of Outland)",
-        "deckCode": "curated:npc-wild-pure-libram-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-pure-libram-paladin",
+        "changes": "Matches NPC list npc-wild-pure-libram-paladin."
       }
     },
     {
@@ -14919,12 +14919,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-14",
         "patch": "37.2.0.258741 (Wild Wave 7 - Ashes of Outland)",
-        "deckCode": "curated:npc-wild-kaelthas-spell-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-kaelthas-spell-druid",
+        "changes": "Matches NPC list npc-wild-kaelthas-spell-druid."
       }
     },
     {
@@ -15028,12 +15028,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-14",
         "patch": "37.2.0.258741 (Wild Wave 7 - Ashes of Outland)",
-        "deckCode": "curated:npc-wild-hanar-secret-rogue",
-        "changes": ""
+        "deckCode": "npc:npc-wild-hanar-secret-rogue",
+        "changes": "Matches NPC list npc-wild-hanar-secret-rogue."
       }
     },
     {
@@ -15137,12 +15137,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-14",
         "patch": "37.2.0.258741 (Wild Wave 7 - Ashes of Outland)",
-        "deckCode": "curated:npc-wild-bomb-warrior",
-        "changes": ""
+        "deckCode": "npc:npc-wild-bomb-warrior",
+        "changes": "Matches NPC list npc-wild-bomb-warrior."
       }
     },
     {
@@ -15242,12 +15242,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-14",
         "patch": "37.2.0.258741 (Wild Wave 7 - Ashes of Outland)",
-        "deckCode": "curated:npc-wild-outland-spell-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-outland-spell-mage",
+        "changes": "Matches NPC list npc-wild-outland-spell-mage."
       }
     },
     {
@@ -15345,12 +15345,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-druid",
+        "changes": "Matches NPC list npc-wild-uldum-druid."
       }
     },
     {
@@ -15505,12 +15505,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-hunter",
+        "changes": "Matches NPC list npc-wild-uldum-hunter."
       }
     },
     {
@@ -15608,12 +15608,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-paladin",
+        "changes": "Matches NPC list npc-wild-uldum-paladin."
       }
     },
     {
@@ -15711,12 +15711,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-priest",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-priest",
+        "changes": "Matches NPC list npc-wild-uldum-priest."
       }
     },
     {
@@ -15819,12 +15819,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-shaman",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-shaman",
+        "changes": "Matches NPC list npc-wild-uldum-shaman."
       }
     },
     {
@@ -15923,12 +15923,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-warlock",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-warlock",
+        "changes": "Matches NPC list npc-wild-uldum-warlock."
       }
     },
     {
@@ -16083,12 +16083,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-15",
         "patch": "37.0.0.254477 (Saviors of Uldum)",
-        "deckCode": "curated:npc-wild-uldum-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-uldum-mage",
+        "changes": "Matches NPC list npc-wild-uldum-mage."
       }
     },
     {
@@ -16193,12 +16193,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-galakrond-rogue",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-galakrond-rogue",
+        "changes": "Matches NPC list npc-wild-drg-galakrond-rogue."
       }
     },
     {
@@ -16303,12 +16303,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-galakrond-warrior",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-galakrond-warrior",
+        "changes": "Matches NPC list npc-wild-drg-galakrond-warrior."
       }
     },
     {
@@ -16409,12 +16409,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-galakrond-warlock",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-galakrond-warlock",
+        "changes": "Matches NPC list npc-wild-drg-galakrond-warlock."
       }
     },
     {
@@ -16519,12 +16519,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-galakrond-shaman",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-galakrond-shaman",
+        "changes": "Matches NPC list npc-wild-drg-galakrond-shaman."
       }
     },
     {
@@ -16629,12 +16629,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-galakrond-priest",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-galakrond-priest",
+        "changes": "Matches NPC list npc-wild-drg-galakrond-priest."
       }
     },
     {
@@ -16735,12 +16735,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-dragon-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-dragon-hunter",
+        "changes": "Matches NPC list npc-wild-drg-dragon-hunter."
       }
     },
     {
@@ -16841,12 +16841,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-17",
         "patch": "37.2.0.258741 (Wild Wave 7: DRG + YOD)",
-        "deckCode": "curated:npc-wild-drg-embiggen-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-drg-embiggen-druid",
+        "changes": "Matches NPC list npc-wild-drg-embiggen-druid."
       }
     },
     {
@@ -16945,12 +16945,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-21",
         "patch": "37.2.0.258741 (Wild Wave 16, Darkmoon Faire and Races)",
-        "deckCode": "curated:npc-wild-dmf-corrupt-control-warlock",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dmf-corrupt-control-warlock",
+        "changes": "Matches NPC list npc-wild-dmf-corrupt-control-warlock."
       }
     },
     {
@@ -17049,12 +17049,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-21",
         "patch": "37.2.0.258741 (Wild Wave 16, Darkmoon Faire and Races)",
-        "deckCode": "curated:npc-wild-dmf-clown-ramp-druid",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dmf-clown-ramp-druid",
+        "changes": "Matches NPC list npc-wild-dmf-clown-ramp-druid."
       }
     },
     {
@@ -17153,12 +17153,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-21",
         "patch": "37.2.0.258741 (Wild Wave 16, Darkmoon Faire and Races)",
-        "deckCode": "curated:npc-wild-dmf-cthun-control-warrior",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dmf-cthun-control-warrior",
+        "changes": "Matches NPC list npc-wild-dmf-cthun-control-warrior."
       }
     },
     {
@@ -17257,12 +17257,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-21",
         "patch": "37.2.0.258741 (Wild Wave 16, Darkmoon Faire and Races)",
-        "deckCode": "curated:npc-wild-dmf-wheel-spell-mage",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dmf-wheel-spell-mage",
+        "changes": "Matches NPC list npc-wild-dmf-wheel-spell-mage."
       }
     },
     {
@@ -17361,12 +17361,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-21",
         "patch": "37.2.0.258741 (Wild Wave 16, Darkmoon Faire and Races)",
-        "deckCode": "curated:npc-wild-dmf-menagerie-paladin",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dmf-menagerie-paladin",
+        "changes": "Matches NPC list npc-wild-dmf-menagerie-paladin."
       }
     },
     {
@@ -17465,12 +17465,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-21",
         "patch": "37.2.0.258741 (Wild Wave 16, Darkmoon Faire and Races)",
-        "deckCode": "curated:npc-wild-dmf-lifesteal-demon-hunter",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dmf-lifesteal-demon-hunter",
+        "changes": "Matches NPC list npc-wild-dmf-lifesteal-demon-hunter."
       }
     },
     {
@@ -17569,12 +17569,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-dk-frost-burn",
-        "changes": ""
+        "deckCode": "npc:npc-wild-dk-frost-aggro",
+        "changes": "Matches NPC list npc-wild-dk-frost-aggro."
       }
     },
     {
@@ -17674,12 +17674,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-dk-zerg-swarm",
-        "changes": ""
+        "deckCode": "curated-shop:wild-dk-zerg-swarm",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -17778,12 +17778,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-dh-questline-giants",
-        "changes": ""
+        "deckCode": "curated-shop:wild-dh-questline-giants",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -17798,12 +17798,13 @@
       "tag": "fan",
       "style": "control",
       "research": null,
-      "preview": "Layer Shattershard Turrets and Arkonite Defense Crystals with Return Policy, then launch huge Starships with The Exodar and Zilliax Deluxe 3000.",
+      "preview": "Build Starship pieces with Shattershard Turret and Arkonite Defense Crystal, replay Deathrattles via Return Policy, then launch with The Exodar.",
       "guide": {
-        "strategy": "Build Starship pieces early and replay them with Return Policy and Ravenous Felhunter. Stabilize with Zilliax Deluxe 3000, then launch with The Exodar.",
+        "strategy": "Stack Starship pieces early, then replay Arkonite Defense Crystal and Ravenous Felhunter with Return Policy. Stabilize using Zilliax Deluxe 3000 and launch with The Exodar.",
         "strategyCards": [
           "GDB_120",
           "MIS_102",
+          "GDB_100",
           "EDR_891",
           "TOY_330"
         ],
@@ -17904,12 +17905,12 @@
         }
       ],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-dh-deathrattle-starship",
-        "changes": ""
+        "deckCode": "curated-shop:wild-dh-deathrattle-starship",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18007,12 +18008,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-druid-questline-attack",
-        "changes": ""
+        "deckCode": "curated-shop:wild-druid-questline-attack",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18226,12 +18227,12 @@
         }
       ],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-druid-highlander-dragons",
-        "changes": ""
+        "deckCode": "curated-shop:wild-druid-highlander-dragons",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18335,12 +18336,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-hunter-beast-combo",
-        "changes": ""
+        "deckCode": "curated-shop:wild-hunter-beast-combo",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18443,12 +18444,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-hunter-secret-tourist",
-        "changes": ""
+        "deckCode": "curated-shop:wild-hunter-secret-tourist",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18545,12 +18546,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-mage-questline-ignite",
-        "changes": ""
+        "deckCode": "curated-shop:wild-mage-questline-ignite",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18651,12 +18652,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-mage-rainbow-sif",
-        "changes": ""
+        "deckCode": "curated-shop:wild-mage-rainbow-sif",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18758,12 +18759,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-paladin-modern-libram",
-        "changes": ""
+        "deckCode": "curated-shop:wild-paladin-modern-libram",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18860,18 +18861,18 @@
           "count": 1
         },
         {
-          "id": "WW_051",
+          "id": "BAR_873",
           "count": 2
         }
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-paladin-lynessa-tourist",
-        "changes": ""
+        "deckCode": "curated-shop:wild-paladin-lynessa-tourist",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -18924,7 +18925,7 @@
           "count": 1
         },
         {
-          "id": "REV_249",
+          "id": "AV_324",
           "count": 1
         },
         {
@@ -19020,15 +19021,15 @@
           "count": 1
         },
         {
-          "id": "TSC_209",
+          "id": "CORE_EX1_197",
           "count": 1
         },
         {
-          "id": "SW_441",
+          "id": "UNG_029",
           "count": 1
         },
         {
-          "id": "REV_252",
+          "id": "TRL_097",
           "count": 1
         },
         {
@@ -19084,12 +19085,12 @@
         }
       ],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-priest-xl-reno-shadow",
-        "changes": ""
+        "deckCode": "curated-shop:wild-priest-xl-reno-shadow",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19193,12 +19194,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-priest-overheal-hedanis",
-        "changes": ""
+        "deckCode": "curated-shop:wild-priest-overheal-hedanis",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19235,7 +19236,7 @@
           "count": 2
         },
         {
-          "id": "DED_004",
+          "id": "ICC_221",
           "count": 2
         },
         {
@@ -19297,12 +19298,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-rogue-modern-kingsbane",
-        "changes": ""
+        "deckCode": "curated-shop:wild-rogue-modern-kingsbane",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19409,12 +19410,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-rogue-scarab-bounce",
-        "changes": ""
+        "deckCode": "curated-shop:wild-rogue-scarab-bounce",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19534,12 +19535,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-shaman-shudderwock-meta",
-        "changes": ""
+        "deckCode": "curated-shop:wild-shaman-shudderwock-meta",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19638,12 +19639,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-shaman-nature-lightning",
-        "changes": ""
+        "deckCode": "curated-shop:wild-shaman-nature-lightning",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19742,12 +19743,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-warlock-demon-seed",
-        "changes": ""
+        "deckCode": "curated-shop:wild-warlock-demon-seed",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19850,12 +19851,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-warlock-excavate-snake",
-        "changes": ""
+        "deckCode": "curated-shop:wild-warlock-excavate-snake",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -19955,12 +19956,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-warrior-odyn-armor",
-        "changes": ""
+        "deckCode": "curated-shop:wild-warrior-odyn-armor",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     },
     {
@@ -20064,12 +20065,12 @@
       ],
       "sideboards": [],
       "source": {
-        "site": "SoloStone Wild Curated",
-        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/npc/wild-decks-v1.json",
+        "site": "SoloStone Curated (Full Wild)",
+        "url": "https://github.com/KeyStarr/SoloStone/blob/main/data/shop/recipes-v1.json",
         "accessed": "2026-12-27",
         "patch": "37.0.0.254477 (Full Wild)",
-        "deckCode": "curated:wild-warrior-warptooth-pirates",
-        "changes": ""
+        "deckCode": "curated-shop:wild-warrior-warptooth-pirates",
+        "changes": "Standalone curated Full-Wild 2026 shop recipe (not a verbatim NPC list)."
       }
     }
   ]
