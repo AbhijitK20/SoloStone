@@ -18,6 +18,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
     internal static class WhizbangDkDhCards
     {
         private const int SilkStitchKey = 104632;
+        private const int StitchensewKey = 104641;
 
         private static readonly string[] FirstEditionDhPool =
         {
@@ -26,16 +27,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             "TOY_401t", "TOY_401t2"
         };
 
-        private static void GiveStitch(Game g, IEntity source, Minion host, int dbf1, int dbf2, int dbf3)
+        private static void GiveStitch(Game g, IEntity source, Minion host, IEnumerable<Card> chain)
         {
-            if (host == null || dbf1 <= 0) return;
+            if (host == null || chain == null) return;
+            var cards = chain.Where(x => x != null).ToArray();
+            if (cards.Length == 0) return;
             var enchCard = Cards.FromId("TOY_830e");
             if (enchCard == null) return;
             var actor = Enchantment.GetInstance(host.Controller, source as IPlayable ?? host, host, enchCard);
-            actor[GameTag.HIDDEN_CHOICE] = dbf1;
-            actor[CombatRules.ScratchTag1] = dbf1;
-            actor[CombatRules.ScratchTag2] = dbf2;
-            actor[CombatRules.ScratchTag3] = dbf3;
+            foreach (var card in cards)
+                PayloadRules.StoreCard(actor, StitchensewKey, card, PayloadPolicy.Copy);
         }
 
         private static void HeadlessHorsemanBattlecry(Game g, Controller c, IEntity s, IPlayable t, TaskStack k)
@@ -265,36 +266,50 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var pick = k.Playables?.LastOrDefault();
-                    if (pick != null) { s[CombatRules.ScratchTag1] = pick.Card.AssetId; Generic.RemoveFromZone(c, pick); c.GraveyardZone.Add(pick); }
+                    if (pick != null)
+                    {
+                        PayloadRules.StoreCard(s, StitchensewKey, pick.Card, PayloadPolicy.Copy);
+                        Generic.RemoveFromZone(c, pick);
+                        c.GraveyardZone.Add(pick);
+                    }
                 }),
                 new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 3)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var pick = k.Playables?.LastOrDefault();
-                    if (pick != null) { s[CombatRules.ScratchTag2] = pick.Card.AssetId; Generic.RemoveFromZone(c, pick); c.GraveyardZone.Add(pick); }
+                    if (pick != null)
+                    {
+                        PayloadRules.StoreCard(s, StitchensewKey, pick.Card, PayloadPolicy.Copy);
+                        Generic.RemoveFromZone(c, pick);
+                        c.GraveyardZone.Add(pick);
+                    }
                 }),
                 new DiscoverThenContinueTask((g, c, s, k) => DistinctOffers(g, ClassOrNeutralPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 1)), DiscoverRealRules.PrepareDiscover),
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var pick = k.Playables?.LastOrDefault();
-                    if (pick != null) { s[CombatRules.ScratchTag3] = pick.Card.AssetId; Generic.RemoveFromZone(c, pick); c.GraveyardZone.Add(pick); }
+                    if (pick != null)
+                    {
+                        PayloadRules.StoreCard(s, StitchensewKey, pick.Card, PayloadPolicy.Copy);
+                        Generic.RemoveFromZone(c, pick);
+                        c.GraveyardZone.Add(pick);
+                    }
                     if (s is Minion doc)
                     {
-                        int d1 = doc[CombatRules.ScratchTag1], d2 = doc[CombatRules.ScratchTag2], d3 = doc[CombatRules.ScratchTag3];
-                        int first = d1 > 0 ? d1 : d2 > 0 ? d2 : d3;
-                        int second = d1 > 0 ? d2 : d2 > 0 ? d3 : 0;
-                        int third = d1 > 0 ? d3 : 0;
-                        GiveStitch(g, doc, doc, first, second, third);
+                        var entries = PayloadRules.Entries(doc, StitchensewKey);
+                        var chain = entries.Select(p => p.Card).ToArray();
+                        foreach (var entry in entries) PayloadRules.Remove(entry);
+                        GiveStitch(g, doc, doc, chain);
                     }
                 }))));
             R(r, 106494, "TOY_830e", card => Death(card, (g, c, s, t, k) =>
             {
                 if (!(t is Enchantment e)) return;
-                int nextDbf = e[CombatRules.ScratchTag1];
-                if (nextDbf <= 0) return;
-                var summoned = SummonCard(g, c, Cards.FromAssetId(nextDbf), s);
-                if (summoned != null && e[CombatRules.ScratchTag2] > 0)
-                    GiveStitch(g, s, summoned, e[CombatRules.ScratchTag2], e[CombatRules.ScratchTag3], 0);
+                var chain = PayloadRules.Entries(e, StitchensewKey).Select(entry => entry.Card).ToArray();
+                if (chain.Length == 0) return;
+                var summoned = SummonCard(g, c, chain[0], s);
+                if (summoned != null && chain.Length > 1)
+                    GiveStitch(g, s, summoned, chain.Skip(1));
             }));
 
             // ========================== DEMON HUNTER (13) ==========================
@@ -317,8 +332,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         var pick = k.Playables?.LastOrDefault();
                         if (pick == null) return;
                         var chosenCard = pick.Card;
-                        Generic.RemoveFromZone(c, pick);
-                        c.GraveyardZone.Add(pick);
+                        ClaimChosenToHand(c, k);
                         TriggerCardDeathrattle(g, c, s, chosenCard);
                     })));
             });

@@ -4,6 +4,7 @@ using System.Linq;
 using SabberStoneCore.Actions;
 using SabberStoneCore.Auras;
 using SabberStoneCore.Conditions;
+using SabberStoneCore.EffectSystem;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
@@ -188,20 +189,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         })
                     },
                     PowerTask = new DecisionBattlecryTask("wild/TOY_054/v1",
-                        new DiscoverThenContinueTask((g, c, s, k) =>
-                            s[CombatRules.ScratchTag1] > 0 && c.DeckZone.Count > 0
-                                ? DistinctOffers(g, c.DeckZone.Select(p => p.Card))
-                                : Array.Empty<Card>(), DiscoverRealRules.PrepareDiscover),
-                        new CustomTask((g, c, s, t, k) =>
-                        {
-                            var chosen = k.Playables?.LastOrDefault();
-                            if (chosen == null) return;
-                            var cardDef = chosen.Card;
-                            Generic.RemoveFromZone(c, chosen);
-                            c.GraveyardZone.Add(chosen);
-                            var real = c.DeckZone.FirstOrDefault(p => p.Card.IsSameCardAs(cardDef));
-                            if (real != null) Generic.Draw(c, real);
-                        }))
+                        new ConditionTask(EntityType.SOURCE, new SelfCondition(CardGraderPowered)),
+                        new FlagTask(false, EffectContext.Task(_ => TaskState.STOP)),
+                        new DiscoverThenContinueTask(DiscoverEntitySource.Deck, DiscoverEntityAction.Draw, markDiscover: true))
                 };
             });
 

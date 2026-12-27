@@ -491,7 +491,8 @@ internal static class WhizbangProof
             int handBefore = g.Player1.HandZone.Count;
             Check(Play(g.Player1, Hand(g.Player1, "MIS_102")), "MIS_102 plays");
             PickFirstChoice(g.Player1);
-            Check(g.Player1.HandZone.Count == handBefore + 1, "MIS_102 triggers played Deathrattle");
+            Check(g.Player1.HandZone.Any(x => x.Card.Id == "EX1_096"), "MIS_102 adds discovered Deathrattle card to hand");
+            Check(g.Player1.HandZone.Count == handBefore + 2, $"MIS_102 adds card AND triggers Deathrattle draw (delta={g.Player1.HandZone.Count - handBefore})");
         }
         // MIS_710 Sock Puppet Slitherspear + MIS_911 Gibbering Reject + TOY_028 Spirit of the Team
         {
@@ -1632,9 +1633,13 @@ internal static class WhizbangProof
             Check(g.Player2.Hero.Health == hp0, $"P2-1A: Shudderblock blocked all 3 PlayTask Sinister Strikes (hp={g.Player2.Hero.Health}, expected={hp0})");
         }
 
-        // P2-1B. Indirect Deathrattle spell cast during Shudderblock Battlecry is NOT blocked
+        // P2-1B. Indirect Deathrattle spell cast WHILE Shudderblock suppression is STILL ACTIVE is NOT blocked
         {
-            var g = NewGame(p1: CardClass.SHAMAN);
+            var g = NewGame(p1: CardClass.MAGE);
+            foreach (var x in g.Player1.DeckZone.ToArray()) g.Player1.DeckZone.Remove(x);
+            Deck(g.Player1, "CS2_062"); // Hellfire (3 dmg to all characters)
+            Deck(g.Player1, "CS2_075"); // Sinister Strike (for pick #2)
+            Deck(g.Player1, "CS2_075"); // Sinister Strike (for pick #3)
             var wisp = Board(g.Player1, "CS2_231");
             // Attach TOY_822e storing Sinister Strike (CS2_075) to friendly Wisp
             var silk = Hand(g.Player1, "TOY_822");
@@ -1644,10 +1649,23 @@ internal static class WhizbangProof
             int hp0 = g.Player2.Hero.Health;
             Check(Play(g.Player1, Hand(g.Player1, "TOY_501")), "P2-1B: Shudderblock plays");
             g.Player1.UsedMana = 0;
-            // Fire Elemental kills friendly Wisp during Shudderblock Battlecry -> Wisp's Deathrattle casts Sinister Strike
-            Check(Play(g.Player1, Hand(g.Player1, "CS2_042"), wisp), "P2-1B: Fire Elemental kills stitched Wisp under Shudderblock");
-            Check(wisp.IsDead, "P2-1B: Wisp died");
-            Check(g.Player2.Hero.Health == hp0 - 3, $"P2-1B: indirect Deathrattle Sinister Strike still dealt 3 face dmg (hp={g.Player2.Hero.Health}, expected={hp0 - 3})");
+            Check(Play(g.Player1, Hand(g.Player1, "ULD_236")), "P2-1B: Tortollan Pilgrim opens 3 Shudderblock picks");
+            Check(g.Player1.Choice != null, "P2-1B: Pilgrim pick #1 open");
+            // Choose Hellfire on pick #1 -> AutoPlayRules runs DeathProcessingAndAuraUpdate WHILE Shudderblock suppression is STILL ACTIVE!
+            int hellfireOffer = g.Player1.Choice.Choices.First(id => g.IdEntityDic[id].Card.Id == "CS2_062");
+            Check(g.TryAnswer(new DecisionAnswer(g.Player1.Choice.DecisionId, g.Player1.Id, new[] { hellfireOffer }), out string err),
+                $"P2-1B: Pilgrim pick #1 failed: {err}");
+            Check(g.Player1.Choice != null, "P2-1B: Shudderblock Battlecry is STILL active (pick #2 pending)");
+            Check(wisp.IsDead, "P2-1B: Wisp died during pick #1 while suppression remained active");
+            // Hellfire's 3 face dmg was blocked, while Wisp's indirect Deathrattle Sinister Strike dealt 3 face dmg!
+            Check(g.Player2.Hero.Health == hp0 - 3,
+                $"P2-1B: Hellfire blocked & indirect Deathrattle dealt 3 face dmg while active (hp={g.Player2.Hero.Health}, expected={hp0 - 3})");
+            // Finish remaining 2 Shudderblock picks (Sinister Strikes) -> both blocked!
+            PickFirstChoice(g.Player1);
+            PickFirstChoice(g.Player1);
+            Check(g.Player1.Choice == null, "P2-1B: Pilgrim finished all 3 picks");
+            Check(g.Player2.Hero.Health == hp0 - 3,
+                $"P2-1B: remaining 2 Pilgrim Sinister Strikes also blocked (hp={g.Player2.Hero.Health}, expected={hp0 - 3})");
         }
 
         // P2-2. DiscoverRealRules.PrepareDiscover on genuine Discovers (Window Shopper, Scarab Keychain); Pro Gamer unmarked
@@ -1733,6 +1751,57 @@ internal static class WhizbangProof
             Check(Play(g.Player1, Hand(g.Player1, "TOY_378")), "P2-6: Galactic Projection Orb plays with 0 player-cast spells");
             int castsAfter = g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed && f.CasterKind == HistoryCastKind.Effect);
             Check(castsAfter == castsBefore, $"P2-6: Orb replayed 0 effect-cast spells (delta={castsAfter - castsBefore})");
+        }
+
+        // P3-2. Card Grader (TOY_054): entity-bound deck Discover draws the real discounted entity (and skips when unpowered)
+        {
+            var g = NewGame(p1: CardClass.ROGUE);
+            foreach (var x in g.Player1.DeckZone.ToArray()) g.Player1.DeckZone.Remove(x);
+            var ogre = Deck(g.Player1, "CS2_200");
+            // Unpowered Card Grader does NOT open Discover
+            Check(Play(g.Player1, Hand(g.Player1, "TOY_054")), "P3-2: unpowered Card Grader plays without Discover");
+            Check(g.Player1.Choice == null, "P3-2: unpowered Card Grader opened no choice");
+            // Powered Card Grader opens entity-bound deck Discover; discount on chosen deck entity persists in hand
+            var grader = Hand(g.Player1, "TOY_054");
+            Check(Play(g.Player1, Hand(g.Player1, "GAME_005")), "P3-2: Coin powers Card Grader in hand");
+            g.Player1.UsedMana = 0;
+            int disc0 = g.HistoryFacts.Query.Discoveries().Count();
+            Check(Play(g.Player1, grader), "P3-2: powered Card Grader plays");
+            Check(g.Player1.Choice != null && g.Player1.Choice.HistoryDiscoverId != 0, "P3-2: powered Card Grader opened real Discover");
+            // Verify offer is entity-bound to the deck entity (BoundEntity == ogre.Id)
+            int offerId = g.Player1.Choice.Choices[0];
+            Check(g.IdEntityDic[offerId][DiscoverRealRules.BoundEntity] == ogre.Id, "P3-2: Card Grader offer is entity-bound to deck entity");
+            PickFirstChoice(g.Player1);
+            Check(g.HistoryFacts.Query.Discoveries().Count() == disc0 + 1, "P3-2: Card Grader recorded DiscoverCompletedFact");
+            Check(ogre.Zone == g.Player1.HandZone, "P3-2: exact deck entity was drawn into hand");
+        }
+
+        // P3-3. Dr. Stitchensew (TOY_830): copied board minion retains PayloadPolicy.Copy stitch chain through all 3 deaths
+        {
+            var g = NewGame(p1: CardClass.DEATHKNIGHT);
+            var doc = Hand(g.Player1, "TOY_830");
+            Check(Play(g.Player1, doc), "P3-3: Dr. Stitchensew plays");
+            PickFirstChoice(g.Player1); // 5-Cost
+            PickFirstChoice(g.Player1); // 3-Cost
+            PickFirstChoice(g.Player1); // 1-Cost
+            Check(g.Player1.Choice == null, "P3-3: Dr. Stitchensew finished 3 Discovers");
+            var copy = Generic.Copy(g.Player1, doc, (Minion)doc, Zone.PLAY, preserveBoardMinionState: true) as Minion;
+            Check(copy != null && copy.Zone == g.Player1.BoardZone, "P3-3: Dr. Stitchensew copied onto board");
+            // Death 1 (copied Dr. Stitchensew -> 5-Cost)
+            copy.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var m5 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Id != doc.Id && m.Card.Cost == 5);
+            Check(m5 != null, "P3-3: copied Dr. Stitchensew Deathrattle summoned 5-Cost minion");
+            // Death 2 (5-Cost -> 3-Cost)
+            m5.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var m3 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Id != doc.Id && m.Card.Cost == 3);
+            Check(m3 != null, "P3-3: copied chain 2nd Deathrattle summoned 3-Cost minion");
+            // Death 3 (3-Cost -> 1-Cost)
+            m3.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var m1 = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Id != doc.Id && m.Card.Cost == 1);
+            Check(m1 != null, "P3-3: copied chain 3rd Deathrattle summoned 1-Cost minion");
         }
     }
 
