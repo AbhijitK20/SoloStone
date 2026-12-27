@@ -206,6 +206,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.Paradise.ParadiseModules.Apply(register);
             Sets.Wild.WondersReprints.Apply(register);
             Sets.Wild.WondersCards.Apply(register);
+            Sets.Wild.WondersTotemCards.Apply(register);
             Sets.Wild.SunkenCity.Apply(register);
             Sets.Wild.Alterac.AlteracCards.Apply(register);
             WildEffectHooks.TryCounterPlayedMinion = Sets.Wild.SunkenCity.TryCounterPlayedMinion;

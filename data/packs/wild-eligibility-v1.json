@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 25,
+  "currentPoolVersion": 26,
   "boosterId": 714,
   "expansions": [
     {
@@ -2921,6 +2921,13 @@
         "EX1_131", "EX1_134", "EX1_145", "EX1_165", "EX1_180", "EX1_181", "EX1_182", "EX1_185", "EX1_188", "EX1_189",
         "EX1_248", "EX1_250", "EX1_258", "EX1_259", "EX1_304", "EX1_310", "EX1_312", "EX1_319", "EX1_323", "EX1_577",
         "EX1_614", "EX1_620", "NEW1_008", "PRO_001"
+      ]
+    },
+    {
+      "poolVersion": 26,
+      "label": "wave-26-totally-totems",
+      "cards": [
+        "WON_091"
       ]
     }
   ]

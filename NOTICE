@@ -291,6 +291,10 @@ SoloStone contributors wrote these card scripts natively against SoloStone's eng
 InfuseRules, LocationRules, DormantRules, SwapRules, SecretRules, PlayLockRules, PayloadRules, LichKingGuessRules,
 and DecisionBattlecryTask/DecisionSpellTask). Files inside engine/ are licensed under AGPL-3.0.
 
+`WON_091` (Totally Totems), `CS2_058` (Strength Totem), and `CS2_058e` (Strength of Earth) reference the retail
+summon order and `REQ_NUM_MINION_SLOTS` behavior documented in OpenHS Server `WondersCardsGenHs5.cs`
+(commit 0907834, AGPL-3.0).
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in
