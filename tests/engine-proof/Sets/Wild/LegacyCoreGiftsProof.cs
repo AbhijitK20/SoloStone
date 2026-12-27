@@ -6,6 +6,7 @@ using SabberStoneCore.CardSets.Client.Sets.Wild;
 using SabberStoneCore.Config;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Identity;
+using SabberStoneCore.Loader;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Decisions;
 using SabberStoneCore.Model.Entities;
@@ -180,21 +181,55 @@ internal static class LegacyCoreGiftsProof
                 Check(!LocalCardCatalog.WithinCopyLimits(new[] { a, a, b }), "Non-legendary blocks 2+1 " + a + "+" + b);
             }
         }
+        // Finding 6: mirrors inherit PoweredUp conditions alongside Power.
+        foreach (var (baseId, mirrorId) in new[] { ("RLK_085", "LEG_RLK_085"), ("RLK_101", "LEG_RLK_101"), ("RLK_715", "LEG_RLK_715"), ("RLK_753", "LEG_RLK_753"), ("CS3_017", "LEG_CS3_017") })
+            Check(PoweredUp.HasCondition(Cards.FromId(baseId)) && PoweredUp.HasCondition(Cards.FromId(mirrorId)),
+                mirrorId + " inherits PoweredUp condition from " + baseId);
+        var pg = NewGame(CardClass.DEATHKNIGHT);
+        var legSpender = Give(pg.Player1, "LEG_RLK_753");
+        Check(!PoweredUp.IsMet(legSpender), "LEG_RLK_753 not powered up at 0 Corpses");
+        CorpseRules.Gain(pg.Player1, 1);
+        Check(PoweredUp.IsMet(legSpender), "LEG_RLK_753 powered up at 1 Corpse");
     }
 
     private static void AuditHarthHands()
     {
-        var unimpl = new List<string>();
+        Check(LegacyGiftsCards.HarthHands.Length == 13, "GIFT_01 has 13 iconic hands");
         foreach (var hand in LegacyGiftsCards.HarthHands)
         {
+            Check(hand.CardIds.Length == 8, $"GIFT_01 {hand.Key} hand has 8 cards");
             foreach (string id in hand.CardIds)
             {
                 Card c = Cards.FromId(id);
-                if (c == null || !c.Implemented) unimpl.Add($"{hand.Key}:{id}");
+                Check(c != null && c.Implemented, $"GIFT_01 {hand.Key}:{id} must be implemented");
             }
         }
-        Console.WriteLine("INFO GIFT_01 unimplemented iconic hand cards: " +
-            (unimpl.Count == 0 ? "none" : string.Join(", ", unimpl)));
+        // Verify un-admitted dependencies stay out of WildCatalog.
+        foreach (string dep in new[] { "SW_040", "TSC_052", "TSC_069", "YOP_011" })
+            Check(!WildCatalog.IsAdmitted(dep), dep + " stays un-admitted");
+
+        // Positive behavior proofs for TSC_052, TSC_069, YOP_011.
+        var g = NewGame(CardClass.MAGE, p1Deck: Deck("CS2_182"));
+        Play(g, Give(g.Player1, "TSC_052"));
+        Choose(g, g.Player1, 0);
+        var nagaling = g.Player1.HandZone.Single(p => p.Card.Id == "TSC_052t");
+        Check(PayloadRules.Entries(nagaling, 1).Length == 1, "TSC_052 teaches a spell to Nagaling");
+
+        g = NewGame(CardClass.MAGE);
+        var murloc = Board(g.Player1, "CS2_168"); // Murloc Raider
+        Play(g, Give(g.Player1, "TSC_069"), murloc);
+        Choose(g, g.Player1, 0);
+        Check(g.Player1.HandZone.Count == 1 && g.Player1.HandZone[0].Card.IsRace(Race.MURLOC),
+            "TSC_069 discovers a minion matching target race");
+
+        g = NewGame(CardClass.PALADIN);
+        var libram = Give(g.Player1, "YOP_011"); // 7-cost
+        var big = Give(g.Player1, "CS2_200"); // 6-cost, should not corrupt
+        Play(g, big);
+        Check(libram.Card.Id == "YOP_011", "YOP_011 does not corrupt on lower-cost card");
+        g.Player1.UsedMana = 0;
+        Play(g, Give(g.Player1, "EX1_561"), g.Player2.Hero); // 9-cost Alexstrasza
+        Check(libram.Card.Id == "YOP_011t" && libram.HasLifeSteal, "YOP_011 corrupts to Lifesteal on higher-cost card");
     }
 
     private static void ProofCore2021()
@@ -211,15 +246,18 @@ internal static class LegacyCoreGiftsProof
         Play(g, Give(g.Player1, "CS3_002"), target);
         Check(g.Player1.BoardZone.Any(m => m.Card.Id == "CS3_002t"), "CS3_002 >=5 summons 5/5 Demon");
 
-        // CS3_003 Felsoul Jailer
+        // CS3_003 Felsoul Jailer (including generated Zombeast/custom-definition preservation via PayloadRules)
         g = NewGame(CardClass.WARLOCK);
-        Give(g.Player2, "CS2_182");
+        var customCard = Cards.FromId("CS2_182").WithBaseStats(9, 11);
+        Entity.FromCard(g.Player2, customCard, zone: g.Player2.HandZone);
         var jailer = Give(g.Player1, "CS3_003");
         Play(g, jailer);
         Check(g.Player2.HandZone.Count == 0, "CS3_003 discards enemy minion");
         g.Player1.BoardZone.Single(m => m.Card.Id == "CS3_003").Destroy();
         g.DeathProcessingAndAuraUpdate();
-        Check(g.Player2.HandZone.Any(p => p.Card.Id == "CS2_182"), "CS3_003 DR returns discarded minion");
+        var returnedMinion = g.Player2.HandZone.SingleOrDefault(p => p.Card.Id == "CS2_182");
+        Check(returnedMinion != null && returnedMinion.Card.ATK == 9 && returnedMinion.Card.Health == 11,
+            "CS3_003 DR returns discarded minion with preserved generated definition");
 
         // CS3_005 Vanessa VanCleef (Combo)
         g = NewGame(CardClass.ROGUE, CardClass.MAGE);
@@ -269,11 +307,19 @@ internal static class LegacyCoreGiftsProof
         Check(g.Process(atk), "enemy yeti attacks");
         Check(yeti.IsDead || yeti.Zone != g.Player2.BoardZone, "CS3_016 destroys 4-dmg enemy attacker");
 
-        // CS3_019 Kor'vas Bloodthorn
+        // CS3_019 Kor'vas Bloodthorn (returns to hand normally; destroyed if Outcast card refills hand to full)
         g = NewGame(CardClass.DEMONHUNTER);
         Play(g, Give(g.Player1, "CS3_019"));
         Play(g, Give(g.Player1, "CS3_017"));
         Check(g.Player1.HandZone.Any(p => p.Card.Id == "CS3_019"), "CS3_019 returns after playing Outcast card");
+
+        g = NewGame(CardClass.DEMONHUNTER, p1Deck: Deck("CS2_182", "CS2_182", "CS2_182"));
+        Play(g, Give(g.Player1, "CS3_019"));
+        for (int i = 0; i < 9; i++) Give(g.Player1, "CS2_231");
+        var sight = Give(g.Player1, "BT_491"); // Spectral Sight: Outcast draws 2 (9 -> 10, hand full!)
+        Play(g, sight);
+        Check(!g.Player1.BoardZone.Any(m => m.Card.Id == "CS3_019") && !g.Player1.HandZone.Any(p => p.Card.Id == "CS3_019"),
+            "CS3_019 is destroyed when Outcast card fills hand to 10");
 
         // CS3_021 Enslaved Fel Lord (Cleave)
         Check(Cards.FromId("CS3_021")[CombatRules.Cleave] != 0, "CS3_021 has Cleave tag");
@@ -517,17 +563,32 @@ internal static class LegacyCoreGiftsProof
         g.DeathProcessingAndAuraUpdate();
         Check(opM.Damage == 2 && g.Player2.Hero.Damage == 2, "TOY_100 DR deals 2 to all enemies");
 
-        // TOY_101 Night Elf Huntress (3 distinct enemies + mid-choice snapshot!)
+        // TOY_101 Night Elf Huntress (3 distinct enemies, skips Immune/Stealth, mid-choice snapshot!)
         g = NewGame();
         var e1 = Board(g.Player2, "CS2_182");
         var e2 = Board(g.Player2, "CS2_182");
+        var stealth = Board(g.Player2, "CS2_182");
+        stealth.HasStealth = true;
+        var immune = Board(g.Player2, "CS2_182");
+        immune.IsImmune = true;
         Play(g, Give(g.Player1, "TOY_101"));
+        Check(g.Player1.Choice.Choices.Count == 3, "TOY_101 skips Stealthed and Immune enemy minions");
         Choose(g, g.Player1, 0);
         g = Game.LoadSnapshotWithPools(g.SaveSnapshot(), g.OfflinePools);
         Choose(g, g.Player1, 0);
         Choose(g, g.Player1, 0);
         int totalEnemyDmg = g.Player2.BoardZone.Sum(m => m.Damage) + g.Player2.Hero.Damage;
         Check(totalEnemyDmg == 9, "TOY_101 deals 9 total across 3 different enemies (got " + totalEnemyDmg + ")");
+
+        // TOY_101 also skips Immune/Stealthed enemy hero
+        g = NewGame();
+        g.Player2.Hero.IsImmune = true;
+        var validOnly = Board(g.Player2, "CS2_182");
+        Play(g, Give(g.Player1, "TOY_101"));
+        Check(g.Player1.Choice.Choices.Count == 1, "TOY_101 skips Immune enemy hero");
+        Choose(g, g.Player1, 0);
+        Check(validOnly.Damage == 3 && g.Player2.Hero.Damage == 0 && g.Player1.Choice == null,
+            "TOY_101 hits only valid target once without double-hit or softlock");
 
         // TOY_102 Footman
         g = NewGame();
@@ -583,21 +644,34 @@ internal static class LegacyCoreGiftsProof
         ChooseById(cloned, cloned.Player1, "BG31_BOBt");
         Check(cloned.Player2.BoardZone.Single().IsFrozen, "BG31_BOBt freezes enemy minions (post-clone)");
 
-        // Action 2: Recruit a Minion (+3 Coins to opponent)
+        // Action 2: Recruit a Minion (+3 Coins to opponent; skips Stealth/Immune)
         g = NewGame();
         Board(g.Player2, "CS2_182");
+        var hiddenOp = Board(g.Player2, "CS2_200");
+        hiddenOp.HasStealth = true;
         Play(g, Give(g.Player1, "BG31_BOB"));
         ChooseById(g, g.Player1, "BG31_BOBt2");
+        Check(g.Player1.Choice.Choices.Count == 1 && g.IdEntityDic[g.Player1.Choice.Choices[0]].Card.Id == "CS2_182",
+            "BG31_BOBt2 skips Stealthed enemy minions");
         Choose(g, g.Player1, 0);
         Check(g.Player1.HandZone.Any(p => p.Card.Id == "CS2_182") &&
               g.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3,
             "BG31_BOBt2 copies enemy minion to hand and gives opponent 3 Coins");
 
-        // Action 3: Refresh the Tavern (Discover 3-cost minion + refresh 3 mana)
-        g = NewGame();
+        // Action 3: Refresh the Tavern (Discover 3-cost Class/Neutral minion + refresh 3 mana)
+        g = NewGame(CardClass.MAGE);
+        int discoversBefore = g.HistoryFacts.Query.Discoveries().Count();
         Play(g, Give(g.Player1, "BG31_BOB"));
         ChooseById(g, g.Player1, "BG31_BOBt3");
+        foreach (int offerId in g.Player1.Choice.Choices)
+        {
+            Card offer = g.IdEntityDic[offerId].Card;
+            Check(offer.Class == CardClass.NEUTRAL || CardClassRules.IsAllowedInDeck(offer, CardClass.MAGE),
+                "BG31_BOBt3 offer is Mage or Neutral: " + offer.Id);
+        }
         Choose(g, g.Player1, 0);
+        Check(g.HistoryFacts.Query.Discoveries().Count() == discoversBefore + 1,
+            "BG31_BOBt3 records a Discover fact");
         Check(g.Player1.HandZone.Count == 1 && g.Player1.HandZone[0].Card.Cost == 3 && g.Player1.RemainingMana >= 7,
             "BG31_BOBt3 discovers 3-Cost minion and refreshes 3 mana");
 

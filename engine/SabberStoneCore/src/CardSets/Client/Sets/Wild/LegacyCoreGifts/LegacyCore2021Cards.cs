@@ -87,17 +87,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     if (minions.Count == 0) return;
                     IPlayable victim = minions.Count == 1 ? minions[0] : minions[g.Random.Next(minions.Count)];
                     if (minions.Count > 1) g.OnRandomHappened(true);
-                    s[GameTag.TAG_SCRIPT_DATA_NUM_1] = victim.Card.AssetId;
+                    PayloadRules.StoreCard(s, 1, victim.Card, PayloadPolicy.Copy | PayloadPolicy.Silence);
                     Generic.DiscardBlock.Invoke(c.Opponent, victim);
                 }),
                 DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
                 {
-                    int assetId = s[GameTag.TAG_SCRIPT_DATA_NUM_1];
-                    if (assetId == 0 || c.Opponent.HandZone.IsFull) return;
-                    Card back = Cards.FromAssetId(assetId);
-                    if (back != null)
-                        Generic.AddHandPhase.Invoke(c.Opponent, Entity.FromCard(c.Opponent, back,
-                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
+                    if (c.Opponent.HandZone.IsFull) return;
+                    var stored = PayloadRules.Entries(s, 1).FirstOrDefault();
+                    if (stored == null) return;
+                    Generic.AddHandPhase.Invoke(c.Opponent, Entity.FromCard(c.Opponent, stored.Card,
+                        new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
                 })
             });
 
@@ -189,7 +188,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         Condition = new SelfCondition(p => p.Card[GameTag.OUTCAST] != 0),
                         SingleTask = new CustomTask((g, c, s, t, stack) =>
                         {
-                            if (s is Minion me && me.Zone == c.BoardZone && !me.IsDead && !me.ToBeDestroyed && !c.HandZone.IsFull)
+                            if (s is Minion me && me.Zone == c.BoardZone && !me.IsDead && !me.ToBeDestroyed)
                                 new ReturnHandTask(EntityType.SOURCE).Process(g, c, s, null);
                         })
                     }

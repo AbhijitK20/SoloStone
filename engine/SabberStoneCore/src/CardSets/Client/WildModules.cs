@@ -147,6 +147,7 @@ namespace SabberStoneCore.CardSets.Client
                     Card mirror = defs[mirrorId];
                     Card original = defs[baseId];
                     mirror.UseBehaviourFrom(original);
+                    PoweredUp.CopyFrom(original, mirror);
                     mirror.ExcludeFromLegacyRandomPools = true;
                 }
             }

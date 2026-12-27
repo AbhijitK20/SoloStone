@@ -185,8 +185,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 PowerTask = new DecisionBattlecryTask("client/BG31_BOB/v1",
                     new DiscoverThenContinueTask((g, c, s, stack) => BobActionCards.Value),
                     new CustomTask(BobResolveAction),
-                    new DiscoverThenContinueTask(BobFollowUpOffers),
-                    new CustomTask(BobResolveFollowUp))
+                    new DiscoverThenContinueTask(BobRecruitOffers),
+                    new CustomTask(BobResolveRecruit),
+                    new DiscoverThenContinueTask(BobRefreshOffers, DiscoverRealRules.PrepareDiscover),
+                    new CustomTask(BobResolveRefresh))
             });
 
             // [CORE_VAN_EX1_572] Ysera — At the end of your turn, get two random Dream cards.
@@ -212,13 +214,19 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Reg(mirror.MirrorDbfId, mirror.MirrorId);
         }
 
+        private static bool IsTargetableEnemyMinion(Minion minion) =>
+            minion != null && !minion.IsDead && !minion.ToBeDestroyed && !minion.HasStealth && !minion.IsImmune && !minion.Untouchable;
+
+        private static bool IsTargetableEnemyHero(Hero hero) =>
+            hero != null && !hero.IsDead && !hero.IsImmune && !hero.HasStealth;
+
         private static Card[] HuntressOffers(Game g, Controller c, IEntity source, TaskStack stack)
         {
             var candidates = c.Opponent.BoardZone.Interactable
-                .Where(m => !m.IsDead && !m.ToBeDestroyed && !m.HasStealth)
+                .Where(IsTargetableEnemyMinion)
                 .Cast<ICharacter>()
-                .Append(c.Opponent.Hero)
-                .Where(ch => !ch.IsDead && ch.Id != stack.Number1 && ch.Id != stack.Number2 && ch.Id != stack.Number3)
+                .Concat(IsTargetableEnemyHero(c.Opponent.Hero) ? new ICharacter[] { c.Opponent.Hero } : Array.Empty<ICharacter>())
+                .Where(ch => ch.Id != stack.Number1 && ch.Id != stack.Number2 && ch.Id != stack.Number3)
                 .ToArray();
             // Encode target entity id in a synthetic card copy's TAG_SCRIPT_DATA_NUM_1 so duplicates on board stay distinct.
             return candidates.Select(ch =>
@@ -244,10 +252,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             var chosen = stack.Playables?.LastOrDefault();
             if (chosen == null) return;
             int targetId = chosen.Card[GameTag.TAG_SCRIPT_DATA_NUM_1];
+            if (targetId == 0 || targetId == stack.Number1 || targetId == stack.Number2 || targetId == stack.Number3) return;
             if (slot == 1) stack.Number1 = targetId;
             else if (slot == 2) stack.Number2 = targetId;
             else stack.Number3 = targetId;
-            if (targetId != 0 && g.IdEntityDic.TryGetValue(targetId, out IPlayable entity) && entity is ICharacter target && !target.IsDead)
+            if (g.IdEntityDic.TryGetValue(targetId, out IPlayable entity) && entity is ICharacter target && !target.IsDead)
                 Generic.DamageCharFunc((IPlayable)source, target, 3, false);
             g.DeathProcessingAndAuraUpdate();
         }
@@ -292,52 +301,52 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             }
         }
 
-        private static Card[] BobFollowUpOffers(Game g, Controller c, IEntity s, TaskStack stack)
+        private static Card[] BobRecruitOffers(Game g, Controller c, IEntity s, TaskStack stack)
         {
-            if (stack.Number == 2)
-            {
-                return c.Opponent.BoardZone.Interactable
-                    .Where(m => !m.IsDead && !m.ToBeDestroyed)
-                    .Select(m => m.Card)
-                    .Distinct(CardIdentity.Comparer)
-                    .ToArray();
-            }
-            if (stack.Number == 3)
-            {
-                var pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).All
-                    .Where(x => x.Type == CardType.MINION && x.Cost == 3)
-                    .Distinct(CardIdentity.Comparer)
-                    .ToArray();
-                return pool.Length <= 3 ? pool : pool.ChooseNElements(3, g.Random);
-            }
-            return Array.Empty<Card>();
+            if (stack.Number != 2) return Array.Empty<Card>();
+            return c.Opponent.BoardZone.Interactable
+                .Where(IsTargetableEnemyMinion)
+                .Select(m => m.Card)
+                .Distinct(CardIdentity.Comparer)
+                .ToArray();
         }
 
-        private static void BobResolveFollowUp(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
+        private static void BobResolveRecruit(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
+            if (stack.Number != 2) return;
             var chosen = stack.Playables?.LastOrDefault();
-            if (stack.Number == 2)
+            if (chosen == null || chosen.Card.Id.StartsWith("BG31_BOB", StringComparison.Ordinal)) return;
+            Generic.RemoveFromZone(c, chosen);
+            Generic.AddHandPhase.Invoke(c, chosen);
+            Card coin = Cards.FromId("GAME_005");
+            if (coin != null)
             {
-                if (chosen == null || chosen.Card.Id.StartsWith("BG31_BOB", StringComparison.Ordinal)) return;
+                for (int i = 0; i < 3 && !c.Opponent.HandZone.IsFull; i++)
+                    Generic.AddHandPhase.Invoke(c.Opponent, Entity.FromCard(c.Opponent, coin,
+                        new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
+            }
+        }
+
+        private static Card[] BobRefreshOffers(Game g, Controller c, IEntity s, TaskStack stack)
+        {
+            if (stack.Number != 3) return Array.Empty<Card>();
+            var pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).ClassAndNeutral(c.HeroClass)
+                .Where(x => x.Type == CardType.MINION && x.Cost == 3)
+                .Distinct(CardIdentity.Comparer)
+                .ToArray();
+            return pool.Length <= 3 ? pool : pool.ChooseNElements(3, g.Random);
+        }
+
+        private static void BobResolveRefresh(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
+        {
+            if (stack.Number != 3) return;
+            var chosen = stack.Playables?.LastOrDefault();
+            if (chosen != null && !chosen.Card.Id.StartsWith("BG31_BOB", StringComparison.Ordinal))
+            {
                 Generic.RemoveFromZone(c, chosen);
                 Generic.AddHandPhase.Invoke(c, chosen);
-                Card coin = Cards.FromId("GAME_005");
-                if (coin != null)
-                {
-                    for (int i = 0; i < 3 && !c.Opponent.HandZone.IsFull; i++)
-                        Generic.AddHandPhase.Invoke(c.Opponent, Entity.FromCard(c.Opponent, coin,
-                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
-                }
             }
-            else if (stack.Number == 3)
-            {
-                if (chosen != null && !chosen.Card.Id.StartsWith("BG31_BOB", StringComparison.Ordinal))
-                {
-                    Generic.RemoveFromZone(c, chosen);
-                    Generic.AddHandPhase.Invoke(c, chosen);
-                }
-                c.UsedMana = Math.Max(0, c.UsedMana - 3);
-            }
+            c.UsedMana = Math.Max(0, c.UsedMana - 3);
         }
     }
 }

@@ -8,6 +8,7 @@ using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
 using SabberStoneCore.Tasks.SimpleTasks;
+using SabberStoneCore.Triggers;
 
 namespace SabberStoneCore.CardSets.Client.Sets.Wild
 {
@@ -107,6 +108,81 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 };
             });
 
+            // Un-admitted dependencies for GIFT_01 iconic hands (not added to wild-eligibility-v1.json).
+            // [TSC_052] School Teacher — Battlecry: Add a 1/1 Nagaling to your hand. Discover a spell that costs (3) or less to teach it.
+            Reg(72598, "TSC_052", card => card.Power = new Power
+            {
+                PowerTask = new DecisionBattlecryTask("client/TSC_052/v1",
+                    new CustomTask((g, c, s, t, stack) =>
+                    {
+                        var nagaling = Entity.FromCard(c, Cards.FromId("TSC_052t"),
+                            new EntityData { [GameTag.CREATOR] = s.Id, [GameTag.DISPLAYED_CREATOR] = s.Id });
+                        stack.Number = nagaling.Id;
+                        Generic.AddHandPhase.Invoke(c, nagaling);
+                    }),
+                    new DiscoverThenContinueTask(SchoolTeacherOffers, DiscoverRealRules.PrepareDiscover),
+                    new CustomTask((g, c, s, t, stack) =>
+                    {
+                        if (!g.IdEntityDic.TryGetValue(stack.Number, out var nagaling) || nagaling.Zone != c.HandZone) return;
+                        var chosen = stack.Playables?.LastOrDefault();
+                        if (chosen == null) return;
+                        var taught = PayloadRules.StoreCard(nagaling, 1, chosen.Card,
+                            PayloadPolicy.Copy | PayloadPolicy.Silence | PayloadPolicy.ShowOwner);
+                        nagaling[GameTag.TAG_SCRIPT_DATA_NUM_1] = taught.Id;
+                    }))
+            });
+            Reg(72597, "TSC_052t", card =>
+            {
+                card.HistoryDisplay(GameTag.TAG_SCRIPT_DATA_NUM_1, PayloadRules.FirstReference);
+                TaughtSpellRules.ConfigureBattlecry(card);
+            });
+
+            // [TSC_069] Amalgam of the Deep — Battlecry: Choose a friendly minion. Discover a minion of the same minion type.
+            Reg(73906, "TSC_069", card =>
+            {
+                card.SetPlayRequirements(new Dictionary<PlayReq, int>
+                {
+                    [PlayReq.REQ_TARGET_IF_AVAILABLE] = 0,
+                    [PlayReq.REQ_FRIENDLY_TARGET] = 0,
+                    [PlayReq.REQ_MINION_TARGET] = 0
+                });
+                card.Power = new Power
+                {
+                    PowerTask = new DecisionBattlecryTask("client/TSC_069/v1",
+                        new CustomTask((g, c, s, t, stack) => stack.Number = t?.Id ?? 0),
+                        new DiscoverThenContinueTask(AmalgamOffers, DiscoverRealRules.PrepareDiscover),
+                        new CustomTask((g, c, s, t, stack) =>
+                        {
+                            var chosen = stack.Playables?.LastOrDefault();
+                            if (chosen == null) return;
+                            Generic.RemoveFromZone(c, chosen);
+                            Generic.AddHandPhase.Invoke(c, chosen);
+                        }))
+                };
+            });
+
+            // [YOP_011] Libram of Judgment — Corrupt: Gain Lifesteal.
+            Reg(61949, "YOP_011", card => card.Power = new Power
+            {
+                Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
+                {
+                    TriggerActivation = TriggerActivation.HAND,
+                    TriggerSource = TriggerSource.FRIENDLY,
+                    SingleTask = new CustomTask((g, c, s, t, stack) =>
+                    {
+                        if (s is not IPlayable held || held.Zone != c.HandZone) return;
+                        var played = t ?? g.CurrentEventData?.EventSource as IPlayable;
+                        if (played == null || played.Id == held.Id || played.Cost <= held.Cost) return;
+                        Generic.ChangeEntity(c, held, Cards.FromId("YOP_011t"), false);
+                    })
+                }
+            });
+            Reg(61981, "YOP_011t", card =>
+            {
+                card.SetPrintedLifesteal(true);
+                card.Power = new Power();
+            });
+
             // [GIFT_02]..[GIFT_12] — Discover a Temporary copy of one of 3 iconic class spells.
             RegisterGift(Reg, 103655, "GIFT_02", "CS2_024", "CS2_023", "CS2_029");   // Jaina: Frostbolt, Arcane Intellect, Fireball
             RegisterGift(Reg, 103656, "GIFT_03", "BRM_013", "EX1_617", "EX1_537");   // Rexxar: Quick Shot, Deadly Shot, Explosive Shot
@@ -122,6 +198,28 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         }
 
         private static bool HarthReady(IPlayable source) => source.Controller[HarthUsedTag] == 0;
+
+        private static Card[] SchoolTeacherOffers(Game g, Controller c, IEntity source, TaskStack stack)
+        {
+            var pool = Cards.RandomPool(g, PoolDestination.Hand, source, c).ClassAndNeutral(c.HeroClass)
+                .Where(x => x.Type == CardType.SPELL && x.Cost <= 3)
+                .Distinct(SabberStoneCore.Identity.CardIdentity.Comparer)
+                .ToArray();
+            return pool.Length <= 3 ? pool : pool.ChooseNElements(3, g.Random);
+        }
+
+        private static Card[] AmalgamOffers(Game g, Controller c, IEntity source, TaskStack stack)
+        {
+            if (stack.Number == 0 || !g.IdEntityDic.TryGetValue(stack.Number, out var target) || target is not Minion m)
+                return Array.Empty<Card>();
+            if (m.Card.Races.Count == 0) return Array.Empty<Card>();
+            bool isAll = m.Card.IsRace(Race.ALL);
+            var pool = Cards.RandomPool(g, PoolDestination.Hand, source, c).ClassAndNeutral(c.HeroClass)
+                .Where(x => x.Type == CardType.MINION && (isAll ? x.Races.Count > 0 : m.Card.Races.Any(r => x.IsRace(r))))
+                .Distinct(SabberStoneCore.Identity.CardIdentity.Comparer)
+                .ToArray();
+            return pool.Length <= 3 ? pool : pool.ChooseNElements(3, g.Random);
+        }
 
         private static void RegisterGift(Action<int, string, Action<Card>> reg, int dbfId, string id,
             string opt1, string opt2, string opt3)
