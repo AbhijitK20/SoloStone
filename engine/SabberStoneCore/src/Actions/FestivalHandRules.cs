@@ -176,7 +176,7 @@ namespace SabberStoneCore.Actions
 
         private static IPlayable TransformInHand(Controller c, IPlayable card, Card target)
         {
-            if (card == null || target == null || target.Id == card.Card.Id || card.Zone != c.HandZone) return card;
+            if (card == null || target == null || target.IsSameCardAs(card.Card) || card.Zone != c.HandZone) return card;
             var g = c.Game;
             bool opened = g.History && g.PowerHistory?.Enabled == true;
             if (opened)
