@@ -408,13 +408,15 @@ namespace SabberStoneCore.Model
             if (gameConfig.Player1Deck != null)
                 foreach (var card in reverseDecks ? gameConfig.Player1Deck.AsEnumerable().Reverse() : gameConfig.Player1Deck)
                 {
-                    Player1.DeckCards.Add(card);
-                    FromCard(Player1, card.Id == DeckbuildingRules.Zilliax && p1Zilliax != null ? p1Zilliax : card, null, Player1.DeckZone);
+                    var resolved = card.Id == DeckbuildingRules.Zilliax && p1Zilliax != null ? p1Zilliax : card;
+                    Player1.DeckCards.Add(resolved);
+                    FromCard(Player1, resolved, null, Player1.DeckZone);
                 }
 			gameConfig.Player2Deck?.ForEach(p =>
 			{
-				Player2.DeckCards.Add(p);
-				FromCard(Player2, p.Id == DeckbuildingRules.Zilliax && p2Zilliax != null ? p2Zilliax : p, null, Player2.DeckZone);
+				var resolved = p.Id == DeckbuildingRules.Zilliax && p2Zilliax != null ? p2Zilliax : p;
+				Player2.DeckCards.Add(resolved);
+				FromCard(Player2, resolved, null, Player2.DeckZone);
 			});
             DeckbuildingRules.Bind(Player1, gameConfig.Player1Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
             DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);

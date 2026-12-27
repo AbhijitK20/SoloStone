@@ -77,12 +77,48 @@ internal static class SideboardWildCardsProof
     internal static void Run()
     {
         ZilliaxDefinitionsAndValidation();
+        ZilliaxStartingDeckCostMetadata();
         ZilliaxAll28Pairs();
         ZilliaxUntouchableAndSilenceAndRandomFallback();
         EtcBandManagerGameplayAndDepletion();
         EtcBandManagerValidationAndTouristSeam();
         PlayerAndNpcAiSoak();
-        Console.WriteLine("PASS wild-sideboards-etc-zilliax: 28 Zilliax module pairs, ETC band lifecycle/validation, clone/snapshot, AI soak");
+        Console.WriteLine("PASS wild-sideboards-etc-zilliax: 28 Zilliax module pairs, starting-deck cost metadata, ETC band lifecycle/validation, clone/snapshot, AI soak");
+    }
+
+    private static void ZilliaxStartingDeckCostMetadata()
+    {
+        // Deck with 9 distinct costs 0..8 plus Twin+Perfect Zilliax (composed Cost 9, cosmetic TOY_330t8):
+        // Elise (CompositeLocationRules.Eligible) must see 10 distinct costs (0..9), not a bogus 0 from base TOY_330.
+        var legalNeutrals = Cards.All.Where(c => c.Collectible && c.Implemented && c.Class == CardClass.NEUTRAL
+            && c.Type == CardType.MINION && !DeckbuildingRules.HasSideboard(c.Id) && !FabledRules.IsFabled(c.Id)
+            && !c.Id.StartsWith("VAN_", StringComparison.Ordinal)).ToArray();
+        string NeutralAtCost(int cost) => legalNeutrals.First(c => c.Cost == cost).Id;
+
+        var deck0To8PlusZilliax = Enumerable.Range(0, 9).Select(NeutralAtCost).Append(DeckbuildingRules.Zilliax).ToArray();
+        var zilliaxBoard = new Dictionary<string, string[]>
+        {
+            [DeckbuildingRules.Zilliax] = new[] { Twin, Perfect, "TOY_330t8" }
+        };
+        var gEliseReady = StartWildDeck(CardClass.MAGE, deck0To8PlusZilliax, zilliaxBoard, seed: 401);
+        Check(CompositeLocationRules.Eligible(gEliseReady.Player1),
+            "Elise sees composed Zilliax cost (9) on top of 0..8 to reach 10 distinct costs");
+        int padCount = gEliseReady.Player1.DeckCards.Count - deck0To8PlusZilliax.Length;
+        int expectedMinionCostSum = Enumerable.Range(0, 9).Sum() + 9 + padCount * Cards.FromId("CS2_182").Cost;
+        Check(gEliseReady.Player1.DeckCards.Single(c => DeckbuildingRules.IsZilliaxCard(c.Id)).Cost == 9
+            && CostRules.StartingMinionCost(gEliseReady.Player1) == expectedMinionCostSum,
+            "Vyranoth StartingMinionCost sums Zilliax composed cost (9) rather than base 0");
+
+        // Deck with 9 distinct costs 1..9 plus Twin+Perfect Zilliax (composed Cost 9):
+        // Distinct costs are still only 1..9 (9 distinct), proving Zilliax does NOT leak bogus cost 0 into DeckCards!
+        var deck1To9PlusZilliax = Enumerable.Range(1, 9).Select(NeutralAtCost).Append(DeckbuildingRules.Zilliax).ToArray();
+        var gEliseNotReady = StartWildDeck(CardClass.MAGE, deck1To9PlusZilliax, zilliaxBoard, seed: 402);
+        Check(!CompositeLocationRules.Eligible(gEliseNotReady.Player1),
+            "Elise does not count base Zilliax cost 0 when deck only has costs 1..9 plus 9-cost Zilliax");
+
+        // Raw cosmetic token placed directly into a main deck (not composed via TOY_330) must still be rejected.
+        Reject(() => StartWildDeck(CardClass.MAGE, new[] { "TOY_330t8", "CS2_182" }, zilliaxBoard, seed: 403),
+            "uncomposed Zilliax cosmetic token in main deck is rejected");
     }
 
     private static void ZilliaxDefinitionsAndValidation()
@@ -421,12 +457,17 @@ internal static class SideboardWildCardsProof
         Check(DeckbuildingRules.Eligible(DeckbuildingRules.EtcBandManager, druidCard, FormatType.FT_WILD, CardClass.WARRIOR, CardClass.DRUID),
             "Warrior ETC band accepts Druid card via Tourist visited class seam");
 
-        // Duplicates inside band rejected.
+        // Duplicates inside band rejected (same printing and Core + original printing pair sharing CardIdentity).
         Reject(() => DeckbuildingRules.Validate(
             new[] { DeckbuildingRules.EtcBandManager },
             new Dictionary<string, string[]> { [DeckbuildingRules.EtcBandManager] = new[] { "CS2_029", "CS2_029", "EX1_012" } },
             FormatType.FT_WILD, complete: true, drafted: false, heroClass: CardClass.MAGE),
             "duplicate card inside ETC band rejected");
+        Reject(() => DeckbuildingRules.Validate(
+            new[] { DeckbuildingRules.EtcBandManager },
+            new Dictionary<string, string[]> { [DeckbuildingRules.EtcBandManager] = new[] { "CS2_029", "CORE_CS2_029", "EX1_012" } },
+            FormatType.FT_WILD, complete: true, drafted: false, heroClass: CardClass.MAGE),
+            "Core + original printing duplicate CardIdentity inside ETC band rejected");
 
         // Off-class card rejected.
         Reject(() => DeckbuildingRules.Validate(

@@ -335,25 +335,13 @@ public static class LocalCrafting
                 bundled[key] = (bundled.TryGetValue(key, out int before) ? before : 0) + count;
             }
         }
-        int missing = entries.GroupBy(card => card.Id + ":" + card.Premium, StringComparer.Ordinal).Sum(group => {
+        // Virtual sideboard modules (Zilliax) are non-collectible and governed by owning the sideboard owner card in deck.CardEntries.
+        return entries.GroupBy(card => card.Id + ":" + card.Premium, StringComparer.Ordinal).Sum(group => {
             var card = group.First();
             if (!normalToo && card.Premium == 0) return 0;
             return Math.Max(0, group.Count() - owned(card.Id, card.Premium)
                 - (bundled.TryGetValue(group.Key, out int count) ? count : 0));
         });
-        // Virtual sideboard modules (Zilliax) are owned virtually whenever the player owns the sideboard owner in the deck.
-        foreach (var board in deck.Sideboards) {
-            var virtualCards = board.CardEntries.Where(card => LocalDecks.IsVirtualSideboardCard(board.Source, card.Id)).ToArray();
-            if (virtualCards.Length == 0) continue;
-            bool hasOwnerInDeck = deck.CardEntries.Any(card => card.Id == board.Source);
-            bool ownsAnyOwner = hasOwnerInDeck && Enumerable.Range(0, 4).Any(p => owned(board.Source, p) > 0);
-            foreach (var card in virtualCards) {
-                if (!normalToo && card.Premium == 0) continue;
-                bool virtualOwned = card.Premium == 0 ? ownsAnyOwner : hasOwnerInDeck && owned(board.Source, card.Premium) > 0;
-                if (!virtualOwned) missing++;
-            }
-        }
-        return missing;
     }
 
     internal static void ReconcileUpgradeDeck(LocalCustomDeck deck, string cardId, int lower, int owned, int premium = 1)

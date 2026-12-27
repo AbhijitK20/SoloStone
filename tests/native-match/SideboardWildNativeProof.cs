@@ -15,9 +15,10 @@ internal static partial class Program
     {
         EtcWireAdmissionAndDepletion();
         ZilliaxWireAdmissionAndDefTags();
+        ZilliaxGoldenCosmeticPremiumOverWire();
         WildProfileSideboardOwnershipAndDeckCode();
         NativeMatchSideboardAiSoak();
-        Console.WriteLine("PASS Wild sideboards native-match: ETC_080 & TOY_330 R1-R7 admission, DefTags, profile/ownership/deck-codes, AI soak");
+        Console.WriteLine("PASS Wild sideboards native-match: ETC_080 & TOY_330 R1-R7 admission, Golden cosmetic premium, DefTags, profile/ownership/recipe/deck-codes, forced NPC AI soak");
     }
 
     private static readonly string[] WildNeutralPadding =
@@ -183,6 +184,62 @@ internal static partial class Program
         }
     }
 
+    private static void ZilliaxGoldenCosmeticPremiumOverWire()
+    {
+        // Golden TOY_330 with a non-default cosmetic module (TOY_330t8) must retain PREMIUM=1 on both the played card and its Twin copy.
+        var deck = MakeWildSideboardDeck("Golden Zilliax Wire", "HERO_01",
+            new[] { DeckbuildingRules.Zilliax, "CS2_106", "CS2_106" },
+            new LocalSideboard { Source = DeckbuildingRules.Zilliax, Cards = new List<string> { "TOY_330t97", "TOY_330t99", "TOY_330t8" } });
+        var entries = deck.CardIds.Select(id => new LocalDeckCard
+        {
+            Id = id,
+            Premium = id == DeckbuildingRules.Zilliax ? 1 : 0
+        }).ToArray();
+
+        var capture = new Capture();
+        var match = new NativeMatch(capture.Send, deck, "warrior", 8250, cardEntries: entries)
+        {
+            IsWild = true,
+            StartingPlayer = 1,
+            BotTrace = _ => { }
+        };
+        match.Start();
+        match.SendChoices(capture.Last<EntityChoices>(17).Id, new List<int>());
+
+        var human = match.Game.Player1;
+        human.BaseMana = 10;
+        human.UsedMana = 0;
+        var zilliax = human.HandZone.FirstOrDefault(e => DeckbuildingRules.IsZilliaxCard(e.Card.Id));
+        if (zilliax == null)
+        {
+            zilliax = human.DeckZone.Single(e => DeckbuildingRules.IsZilliaxCard(e.Card.Id));
+            Generic.Draw(human, zilliax);
+        }
+        Check(zilliax.Card.Id == "TOY_330t8", "Golden Zilliax uses non-default cosmetic TOY_330t8");
+
+        typeof(NativeMatch).GetMethod("SendHumanOptions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(match, null);
+        var opts = capture.Last<AllOptions>(14);
+        int idx = opts.Options.FindIndex(o => o.MainOption?.Id == zilliax.Id);
+        Check(idx >= 0, "Golden Zilliax offered in AllOptions");
+        match.SendOption(opts.Id, idx, 0, -1, 1);
+
+        var twinCopy = human.BoardZone.Single(m => m.Id != zilliax.Id && m.Card.Id == "TOY_330t8");
+        var allRows = capture.HistorySnapshots().SelectMany(p => p.List).ToArray();
+        var revealedOriginal = allRows
+            .Select(r => r.HasShowEntity ? r.ShowEntity : r.HasFullEntity ? r.FullEntity : null)
+            .FirstOrDefault(e => e != null && e.Entity == zilliax.Id && e.Name == "TOY_330t8");
+        var revealedTwin = allRows
+            .Select(r => r.HasFullEntity ? r.FullEntity : r.HasShowEntity ? r.ShowEntity : null)
+            .FirstOrDefault(e => e != null && e.Entity == twinCopy.Id && e.Name == "TOY_330t8");
+        Check(revealedOriginal != null && revealedOriginal.Tags.Any(t => t.Name == (int)GameTag.PREMIUM && t.Value == 1),
+            "Golden Zilliax with cosmetic TOY_330t8 keeps PREMIUM=1 on wire");
+        Check(revealedTwin != null && revealedTwin.Tags.Any(t => t.Name == (int)GameTag.PREMIUM && t.Value == 1),
+            "Golden Zilliax Twin copy keeps PREMIUM=1 on wire");
+
+        var faults = NativeAdmission.ValidatePackets(capture.HistorySnapshots().Select(p => (IReadOnlyList<PowerHistoryData>)p.List));
+        Check(faults.Count == 0, "Golden Zilliax cosmetic wire passes R1-R7 admission: " + string.Join("; ", faults));
+    }
+
     private static void WildProfileSideboardOwnershipAndDeckCode()
     {
         if (!LocalDecks.IsAdmittedWildCard(DeckbuildingRules.EtcBandManager)
@@ -261,10 +318,54 @@ internal static partial class Program
                     && plan.Sideboards.Single(b => b.Source == DeckbuildingRules.Zilliax).Cards.SequenceEqual(new[] { "TOY_330t98", "TOY_330t99", "TOY_330t11" }),
                     "Wild deck code import keeps ETC band and non-collectible Zilliax modules");
 
-                // Disenchanting TOY_330 invalidates the deck immediately!
+                // Disenchanting TOY_330 invalidates the deck immediately and counts ONLY TOY_330 (1 missing), never its 3 virtual modules!
                 Check(LocalCrafting.CommitPremiumBatch(profile, DeckbuildingRules.Zilliax, 1, CraftDirection.Disenchant, 1, 1).Ok, "disenchant Golden TOY_330");
-                Check(!profile.IsDeckComplete(draft.Id) && profile.MissingDeckSlotCount(draft.Id) > 0,
-                    "disenchanting TOY_330 invalidates the Zilliax deck");
+                Check(!profile.IsDeckComplete(draft.Id) && profile.MissingDeckSlotCount(draft.Id) == 1,
+                    "missing TOY_330 reports exactly 1 missing card (virtual modules excluded from LocalCrafting missing count)");
+
+                // RecipeLibrary.MissingCopies also excludes virtual Zilliax modules when TOY_330 is unowned (never marks modules purchasable).
+                var recipe = new DeckRecipe
+                {
+                    Id = "wild-zilliax-test",
+                    Name = "Wild Zilliax Test",
+                    Class = "MAGE",
+                    Hero = "HERO_08",
+                    Format = LocalProfile.WildFormat,
+                    Tag = "meta",
+                    Difficulty = "medium",
+                    Style = "midrange",
+                    Archetype = "Test",
+                    Role = "strong",
+                    Preview = "Test",
+                    Guide = new RecipeGuide
+                    {
+                        Strategy = "Play minions and Zilliax.",
+                        Mulligan = "Keep cheap minions.",
+                        StrategyCards = new List<string> { DeckbuildingRules.Zilliax },
+                        KeepCards = new List<string> { "GVG_001" }
+                    },
+                    Source = new RecipeSource { Site = "Test", Url = "https://example.invalid", Accessed = "2026-12-27", Patch = "37.0", DeckCode = "AAECAQAA", Changes = "None" },
+                    Cards = main.GroupBy(id => id, StringComparer.Ordinal).Select(g => new RecipeCard { Id = g.Key, Count = g.Count() }).ToList(),
+                    Sideboards = boards.Select(b => new RecipeSideboard
+                    {
+                        Owner = b.Source,
+                        Cards = b.Cards.Select(id => new RecipeCard { Id = id, Count = 1 }).ToList()
+                    }).ToList()
+                };
+                RecipeLibrary library;
+                using (var stream = typeof(RecipeLibrary).Assembly.GetManifestResourceStream("SoloStone.Shop.recipes-v1.json"))
+                using (var reader = new StreamReader(stream))
+                    library = RecipeLibrary.LoadText(reader.ReadToEnd());
+                var missingWithoutZilliax = library.MissingCopies(recipe, id => profile.OwnedCount(id));
+                Check(missingWithoutZilliax.Total == 1
+                    && missingWithoutZilliax.Cards.Select(c => c.Id).SequenceEqual(new[] { DeckbuildingRules.Zilliax })
+                    && missingWithoutZilliax.Purchasable[Rarity.LEGENDARY] == 1
+                    && missingWithoutZilliax.Purchasable.Where(kv => kv.Key != Rarity.LEGENDARY).All(kv => kv.Value == 0),
+                    "RecipeLibrary.MissingCopies reports only TOY_330 (1 Legendary) and marks zero virtual modules missing or purchasable");
+                var missingWithZilliax = library.MissingCopies(recipe, id => id == DeckbuildingRules.Zilliax ? 1 : profile.OwnedCount(id));
+                Check(missingWithZilliax.Total == 0 && missingWithZilliax.Cards.Count == 0
+                    && missingWithZilliax.Purchasable.Values.Sum() == 0,
+                    "RecipeLibrary.MissingCopies reports 0 missing once TOY_330 is owned");
             }
 
             // Reload from disk preserves both sideboards intact.
@@ -310,17 +411,99 @@ internal static partial class Program
             match.Start();
             match.SendChoices(capture.Last<EntityChoices>(17).Id, new List<int>());
 
+            var game = match.Game;
+            var human = game.Player1;
+            var npc = game.Player2;
+
+            // Force both players' ETC_080 and composed TOY_330 into playable positions so neither card can be skipped.
+            void PutInHand(Controller player, IPlayable entity)
+            {
+                if (entity.Zone?.Type == SabberStoneCore.Enums.Zone.HAND) return;
+                Generic.Draw(player, entity);
+            }
+            foreach (var c in human.HandZone.ToArray())
+                if (c.Card.Id != DeckbuildingRules.EtcBandManager && !DeckbuildingRules.IsZilliaxCard(c.Card.Id))
+                {
+                    human.HandZone.Remove(c);
+                    human.DeckZone.Add(c);
+                }
+            var p1Etc = human.HandZone.Concat(human.DeckZone).Single(e => e.Card.Id == DeckbuildingRules.EtcBandManager);
+            var p1Zilliax = human.HandZone.Concat(human.DeckZone).Single(e => DeckbuildingRules.IsZilliaxCard(e.Card.Id));
+            PutInHand(human, p1Etc);
+            PutInHand(human, p1Zilliax);
+            human.BaseMana = 10;
+            human.UsedMana = 0;
+
+            // Human plays ETC_080 -> resolves 3-card Discover -> band depletes from 3 to 2.
+            var sendOpts = typeof(NativeMatch).GetMethod("SendHumanOptions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            sendOpts.Invoke(match, null);
+            var hOpts = capture.Last<AllOptions>(14);
+            int etcIdx = hOpts.Options.FindIndex(o => o.MainOption?.Id == p1Etc.Id);
+            Check(etcIdx >= 0, "soak: human ETC_080 is playable");
+            match.SendOption(hOpts.Id, etcIdx, 0, -1, 1);
+            var etcChoice = capture.Last<EntityChoices>(17);
+            Check(etcChoice.Entities.Count == 3, "soak: human ETC_080 presents 3 band choices");
+            match.SendChoices(etcChoice.Id, new List<int> { etcChoice.Entities[0] });
+            Check(DeckbuildingRules.Remaining(human, DeckbuildingRules.EtcBandManager).Length == 2,
+                "soak: human ETC_080 depleted band to 2");
+
+            // Human plays composed Twin+Perfect Zilliax (9 mana, 6/5 Divine Shield/Taunt/Lifesteal/Rush + Twin copy).
+            human.UsedMana = 0;
+            sendOpts.Invoke(match, null);
+            hOpts = capture.Last<AllOptions>(14);
+            int zIdx = hOpts.Options.FindIndex(o => o.MainOption?.Id == p1Zilliax.Id);
+            Check(zIdx >= 0, "soak: human composed Twin+Perfect Zilliax is playable");
+            match.SendOption(hOpts.Id, zIdx, 0, -1, 1);
+            var humanZilliaxes = human.BoardZone.Where(m => m.Card.Id == "TOY_330t8").ToArray();
+            Check(humanZilliaxes.Length == 2 && humanZilliaxes.All(m => m.AttackDamage == 6 && m.Health == 5 && m.HasDivineShield && m.HasTaunt && m[GameTag.LIFESTEAL] > 0 && m[GameTag.RUSH] > 0),
+                "soak: human Twin+Perfect Zilliax summoned exact 6/5 Divine Shield/Taunt/Lifesteal/Rush copy");
+
+            // Stage NPC (P2) with 10 mana, a friendly Chillwind Yeti on board (for Ticking discount + Pylon +1 ATK aura),
+            // and ONLY NPC's ETC_080 (4 mana) + composed Pylon+Ticking Zilliax (7 mana - 2 friendly minions = 5 mana) in hand.
+            foreach (var c in npc.HandZone.ToArray())
+                if (c.Card.Id != DeckbuildingRules.EtcBandManager && !DeckbuildingRules.IsZilliaxCard(c.Card.Id))
+                {
+                    npc.HandZone.Remove(c);
+                    npc.DeckZone.Add(c);
+                }
+            var p2Etc = npc.HandZone.Concat(npc.DeckZone).Single(e => e.Card.Id == DeckbuildingRules.EtcBandManager);
+            var p2Zilliax = npc.HandZone.Concat(npc.DeckZone).Single(e => DeckbuildingRules.IsZilliaxCard(e.Card.Id));
+            PutInHand(npc, p2Etc);
+            PutInHand(npc, p2Zilliax);
+            var npcYeti = (Minion)EngineEntity.FromCard(npc, Cards.FromId("CS2_182"), zone: npc.BoardZone);
+            npc.BaseMana = 10;
+            npc.UsedMana = 0;
+
+            // End human turn so the real NPC AI plays both ETC_080 (including Discover!) and composed Pylon+Ticking Zilliax!
+            sendOpts.Invoke(match, null);
+            hOpts = capture.Last<AllOptions>(14);
+            int endTurnIdx = hOpts.Options.FindIndex(o => o.Type_ == PegasusGame.Option.Type.END_TURN);
+            Check(endTurnIdx >= 0, "soak: human can end turn");
+            match.SendOption(hOpts.Id, endTurnIdx, 0, -1, 0);
+
+            // Assert NPC actually played ETC_080, resolved Discover cleanly, AND played composed Pylon+Ticking Zilliax!
+            Check(DeckbuildingRules.Remaining(npc, DeckbuildingRules.EtcBandManager).Length == 2 && npc.Choice == null,
+                "soak: NPC AI played ETC_080 and resolved Discover cleanly (band depleted 3 -> 2)");
+            Check(p2Zilliax.Zone?.Type != SabberStoneCore.Enums.Zone.HAND && p2Zilliax.Zone?.Type != SabberStoneCore.Enums.Zone.DECK,
+                "soak: NPC AI played composed Pylon+Ticking Zilliax");
+            bool pylonSeen = (p2Zilliax.Zone?.Type == SabberStoneCore.Enums.Zone.PLAY
+                    && npc.BoardZone.Where(m => m.Id != p2Zilliax.Id).Any(m => m.AttackDamage > m.Card.ATK))
+                || capture.HistorySnapshots().SelectMany(p => p.List)
+                    .Any(r => r.HasFullEntity && r.FullEntity.Name == "TOY_330t95e1");
+            Check(pylonSeen, "soak: NPC Pylon+Ticking Zilliax applied Pylon +1 Attack aura");
+
+            // Continue playing additional turns with both sides active to stress wire admission.
             int steps = 0;
-            while (match.Game.State == State.RUNNING && match.Game.Turn < 14 && steps < 120)
+            while (game.State == State.RUNNING && game.Turn < 10 && steps < 60)
             {
                 steps++;
-                if (match.Game.Player1.Choice != null)
+                if (human.Choice != null)
                 {
                     var choice = capture.Last<EntityChoices>(17);
                     match.SendChoices(choice.Id, new List<int> { choice.Entities[0] });
                     continue;
                 }
-                if (match.Game.CurrentPlayer != match.Game.Player1) break;
+                if (game.CurrentPlayer != human) break;
                 var opts = capture.Last<AllOptions>(14);
                 var endIdx = opts.Options.FindIndex(o => o.Type_ == PegasusGame.Option.Type.END_TURN);
                 int playIdx = opts.Options.FindIndex(o => o.Type_ == PegasusGame.Option.Type.POWER && o.MainOption != null
@@ -330,14 +513,14 @@ internal static partial class Program
                 int pos = 0;
                 if (playIdx >= 0)
                 {
-                    var optEntity = match.Game.IdEntityDic.TryGetValue(opts.Options[playIdx].MainOption.Id, out var ent) ? ent : null;
+                    var optEntity = game.IdEntityDic.TryGetValue(opts.Options[playIdx].MainOption.Id, out var ent) ? ent : null;
                     if (optEntity is Minion && optEntity.Zone?.Type == SabberStoneCore.Enums.Zone.HAND) pos = 1;
                 }
                 match.SendOption(opts.Id, chosen, 0, -1, pos);
             }
 
             var faults = NativeAdmission.ValidatePackets(capture.HistorySnapshots().Select(p => (IReadOnlyList<PowerHistoryData>)p.List));
-            Check(faults.Count == 0, "NativeMatch AI soak with ETC & Zilliax passes R1-R7 admission: " + string.Join("; ", faults));
+            Check(faults.Count == 0, "NativeMatch AI soak with forced ETC & Zilliax plays passes R1-R7 admission: " + string.Join("; ", faults));
         }
         finally
         {

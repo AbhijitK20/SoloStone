@@ -136,7 +136,7 @@ namespace SabberStoneCore.Actions
                 }
                 if (row.Key == EtcBandManager)
                 {
-                    if (row.Value.Distinct(StringComparer.Ordinal).Count() != row.Value.Length)
+                    if (row.Value.Select(id => Cards.FromId(id).Identity).Distinct().Count() != row.Value.Length)
                         throw new InvalidOperationException("E.T.C.'s band cannot contain duplicate cards.");
                     if (heroClass == CardClass.DEATHKNIGHT)
                     {
@@ -182,7 +182,8 @@ namespace SabberStoneCore.Actions
 
         internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted)
         {
-            Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, complete: true, drafted: drafted, heroClass: owner.BaseClass);
+            Validate(owner.DeckCards.Select(c => GeneratedDefinitionRules.IsZilliaxComposed(c) ? Zilliax : c.Id),
+                sideboards, format, complete: true, drafted: drafted, heroClass: owner.BaseClass);
             if (format == FormatType.FT_CLASSIC &&
                 (!Cards.HeroClasses.Contains(owner.BaseClass) ||
                  owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass))))

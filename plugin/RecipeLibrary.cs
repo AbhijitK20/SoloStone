@@ -318,15 +318,13 @@ public sealed class RecipeLibrary
         if (ownedCount == null) throw new ArgumentNullException(nameof(ownedCount));
         var errors = Validate(recipe);
         if (errors.Count != 0) throw new InvalidOperationException(string.Join("\n", errors));
-        var needed = recipe.Cards.Concat(recipe.Sideboards.SelectMany(board => board.Cards))
-            .GroupBy(row => row.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Sum(row => row.Count));
-        // Every collectible sideboard selection needs owned copies on top of the main deck's, as LocalProfile.IsDeckComplete
-        // checks. Fabled companions and virtual sideboard modules (Zilliax) are owned through their primary/owner.
-        var exempt = new HashSet<string>(needed.Keys.Where(LocalDecks.IsFabledCompanion)
+        // Collectible sideboard selections need owned copies on top of the main deck's, as LocalProfile.IsDeckComplete checks.
+        // Virtual sideboard modules (Zilliax) are non-collectible and excluded from missing-copy accounting (owner TOY_330 governs).
+        var needed = recipe.Cards
             .Concat(recipe.Sideboards.SelectMany(board => board.Cards
-                .Where(row => LocalDecks.IsVirtualSideboardCard(board.Owner, row.Id)
-                    && recipe.Cards.Any(main => main.Id == board.Owner) && ownedCount(board.Owner) > 0)
-                .Select(row => row.Id))), StringComparer.Ordinal);
+                .Where(row => !LocalDecks.IsVirtualSideboardCard(board.Owner, row.Id))))
+            .GroupBy(row => row.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Sum(row => row.Count));
+        var exempt = new HashSet<string>(needed.Keys.Where(LocalDecks.IsFabledCompanion), StringComparer.Ordinal);
         var copies = needed.Select(row => new RecipeCardCopies {
             Id = row.Key, Rarity = FindCard(row.Key).Rarity, Needed = row.Value,
             Owned = Math.Max(exempt.Contains(row.Key) ? row.Value : 0, ownedCount(row.Key))
