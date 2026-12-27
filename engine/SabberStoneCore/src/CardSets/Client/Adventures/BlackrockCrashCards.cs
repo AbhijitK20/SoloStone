@@ -8,6 +8,7 @@ using SabberStoneCore.EffectSystem;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Identity;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -29,8 +30,6 @@ namespace SabberStoneCore.CardSets.Client.Adventures
         // Private state tags inside CoopRules.IsInternalTag (34710..34719):
         // Geddon's Ignite Mana tracks whether the opponent ended their previous turn with unspent Mana.
         private const GameTag OpponentHadUnspentMana = (GameTag)34715;
-        // Garr's Firesworn / Core Hound Pup death turn marker on dead entities.
-        private const GameTag DiedOnTurn = (GameTag)34716;
 
         internal static void Apply(Action<int, string, Action<Card>> register)
         {
@@ -61,20 +60,22 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                         var opDeck = controller.Opponent.DeckZone;
                         if (opDeck.IsEmpty) return;
                         IPlayable stolen = opDeck[Pick(game, opDeck.Count)];
+                        using var transfer = game.Facts.CardTransfer(stolen, controller.Opponent.Id, Zone.DECK, source);
                         opDeck.Remove(stolen);
                         SwapRules.TransferController(stolen, controller);
                         if (stolen is Minion minion && !controller.BoardZone.IsFull)
                         {
-                            // untouchable-ok: rightmost summon position
-                            Generic.SummonEntry(game, minion, controller.BoardZone.Count, source);
-                        }
-                        else if (!controller.HandZone.IsFull)
-                        {
-                            Generic.AddHandPhase(controller, stolen);
+                            Generic.SummonBlock(game, minion, -1, source);
                         }
                         else
                         {
-                            controller.GraveyardZone.Add(stolen);
+                            int revealedCost = stolen.Cost;
+                            if (Generic.AddHandPhase(controller, stolen) && stolen.Zone == controller.HandZone)
+                            {
+                                game.AuraUpdate();
+                                if (game.History && stolen.Cost != revealedCost)
+                                    game.PowerHistory.Add(PowerHistoryBuilder.TagChange(stolen.Id, GameTag.COST, stolen.Cost));
+                            }
                         }
                     })
                 };
@@ -97,7 +98,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                         new ControlTask(EntityType.TARGET),
                         new CustomTask((game, controller, source, target, stack) =>
                         {
-                            if (target != null) RunDeckRules.Add(controller, target);
+                            if (target?.Controller == controller) RunDeckRules.Add(controller, target);
                         }))
                 };
                 Plain(card);
@@ -131,6 +132,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2338, "BRMA07_2", card =>
             {
                 BossRules.MarkStandingTrigger(card);
+                card.PlayAvailabilityPredicate = (c, _) => c.Opponent.BoardZone.AnyInteractable(m => !m.IsDead && m.Damage > 0);
                 card.Power = new Power
                 {
                     Trigger = OpeningTurnEvent(10),
@@ -161,7 +163,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                             enemies.AddRange(controller.Opponent.BoardZone.Interactable.Where(m => !m.IsDead));
                             if (enemies.Count == 0) return;
                             ICharacter victim = enemies[Pick(game, enemies.Count)];
-                            new DamageTask(5, EntityType.TARGET).Process(game, controller, source, victim);
+                            new DamageTask(5, EntityType.TARGET, spellDmg: true).Process(game, controller, source, victim);
                         }),
                         new ArmorTask(5))
                 };
@@ -176,6 +178,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             {
                 BossRules.MarkStandingTrigger(card);
                 card.Tags[GameTag.AI_MUST_PLAY] = 1;
+                card.PlayAvailabilityPredicate = (c, _) => c.Hero.HeroPower[OpponentHadUnspentMana] > 0 || c.Opponent.RemainingMana > 0;
                 card.Power = new Power
                 {
                     Trigger = new Trigger(TriggerType.TURN_END)
@@ -227,7 +230,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                 // Arcanotron (2/2): Both players have Spell Damage +2.
                 card.Power = new Power
                 {
-                    Aura = new Aura(AuraType.CONTROLLERS, new Effect(GameTag.SPELLPOWER, EffectOperator.ADD, 2))
+                    Aura = new Aura(AuraType.OPPONENT, new Effect(GameTag.SPELLPOWER, EffectOperator.ADD, 2))
                 };
                 Plain(card);
             });
@@ -312,20 +315,14 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2326, "BRMA04_3", card =>
             {
                 // Firesworn (0/5): Deathrattle: Deal 1 damage to the enemy hero for each Firesworn that died this turn.
-                // Stamp DiedOnTurn on every unstamped Firesworn already in either graveyard so simultaneous deaths
-                // in one AoE wave each see the full wave count N (dealing N * N total damage).
+                card.ConsumesHistory = true;
                 card.Power = new Power
                 {
                     DeathrattleTask = new CustomTask((game, controller, source, target, stack) =>
                     {
-                        var deadFiresworn = controller.GraveyardZone.Concat(controller.Opponent.GraveyardZone)
-                            .Where(e => e.Card.Id == "BRMA04_3")
-                            .ToList();
-                        foreach (var e in deadFiresworn)
-                            if (e[DiedOnTurn] == 0) e[DiedOnTurn] = game.Turn;
-                        if (source[DiedOnTurn] == 0) source[DiedOnTurn] = game.Turn;
-                        int deadThisTurn = deadFiresworn.Count(e => e[DiedOnTurn] == game.Turn);
-                        if (deadThisTurn <= 0) deadThisTurn = 1;
+                        var history = game.HistoryFacts.Query;
+                        int deadThisTurn = history.Deaths(history.ThisTurn).Count(f =>
+                            f.DefinitionKnown && f.Definition.ReadDefinition().Id == "BRMA04_3");
                         new DamageTask(deadThisTurn, EntityType.OP_HERO).Process(game, controller, source, null);
                     })
                 };
@@ -334,6 +331,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2343, "BRMA04_4", card =>
             {
                 // Rock Out (3, Overload 2): Summon 3 Firesworn.
+                card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_NUM_MINION_SLOTS, 1 } });
                 card.Power = new Power
                 {
                     PowerTask = new SummonTask("BRMA04_3", 3)
@@ -372,6 +370,11 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                 card.Power = new Power { Enchant = new Enchant(Effects.Attack_N(1)) };
                 Plain(card);
             });
+            register(2426, "BRMA16_3e", card =>
+            {
+                card.Power = new Power { Enchant = new Enchant(Effects.Attack_N(3)) };
+                Plain(card);
+            });
             register(2402, "BRMA16_3", card =>
             {
                 // Sonic Breath (1): Deal 3 damage to a minion. Give your weapon +3 Attack.
@@ -383,18 +386,15 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                 card.Power = new Power
                 {
                     PowerTask = ComplexTask.Create(
-                        new DamageTask(3, EntityType.TARGET),
-                        new CustomTask((game, controller, source, target, stack) =>
-                        {
-                            if (controller.Hero.Weapon != null)
-                                new EffectContext(game, controller.Id, source.Id).GiveBuff(controller.Hero.Weapon.Id, "BRMA16_5e", 3);
-                        }))
+                        new DamageTask(3, EntityType.TARGET, spellDmg: true),
+                        new AddEnchantmentTask("BRMA16_3e", EntityType.WEAPON))
                 };
                 Plain(card);
             });
             register(2423, "BRMA16_4", card =>
             {
                 // Reverberating Gong (1): Destroy your opponent's weapon.
+                card.PlayAvailabilityPredicate = (c, _) => c.Opponent.Hero.Weapon != null;
                 card.Power = new Power
                 {
                     PowerTask = new DestroyTask(EntityType.OP_WEAPON)
@@ -415,7 +415,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                     {
                         if (controller.HandZone.IsFull) return;
                         CardClass opClass = controller.Opponent.Hero.Card.Class;
-                        var spells = Cards.RandomPool(game, PoolDestination.Other, source, controller).All
+                        var spells = Cards.RandomPool(game, PoolDestination.Hand, source, controller).All
                             .Where(c => c.Collectible && c.Type == CardType.SPELL && c.Class == opClass && c.Implemented)
                             .OrderBy(c => c.Id, StringComparer.Ordinal)
                             .Distinct(CardIdentity.Comparer)
@@ -431,6 +431,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2853, "BRMC_83", card =>
             {
                 // Open the Gates (8): Fill your board with 2/2 Whelps.
+                card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_NUM_MINION_SLOTS, 1 } });
                 card.Power = new Power
                 {
                     PowerTask = new SummonTask("BRMA09_2Ht", 7)
@@ -522,7 +523,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                 // Burning Adrenaline (0): Deal 2 damage to the enemy hero.
                 card.Power = new Power
                 {
-                    PowerTask = new DamageTask(2, EntityType.OP_HERO)
+                    PowerTask = new DamageTask(2, EntityType.OP_HERO, spellDmg: true)
                 };
                 Plain(card);
             });
@@ -555,7 +556,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2773, "BRMC_91", card =>
             {
                 // Son of the Flame (3 Mana 6/3): Battlecry: Deal 6 damage.
-                card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_TARGET_TO_PLAY, 0 } });
+                card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_TARGET_IF_AVAILABLE, 0 } });
                 card.Power = new Power
                 {
                     PowerTask = new DamageTask(6, EntityType.TARGET)
@@ -574,6 +575,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2697, "BRMC_95h", card =>
             {
                 // Core Hound Puppies (3): Summon two 2/4 Core Hound Pups.
+                card.SetPlayRequirements(new Dictionary<PlayReq, int> { { PlayReq.REQ_NUM_MINION_SLOTS, 1 } });
                 card.Power = new Power
                 {
                     PowerTask = new SummonTask("BRMC_95he", 2)
@@ -583,28 +585,21 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             register(2700, "BRMC_95he", card =>
             {
                 // Core Hound Pup (2/4 Beast): At the end of each turn, summon all Core Hound Pups that died this turn.
+                card.ConsumesHistory = true;
                 card.Power = new Power
                 {
-                    Trigger = new MultiTrigger(
-                        new Trigger(TriggerType.DEATH)
+                    Trigger = new Trigger(TriggerType.TURN_END)
+                    {
+                        EitherTurn = true,
+                        SingleTask = new CustomTask((game, controller, source, target, stack) =>
                         {
-                            EitherTurn = true,
-                            TriggerSource = TriggerSource.SELF,
-                            SingleTask = new CustomTask((game, controller, source, target, stack) =>
-                            {
-                                source[DiedOnTurn] = game.Turn;
-                            })
-                        },
-                        new Trigger(TriggerType.TURN_END)
-                        {
-                            EitherTurn = true,
-                            SingleTask = new CustomTask((game, controller, source, target, stack) =>
-                            {
-                                int deadPups = controller.GraveyardZone.Count(e => e.Card.Id == "BRMC_95he" && e[DiedOnTurn] == game.Turn);
-                                for (int i = 0; i < deadPups && !controller.BoardZone.IsFull; i++)
-                                    new SummonTask("BRMC_95he").Process(game, controller, source, null);
-                            })
+                            var history = game.HistoryFacts.Query;
+                            int deadPups = history.FriendlyDeaths(controller.Id, history.ThisTurn)
+                                .Count(f => f.DefinitionKnown && f.Definition.ReadDefinition().Id == "BRMC_95he");
+                            for (int i = 0; i < deadPups && !controller.BoardZone.IsFull; i++)
+                                new SummonTask("BRMC_95he").Process(game, controller, source, null);
                         })
+                    }
                 };
                 Plain(card);
             });
@@ -618,7 +613,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                         SingleTask = new CustomTask((game, controller, source, target, stack) =>
                         {
                             if (controller.BoardZone.IsFull) return;
-                            var legendaries = Cards.RandomPool(game, PoolDestination.Other, source, controller).All
+                            var legendaries = Cards.RandomPool(game, PoolDestination.Summon, source, controller).All
                                 .Where(c => c.Collectible && c.Type == CardType.MINION && c.Rarity == Rarity.LEGENDARY && c.Implemented)
                                 .OrderBy(c => c.Id, StringComparer.Ordinal)
                                 .Distinct(CardIdentity.Comparer)
@@ -684,7 +679,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             {
                 card.Power = new Power
                 {
-                    Trigger = new Trigger(TriggerType.TURN_START)
+                    Trigger = Trigger.WithPreservedControllerOnCopy(new Trigger(TriggerType.TURN_START)
                     {
                         EitherTurn = true,
                         Condition = new SelfCondition(p => p.Game.CurrentPlayer == p.Controller),
@@ -698,7 +693,7 @@ namespace SabberStoneCore.CardSets.Client.Adventures
                                     new DamageTask(5, EntityType.TARGET).Process(game, controller, source, m);
                             }),
                             RemoveEnchantmentTask.Task)
-                    }
+                    })
                 };
                 Plain(card);
             });

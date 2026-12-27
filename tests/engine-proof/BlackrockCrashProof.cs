@@ -28,6 +28,7 @@ internal static class BlackrockCrashProof
         OmokkAndGeddon();
         OmnotronCycleAndTrons();
         GarrSimultaneousFiresworn();
+        CoreHoundPupRevival();
         AtramedesDragonteeth();
         NefarianAndVaelastrasz();
         RagnarosSulfurasTransition();
@@ -166,7 +167,7 @@ internal static class BlackrockCrashProof
                 "Omnotron step " + (i + 1) + " summons " + expectedTrons[i] + " and swaps to " + expectedPowers[i]);
         }
         // Arcanotron gives both players Spell Damage +2.
-        Check(g.Player1.CurrentSpellPower >= 2 && g.Player2.CurrentSpellPower >= 2,
+        Check(g.Player1.CurrentSpellPower == 2 && g.Player2.CurrentSpellPower == 2,
             "Arcanotron gives both players Spell Damage +2");
     }
 
@@ -188,6 +189,21 @@ internal static class BlackrockCrashProof
             "Three simultaneous Firesworn deaths deal 3x3 = 9 damage (got " + (hpBefore - g.Player1.Hero.Health) + ")");
     }
 
+    private static void CoreHoundPupRevival()
+    {
+        var g = Start("TB_EVILBRM_BoomH", "TB_EVILBRM_Garr");
+        for (int i = 0; i < 2; i++)
+            Generic.SummonEntry(g, (Minion)Entity.FromCard(g.Player1, Cards.FromId("BRMC_95he")), i, g.Player1.Hero);
+        var pup = g.Player1.BoardZone[0];
+        pup.Destroy();
+        g.DeathProcessingAndAuraUpdate();
+        Check(g.Player1.BoardZone.Count == 1, "One pup survives");
+        g.Process(EndTurnTask.Any(g.Player1));
+        Check(g.Player1.BoardZone.Count(m => m.Card.Id == "BRMC_95he") == 2, "Survivor revives the fallen pup");
+        g.Process(EndTurnTask.Any(g.Player2));
+        Check(g.Player1.BoardZone.Count == 2, "Pups ignore earlier deaths");
+    }
+
     private static void AtramedesDragonteeth()
     {
         var g = Start("TB_EVILBRM_BoomH", "TB_EVILBRM_Atramedes", p1Deck: Enumerable.Repeat("CS2_189", 15));
@@ -204,6 +220,16 @@ internal static class BlackrockCrashProof
         Generic.AddHandPhase(g.Player1, card1);
         g.Process(PlayCardTask.Any(g.Player1, card1));
         Check(g.Player2.Hero.Weapon.AttackDamage == 1, "Dragonteeth gains +1 Attack when opponent plays a card");
+        g.Process(EndTurnTask.Any(g.Player1));
+        g.Player2.BaseMana = 10;
+        g.Player2.UsedMana = 0;
+        var tron = (Minion)Entity.FromCard(g.Player2, Cards.FromId("BRMA14_3"));
+        Generic.SummonEntry(g, tron, 0, g.Player2.Hero);
+        var breath = Entity.FromCard(g.Player2, Cards.FromId("BRMA16_3"));
+        Generic.AddHandPhase(g.Player2, breath);
+        g.Process(PlayCardTask.Any(g.Player2, breath, tron));
+        Check(tron.Damage == 5 && g.Player2.Hero.Weapon.AttackDamage == 4,
+            "Sonic Breath scales with Spell Damage and adds three weapon Attack");
     }
 
     private static void NefarianAndVaelastrasz()
