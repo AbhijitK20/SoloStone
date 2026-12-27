@@ -621,6 +621,9 @@ namespace SabberStoneCore.Model
             if (gameTask is ActivateTitanTask titanActivation &&
                 (titanActivation.Game != this || titanActivation.DecisionId != _optionsDecisionId ||
                  !TitanRules.CanUse(titanActivation.Controller,titanActivation.Source as Minion,titanActivation.ChooseOne,titanActivation.ActionTarget))) return false;
+            if (gameTask is LaunchStarshipTask starshipLaunch &&
+                (starshipLaunch.Game != this || starshipLaunch.DecisionId != _optionsDecisionId ||
+                 !StarshipRules.CanLaunch(starshipLaunch.Controller, starshipLaunch.Source as Minion))) return false;
             if (gameTask is ActivateOldGodTask godActivation &&
                 (godActivation.Game != this || godActivation.DecisionId != _optionsDecisionId ||
                  !(godActivation.Source is Minion god) || !OldGodRules.CanActivate(godActivation.Controller, god))) return false;
@@ -1683,6 +1686,9 @@ namespace SabberStoneCore.Model
 
 					minion.Zone.Remove(minion);
 
+					if (Actions.StarshipRules.IsStarshipPiece(minion))
+						Actions.StarshipRules.EnqueuePieceDeath(this, minion);
+
 					if (minion.HasDeathrattle)
 						minion.ActivateTask(PowerActivation.DEATHRATTLE);
 
@@ -1758,6 +1764,7 @@ namespace SabberStoneCore.Model
             Actions.DormantRules.CheckConditions(this);
             Actions.CombatRules.RefreshIgnoreTaunt(this);
             Actions.TitanRules.Refresh(this);
+            Actions.StarshipRules.Refresh(this);
             RefreshHistoryDisplays();
         }
 

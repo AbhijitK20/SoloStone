@@ -458,7 +458,7 @@ namespace SabberStoneCore.Actions
             // Jailbird's retained discount needs its actor even without presentation history.
             // Escrow marker enchantments carry bookkeeping metadata (batch ids and restore order)
             // that must survive even when no power history is recorded.
-			if (g.History || spellPower || power.RetainEnchantmentActor || EscrowRules.RetainActor(enchantmentCard) || StatGainRules.RetainActor(enchantmentCard) || LifecycleRules.RetainActor(enchantmentCard) || BonusEffects.RetainActor(enchantmentCard) || CombatRules.RetainActor(enchantmentCard) || target.Card.Shatter != null || target.Card.HandProgress != null || target.Card.Id == "CATA_615" || target.Card.Id == "CATA_615t" || power.Aura != null || power.Trigger != null || power.DeathrattleTask != null || enchantmentCard.Modular || enchantmentCard[GameTag.IS_NIGHTMARE_BONUS] == 1 || enchantmentCard.Id == "JAIL_453e" || enchantmentCard.Id == "DINO_407e2")
+			if (g.History || spellPower || power.RetainEnchantmentActor || EscrowRules.RetainActor(enchantmentCard) || StatGainRules.RetainActor(enchantmentCard) || LifecycleRules.RetainActor(enchantmentCard) || BonusEffects.RetainActor(enchantmentCard) || CombatRules.RetainActor(enchantmentCard) || StarshipRules.RetainActor(enchantmentCard) || target.Card.Shatter != null || target.Card.HandProgress != null || target.Card.Id == "CATA_615" || target.Card.Id == "CATA_615t" || power.Aura != null || power.Trigger != null || power.DeathrattleTask != null || enchantmentCard.Modular || enchantmentCard[GameTag.IS_NIGHTMARE_BONUS] == 1 || enchantmentCard.Id == "JAIL_453e" || enchantmentCard.Id == "DINO_407e2")
 			{	// Create Enchantment instance Only when it is needed.
 				// As an owner entity for Auras, Triggers or Deathrattle tasks.
 				// We also maintain Modular (Magnetic) Enchantments for Kangor's Endless Army.
@@ -466,8 +466,11 @@ namespace SabberStoneCore.Actions
 					entityId > 0 && PayloadRules.UsesReferenceTag(enchantmentCard) ? entityId : 0);
                 costEnchantmentId = enchantment.Id;
 
-				power.Aura?.Activate(enchantment);
-				power.Trigger?.Activate(enchantment);
+				if (!(target is Minion launchpad && launchpad.IsLaunchpad))
+				{
+					power.Aura?.Activate(enchantment);
+					power.Trigger?.Activate(enchantment);
+				}
 
 				if (power.Enchant?.RemoveWhenPlayed ?? false)
 					Enchant.RemoveWhenPlayedTrigger.Activate(enchantment);
@@ -531,6 +534,7 @@ namespace SabberStoneCore.Actions
 
                 OldGodRules.Reset(p);
                 TitanRules.Reset(p as Minion);
+                StarshipRules.Reset(p as Minion);
                 PayloadRules.Clear(p);
                 SwapRules.ChangingDefinition(p);
                 if (p.Card.Shatter != null || newCard.Shatter != null) ShatterRules.ChangingDefinition(p, newCard);

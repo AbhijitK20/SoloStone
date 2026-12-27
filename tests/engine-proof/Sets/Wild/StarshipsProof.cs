@@ -1,0 +1,662 @@
+using SabberStoneCore.Actions;
+using SabberStoneCore.Config;
+using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
+using SabberStoneCore.Model;
+using SabberStoneCore.Model.Decisions;
+using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Tasks.PlayerTasks;
+
+internal static class StarshipsProof
+{
+    private static readonly string[] All38CollectibleIds =
+    {
+        "GDB_100", "GDB_101", "GDB_102", "GDB_103", "GDB_104", "GDB_105", "GDB_106",
+        "GDB_107", "GDB_108", "GDB_109", "GDB_110", "GDB_111", "GDB_112", "GDB_120",
+        "GDB_124", "GDB_130", "GDB_340", "GDB_465", "GDB_466", "GDB_474", "GDB_476",
+        "GDB_845", "GDB_856", "GDB_876",
+        "SC_400", "SC_401", "SC_403", "SC_404", "SC_405", "SC_406", "SC_407", "SC_408",
+        "SC_409", "SC_410", "SC_411", "SC_412", "SC_413", "SC_414"
+    };
+
+    private static void Check(bool ok, string message)
+    {
+        if (!ok) throw new Exception("Starships: " + message);
+    }
+
+    private static Game NewGame(bool history = true, CardClass p1Class = CardClass.WARRIOR, CardClass p2Class = CardClass.MAGE, int seed = 1935)
+    {
+        var g = new Game(new GameConfig
+        {
+            RandomSeed = seed,
+            StartPlayer = 1,
+            SkipMulligan = true,
+            Shuffle = false,
+            History = history,
+            Logging = false,
+            FormatType = FormatType.FT_WILD,
+            Player1HeroClass = p1Class,
+            Player2HeroClass = p2Class,
+            Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_231"), 30).ToList(),
+            Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_231"), 30).ToList()
+        });
+        g.StartGame();
+        g.Player1.BaseMana = 10;
+        g.Player2.BaseMana = 10;
+        return g;
+    }
+
+    private static Minion Summon(Game g, Controller owner, string cardId)
+    {
+        var m = (Minion)Entity.FromCard(owner, Cards.FromId(cardId));
+        Generic.SummonBlock.Invoke(g, m, -1, null);
+        g.DeathProcessingAndAuraUpdate();
+        return m;
+    }
+
+    private static void Kill(Game g, Minion m)
+    {
+        m.Destroy();
+        g.DeathProcessingAndAuraUpdate();
+    }
+
+    private static void LaunchViaDecision(Game g, Controller owner, Minion ship)
+    {
+        var decision = g.GetPendingDecisions().Single(d => d.ControllerId == owner.Id && d.Kind == DecisionKind.Options);
+        var opt = decision.Options.Single(o => o.TaskType == PlayerTaskType.LAUNCH_STARSHIP && o.EntityId == ship.Id);
+        Check(g.TryAnswer(new DecisionAnswer(decision.Id, decision.ControllerId, new[] { opt.OptionId }), out string err),
+            "launch via decision failed: " + err);
+    }
+
+    private static void EndBothTurns(Game g)
+    {
+        Check(g.Process(EndTurnTask.Any(g.CurrentPlayer)), "end p1 turn");
+        Check(g.Process(EndTurnTask.Any(g.CurrentPlayer)), "end p2 turn");
+    }
+
+    [GroupProof("wild-starships")]
+    internal static void Run()
+    {
+        VerifyAll38Registered();
+        VerifyBuildLaunchAndDiscounts();
+        VerifyUncappedPiecesAndLaunches();
+        VerifyPiecesAndSpellburst();
+        VerifyExodarProtocolsAndMidChoiceSnapshot();
+        VerifyGdbSynergyCards();
+        VerifyTerranCardsAndJimRaynor();
+        VerifyCloneSnapshotAndFairViewPrivacy();
+        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot & fair-view privacy");
+    }
+
+    private static void VerifyAll38Registered()
+    {
+        Check(All38CollectibleIds.Length == 38 && All38CollectibleIds.Distinct().Count() == 38, "exact 38 distinct collectible Starship IDs");
+        foreach (string id in All38CollectibleIds)
+        {
+            Card card = Cards.FromId(id);
+            Check(card != null && card.Implemented && card.Collectible, $"collectible card {id} must be implemented");
+        }
+        foreach (string token in new[] { "GDB_905", "GDB_906", "GDB_100a", "GDB_100b", "GDB_100c",
+            "GDB_100t2", "GDB_100t4", "GDB_100t5", "GDB_100t6", "GDB_100t7", "GDB_100t8", "GDB_100t9", "SC_999t",
+            "SC_400p", "SC_403a", "SC_403b", "SC_403c", "SC_403d", "SC_403f", "SC_403t",
+            "SC_412t", "SC_413t", "SC_414t", "GDB_124t", "GDB_124t2" })
+        {
+            Card card = Cards.FromId(token);
+            Check(card != null && card.Implemented, $"related card {token} must be implemented");
+        }
+        // Class Starship tokens resolve correctly across all classes.
+        Check(StarshipRules.StarshipCardFor(CardClass.WARRIOR).Id == "SC_999t", "Warrior -> Battlecruiser");
+        Check(StarshipRules.StarshipCardFor(CardClass.PALADIN).Id == "SC_999t", "Paladin -> Battlecruiser");
+        Check(StarshipRules.StarshipCardFor(CardClass.SHAMAN).Id == "SC_999t", "Shaman -> Battlecruiser");
+        Check(StarshipRules.StarshipCardFor(CardClass.MAGE).Id == "GDB_100t2", "Mage -> Exile's Hope");
+        Check(StarshipRules.StarshipCardFor(CardClass.PRIEST).Id == "GDB_100t2", "Priest -> Exile's Hope");
+        Check(StarshipRules.StarshipCardFor(CardClass.DEATHKNIGHT).Id == "GDB_100t4", "DK -> Spirits' Passage");
+        Check(StarshipRules.StarshipCardFor(CardClass.DEMONHUNTER).Id == "GDB_100t5", "DH -> Legion's Bane");
+        Check(StarshipRules.StarshipCardFor(CardClass.DRUID).Id == "GDB_100t6", "Druid -> Celestial Archive");
+        Check(StarshipRules.StarshipCardFor(CardClass.HUNTER).Id == "GDB_100t7", "Hunter -> Astral Compass");
+        Check(StarshipRules.StarshipCardFor(CardClass.ROGUE).Id == "GDB_100t8", "Rogue -> Scavenger's Will");
+        Check(StarshipRules.StarshipCardFor(CardClass.WARLOCK).Id == "GDB_100t9", "Warlock -> Nether's Eye");
+    }
+
+    private static void VerifyBuildLaunchAndDiscounts()
+    {
+        foreach (bool history in new[] { false, true })
+        {
+            var g = NewGame(history, CardClass.DEMONHUNTER, CardClass.MAGE);
+            var p = g.Player1;
+
+            // Silenced Starship Piece does NOT contribute.
+            var silenced = Summon(g, p, "GDB_101");
+            silenced.Silence();
+            Kill(g, silenced);
+            Check(!StarshipRules.IsBuildingStarship(p), "silenced piece must not build Starship");
+
+            // GDB_100 (3/4 Taunt DR: 4 Armor) + GDB_105 (2/4 Rush Windfury) + GDB_101 (2/2 Divine Shield)
+            var arkonite = Summon(g, p, "GDB_100");
+            Kill(g, arkonite);
+            Check(p.Hero.Armor == 4, "Arkonite Deathrattle gave 4 Armor");
+            var ship = StarshipRules.BuildingStarship(p);
+            Check(ship != null && ship.Card.Id == "GDB_100t5" && ship.IsLaunchpad && ship.Untouchable, "DH launchpad Starship created & untouchable");
+            Check(ship.AttackDamage == 3 && ship.BaseHealth == 4 && ship.HasTaunt && ship.HasDeathrattle, "Arkonite stats/keywords copied");
+            Check(StarshipRules.LaunchActor(ship)?.Card.Id == "GDB_905", "GDB_905 launch actor present");
+
+            // Launchpad survives board clear (Twisting Nether) and is skipped by BoardZone.Interactable.
+            Check(p.BoardZone.Interactable.Length == 0, "building Starship skipped by BoardZone.Interactable");
+            var nether = Generic.DrawCard(p, Cards.FromId("CORE_EX1_312"));
+            Check(g.Process(PlayCardTask.Any(p, nether)), "play Twisting Nether");
+            Check(StarshipRules.BuildingStarship(p) == ship && ship.Zone == p.BoardZone, "launchpad Starship survives board wipe");
+
+            // Add GDB_105 (Shattershard Turret: 2/4 Rush, Windfury) + GDB_101 (2/2 Divine Shield).
+            Kill(g, Summon(g, p, "GDB_105"));
+            Kill(g, Summon(g, p, "GDB_101"));
+            Check(ship.AttackDamage == 7 && ship.BaseHealth == 10 && ship.IsRush && ship.HasWindfury && ship.HasDivineShield,
+                $"combined stats/keywords: {ship.AttackDamage}/{ship.BaseHealth}");
+            Check(StarshipRules.PieceCount(ship) == 3 && ship[GameTag.TAG_SCRIPT_DATA_NUM_1] == 3, "3 pieces assembled");
+
+            // Not enough mana rejects launch.
+            p.BaseMana = 4; p.UsedMana = 0;
+            Check(!StarshipRules.CanLaunch(p, ship) && !p.Options().OfType<LaunchStarshipTask>().Any(), "cannot launch with 4 mana");
+
+            // SCV discounts next launch by 2 (cost 5 -> 3).
+            p.BaseMana = 10; p.UsedMana = 0;
+            var scv = (Minion)Generic.DrawCard(p, Cards.FromId("SC_401"));
+            Check(g.Process(PlayCardTask.Any(p, scv)), "play SCV");
+            Check(StarshipRules.LaunchCost(p) == 3, "SCV reduced launch cost to 3");
+
+            // Check Kettle PowerOption structure when history is on.
+            if (history)
+            {
+                var packet = PowerOptionsBuilder.AllOptions(g, p.Options());
+                var launchOpt = packet.PowerOptionList.Single(o => o.MainOption?.EntityId == ship.Id);
+                Check(launchOpt.OptionType == OptionType.POWER && launchOpt.SubOptions.Count == 1
+                    && launchOpt.SubOptions[0].EntityId == StarshipRules.LaunchActor(ship).Id,
+                    "PowerOption exposes GDB_905 actor as sub-option");
+            }
+
+            // Stale / wrong-controller launch rejected.
+            var stale = LaunchStarshipTask.Any(p, ship);
+            Check(!g.Process(LaunchStarshipTask.Any(p.Opponent, ship)), "wrong controller launch rejected");
+
+            int manaBefore = p.RemainingMana;
+            LaunchViaDecision(g, p, ship);
+            Check(!ship.IsLaunchpad && !ship.Untouchable && ship.Zone == p.BoardZone, "Starship launched onto board");
+            Check(p.RemainingMana == manaBefore - 3, "discounted launch cost (3) paid");
+            Check(StarshipRules.LaunchCost(p) == 5, "discount cleared after paid launch");
+            Check(StarshipRules.LaunchActor(ship) == null, "launch actor retired on launch");
+            Check(StarshipRules.LaunchedCount(p) == 1, "1 StarshipLaunchedFact recorded");
+            Check(!g.Process(stale), "stale launch task rejected");
+
+            // Rush + Windfury: can attack 2 enemy minions on launch turn, NOT enemy hero.
+            var foe1 = Summon(g, p.Opponent, "CS2_231");
+            var foe2 = Summon(g, p.Opponent, "CS2_231");
+            Check(p.Options().OfType<MinionAttackTask>().Any(t => t.Source == ship && t.Target == foe1), "Rush ship can attack minion");
+            Check(!p.Options().OfType<MinionAttackTask>().Any(t => t.Source == ship && t.Target == p.Opponent.Hero), "Rush ship cannot hit face turn 0");
+            Check(g.Process(MinionAttackTask.Any(p, ship, foe1)), "first Windfury Rush attack");
+            Check(g.Process(MinionAttackTask.Any(p, ship, foe2)), "second Windfury Rush attack");
+
+            // Arkonite Deathrattle inherited on launched Starship.
+            int armorBeforeDeath = p.Hero.Armor;
+            Kill(g, ship);
+            Check(p.Hero.Armor == armorBeforeDeath + 4, "launched Starship triggered Arkonite Deathrattle (+4 Armor)");
+        }
+    }
+
+    private static void VerifyUncappedPiecesAndLaunches()
+    {
+        // Uncapped pieces: 35 pieces (> 30) all stored via PayloadRules.
+        var g = NewGame(false, CardClass.WARRIOR, CardClass.MAGE);
+        var p = g.Player1;
+        for (int i = 0; i < 35; i++)
+            Kill(g, Summon(g, p, "GDB_101")); // 2/2 Divine Shield each
+        var mega = StarshipRules.BuildingStarship(p);
+        Check(mega != null && StarshipRules.PieceCount(mega) == 35, $"uncapped pieces: expected 35, got {StarshipRules.PieceCount(mega)}");
+        Check(mega.AttackDamage == 70 && mega.BaseHealth == 70, $"35 pieces stats 70/70, got {mega.AttackDamage}/{mega.BaseHealth}");
+        LaunchViaDecision(g, p, mega);
+        var fact = StarshipRules.LaunchedStarships(p).Single();
+        Check(fact.PieceCardIds.Split(',').Length == 35, "immutable StarshipLaunchedFact retained all 35 pieces");
+
+        // Uncapped launches: 12 launches (> 10) in one game.
+        var g2 = NewGame(false, CardClass.WARRIOR, CardClass.MAGE);
+        var p2 = g2.Player1;
+        for (int i = 0; i < 12; i++)
+        {
+            p2.BaseMana = 10; p2.UsedMana = 0;
+            Kill(g2, Summon(g2, p2, "GDB_101"));
+            var ship = StarshipRules.BuildingStarship(p2);
+            LaunchViaDecision(g2, p2, ship);
+            Kill(g2, ship);
+        }
+        Check(StarshipRules.LaunchedCount(p2) == 12 && StarshipRules.LaunchedStarships(p2).Length == 12,
+            $"uncapped launches: expected 12, got {StarshipRules.LaunchedCount(p2)}");
+    }
+
+    private static void VerifyPiecesAndSpellburst()
+    {
+        // 1) GDB_103 (Sha'tari Cloakfield): Elusive + first spell each turn costs (1) less — deferred while on launchpad, active after launch!
+        var g = NewGame(true, CardClass.DRUID, CardClass.MAGE);
+        var p = g.Player1;
+        var spellA = Generic.DrawCard(p, Cards.FromId("CS2_029")); // Fireball (4)
+        var spellB = Generic.DrawCard(p, Cards.FromId("CS2_029"));
+        var cloak = Summon(g, p, "GDB_103");
+        g.AuraUpdate();
+        Check(spellA.Cost == 3 && cloak.CantBeTargetedBySpells, "Cloakfield standalone reduces first spell by 1 & is Elusive");
+        Kill(g, cloak);
+        g.AuraUpdate();
+        Check(spellA.Cost == 4, "Cloakfield aura does NOT apply while Starship is on launchpad");
+        var ship = StarshipRules.BuildingStarship(p);
+        LaunchViaDecision(g, p, ship);
+        Check(ship.CantBeTargetedBySpells && spellA.Cost == 3, "launched Cloakfield Starship is Elusive and discounts first spell");
+        Check(g.Process(PlayCardTask.Any(p, spellA, p.Opponent.Hero)), "cast first spell");
+        Check(spellB.Cost == 4, "second spell same turn is not discounted");
+
+        // 2) GDB_104 (Felfire Thrusters) + GDB_106 (Guiding Figure) Spellbursts:
+        //    - Do NOT fire while on launchpad
+        //    - BOTH fire together on first spell after launch, then clear SPELLBURST=0 so second spell does not re-fire
+        g = NewGame(true, CardClass.WARLOCK, CardClass.MAGE);
+        p = g.Player1;
+        Kill(g, Summon(g, p, "GDB_104")); // 2/4 Spellburst: deal Attack to 2 random enemy minions
+        Kill(g, Summon(g, p, "GDB_106")); // 3/2 Spellburst: trigger random friendly DR
+        Kill(g, Summon(g, p, "GDB_100")); // 3/4 Taunt DR: +4 Armor (so ship has DR + 8 Attack!)
+        ship = StarshipRules.BuildingStarship(p);
+        Check(ship.AttackDamage == 8 && ship[GameTag.SPELLBURST] == 1, "building ship has 8 Atk and SPELLBURST=1");
+        var enemy1 = Summon(g, p.Opponent, "CS2_182"); // 4/5 Yeti
+        var enemy2 = Summon(g, p.Opponent, "CS2_182");
+        int armorPreCast = p.Hero.Armor;
+        var coin1 = Generic.DrawCard(p, Cards.FromId("GAME_005"));
+        Check(g.Process(PlayCardTask.Any(p, coin1)), "cast Coin while ship on launchpad");
+        Check(enemy1.Damage == 0 && enemy2.Damage == 0 && p.Hero.Armor == armorPreCast && ship[GameTag.SPELLBURST] == 1,
+            "Spellburst MUST NOT fire while Starship is on launchpad");
+        LaunchViaDecision(g, p, ship);
+        var coin2 = Generic.DrawCard(p, Cards.FromId("GAME_005"));
+        Check(g.Process(PlayCardTask.Any(p, coin2)), "cast Coin after launch");
+        Check(enemy1.Zone != p.Opponent.BoardZone && enemy2.Zone != p.Opponent.BoardZone, "Felfire Thrusters Spellburst killed both 4/5 enemies (8 dmg)");
+        Check(p.Hero.Armor == armorPreCast + 4, "Guiding Figure Spellburst triggered ship's Arkonite DR (+4 Armor)");
+        Check(ship[GameTag.SPELLBURST] == 0, "SPELLBURST tag cleared to 0 after firing");
+        var enemy3 = Summon(g, p.Opponent, "CS2_182");
+        var coin3 = Generic.DrawCard(p, Cards.FromId("GAME_005"));
+        Check(g.Process(PlayCardTask.Any(p, coin3)), "second spell after Spellburst spent");
+        Check(enemy3.Damage == 0 && p.Hero.Armor == armorPreCast + 4, "spent Spellbursts do not fire again");
+
+        // 3) GDB_107 (Specimen Claw) + GDB_108 (Starlight Reactor) + GDB_109 (Heart of the Legion) + GDB_110 (Felfused Battery)
+        //    + GDB_111 (Biopod) + GDB_112 (Soulbound Spire)
+        g = NewGame(true, CardClass.HUNTER, CardClass.MAGE);
+        p = g.Player1;
+        Kill(g, Summon(g, p, "GDB_107")); // 2/6 Specimen Claw
+        Kill(g, Summon(g, p, "GDB_108")); // 3/3 Starlight Reactor
+        Kill(g, Summon(g, p, "GDB_109")); // 3/2 Lifesteal
+        Kill(g, Summon(g, p, "GDB_110")); // 2/3 Felfused Battery
+        ship = StarshipRules.BuildingStarship(p);
+        LaunchViaDecision(g, p, ship); // 10/14 Lifesteal
+        Check(ship.HasLifeSteal, "Heart of the Legion granted Lifesteal");
+
+        // Starlight Reactor recasts Arcane spell (CS2_023 Arcane Intellect = draw 2 -> draws 4 total, no infinite loop!)
+        int handBeforeArcane = p.HandZone.Count;
+        var aiSpell = Generic.DrawCard(p, Cards.FromId("CS2_023"));
+        Check(g.Process(PlayCardTask.Any(p, aiSpell)), "cast Arcane Intellect with Starlight Reactor Starship");
+        Check(p.HandZone.Count == handBeforeArcane + 4, $"Starlight Reactor recast Arcane Intellect (drew 4): {p.HandZone.Count - handBeforeArcane}");
+
+        // Felfused Battery gives other friendly minions +1 Attack after attacking.
+        var ally = Summon(g, p, "CS2_231"); // 1/1 Wisp
+        EndBothTurns(g);
+        int hpBefore = p.Hero.Health;
+        p.Hero.Damage = 5;
+        Check(g.Process(MinionAttackTask.Any(p, ship, p.Opponent.Hero)), "Starship attacks enemy hero");
+        Check(ally.AttackDamage == 2, "Felfused Battery buffed ally +1 Attack");
+        Check(p.Hero.Damage == 0, "Heart of the Legion Lifesteal healed hero");
+
+        // Specimen Claw attacks minion played by opponent!
+        Check(g.Process(EndTurnTask.Any(p)), "end p1 turn");
+        var oppYeti = (Minion)Generic.DrawCard(p.Opponent, Cards.FromId("CS2_182"));
+        Check(g.Process(PlayCardTask.Any(p.Opponent, oppYeti)), "opponent plays Yeti");
+        Check(oppYeti.Zone != p.Opponent.BoardZone, "Specimen Claw Starship attacked and killed opponent's played Yeti");
+
+        // GDB_111 (Biopod) + GDB_112 (Soulbound Spire) standalone & on Starship.
+        g = NewGame(true, CardClass.DEATHKNIGHT, CardClass.MAGE);
+        p = g.Player1;
+        var biopod = Summon(g, p, "GDB_111"); // 2/2 DR: deal Attack (2) to random enemy
+        Kill(g, biopod);
+        Check(p.Opponent.Hero.Damage == 2, "Biopod standalone DR dealt 2 damage");
+        var spire = Summon(g, p, "GDB_112"); // 2/2 DR: summon 2-cost minion
+        Kill(g, spire);
+        var summonedFromSpire = p.BoardZone.Interactable.Single();
+        Check(summonedFromSpire.Card.Cost == 2, $"Soulbound Spire summoned 2-cost minion, got {summonedFromSpire.Card.Cost}");
+        Kill(g, summonedFromSpire);
+        var dkShip = StarshipRules.BuildingStarship(p); // 4/4 (Biopod + Spire)
+        LaunchViaDecision(g, p, dkShip);
+        int oppDmgBefore = p.Opponent.Hero.Damage;
+        Kill(g, dkShip);
+        Check(p.Opponent.Hero.Damage == oppDmgBefore + 4, "Biopod on 4/4 Starship dealt 4 damage");
+        Check(p.BoardZone.Interactable.Any(m => m.Card.Cost == 4), "Soulbound Spire on 4/4 Starship summoned 4-cost minion");
+    }
+
+    private static void VerifyExodarProtocolsAndMidChoiceSnapshot()
+    {
+        // Test all 3 protocols (GDB_100a, GDB_100b, GDB_100c) + mid-choice CloneExact & SaveSnapshot!
+        var g = NewGame(true, CardClass.ROGUE, CardClass.MAGE);
+        var p = g.Player1;
+        Kill(g, Summon(g, p, "GDB_100")); // 3/4
+        Kill(g, Summon(g, p, "GDB_101")); // 2/2 -> building ship is 5/6
+        var exodar = (Minion)Generic.DrawCard(p, Cards.FromId("GDB_120"));
+        Check(PoweredUp.IsMet(exodar), "Exodar glows yellow while building Starship");
+        p.BaseMana = 10; p.UsedMana = 0;
+        Check(g.Process(PlayCardTask.Any(p, exodar)), "play The Exodar");
+        Check(p.Choice != null && p.Choice.Choices.Count == 3, "Exodar opened 3-Protocol choice");
+        Check(p.Choice.Choices.Select(id => g.IdEntityDic[id].Card.Id).SequenceEqual(new[] { "GDB_100a", "GDB_100b", "GDB_100c" }),
+            "Exodar offers GDB_100a, GDB_100b, GDB_100c in order");
+        Check(StarshipRules.LaunchedCount(p) == 1 && !StarshipRules.IsBuildingStarship(p), "Exodar free-launched the Starship");
+
+        // Branch 0 (CloneExact): GDB_100a Emergency Repairs -> Gain Armor equal to Health (6) twice = +12 Armor.
+        var b0 = g.CloneExact(true);
+        int armor0 = b0.Player1.Hero.Armor;
+        var d0 = b0.GetPendingDecisions().Single();
+        Check(b0.TryAnswer(new DecisionAnswer(d0.Id, d0.ControllerId, new[] { b0.Player1.Choice.Choices[0] }), out string e0), "Exodar 100a: " + e0);
+        Check(b0.Player1.Hero.Armor == armor0 + 12, $"Emergency Repairs gained 12 Armor, got {b0.Player1.Hero.Armor - armor0}");
+
+        // Branch 1 (SaveSnapshot/LoadSnapshot): GDB_100b Offensive Formation -> 5 damage split among enemies.
+        var b1 = Game.LoadSnapshot(g.SaveSnapshot());
+        int dmg1 = b1.Player2.Hero.Damage;
+        var d1 = b1.GetPendingDecisions().Single();
+        Check(b1.TryAnswer(new DecisionAnswer(d1.Id, d1.ControllerId, new[] { b1.Player1.Choice.Choices[1] }), out string e1), "Exodar 100b: " + e1);
+        Check(b1.Player2.Hero.Damage == dmg1 + 5, $"Offensive Formation dealt 5 split damage, got {b1.Player2.Hero.Damage - dmg1}");
+
+        // Branch 2 (original game): GDB_100c Crew Transport -> get copies of GDB_100 & GDB_101 at Cost 1.
+        var d2 = g.GetPendingDecisions().Single();
+        Check(g.TryAnswer(new DecisionAnswer(d2.Id, d2.ControllerId, new[] { p.Choice.Choices[2] }), out string e2), "Exodar 100c: " + e2);
+        var addedPieces = p.HandZone.Where(x => x.Card.Id is "GDB_100" or "GDB_101").ToArray();
+        Check(addedPieces.Length == 2 && addedPieces.All(x => x.Cost == 1), "Crew Transport gave both pieces at Cost 1");
+    }
+
+    private static void VerifyGdbSynergyCards()
+    {
+        var g = NewGame(true, CardClass.ROGUE, CardClass.MAGE);
+        var p = g.Player1;
+
+        // GDB_102 Starship Schematic (Discover Starship Piece from another class, Cost -1)
+        var schematic = Generic.DrawCard(p, Cards.FromId("GDB_102"));
+        Check(g.Process(PlayCardTask.Any(p, schematic)), "play Starship Schematic");
+        Check(p.Choice != null && p.Choice.Choices.Count == 3, "Schematic opened 3-card Discover");
+        var offeredCards = p.Choice.Choices.Select(id => g.IdEntityDic[id].Card).ToArray();
+        Check(offeredCards.All(c => StarshipRules.IsStarshipPieceCard(c) && !StarshipRules.HasClass(c, CardClass.ROGUE) && c.Class != CardClass.NEUTRAL),
+            "Schematic offers non-Rogue, non-Neutral Starship Pieces");
+        int baseOfferCost = offeredCards[0].Cost;
+        var d = g.GetPendingDecisions().Single();
+        Check(g.TryAnswer(new DecisionAnswer(d.Id, d.ControllerId, new[] { p.Choice.Choices[0] }), out string err), "pick Schematic offer: " + err);
+        var gotSchematic = p.HandZone.Last();
+        Check(gotSchematic.Card.Id == offeredCards[0].Id && gotSchematic.Cost == Math.Max(0, baseOfferCost - 1), "Schematic piece discounted by 1");
+
+        // GDB_876 Scrounging Shipwright
+        var shipwright = (Minion)Generic.DrawCard(p, Cards.FromId("GDB_876"));
+        int hcBefore = p.HandZone.Count;
+        Check(g.Process(PlayCardTask.Any(p, shipwright)), "play Scrounging Shipwright");
+        var gotSw = p.HandZone.Last();
+        Check(p.HandZone.Count == hcBefore && StarshipRules.IsStarshipPieceCard(gotSw.Card) && !StarshipRules.HasClass(gotSw.Card, CardClass.ROGUE),
+            "Scrounging Shipwright gave another-class Starship Piece");
+
+        // GDB_124 Bad Omen (without Starship -> Objective 2 turns; with Starship -> immediate 2x 6/6)
+        var omen1 = Generic.DrawCard(p, Cards.FromId("GDB_124"));
+        Check(!PoweredUp.IsMet(omen1), "Bad Omen not glowing without Starship");
+        Check(g.Process(PlayCardTask.Any(p, omen1)), "play Bad Omen without Starship");
+        Check(p.SecretZone.Count(s => s.Card.Id == "GDB_124t") == 1, "Bad Omen installed Objective GDB_124t");
+        EndBothTurns(g);
+        Check(p.SecretZone.Count(s => s.Card.Id == "GDB_124t") == 1, "Bad Omen still waiting after 1 turn");
+        EndBothTurns(g);
+        Check(p.BoardZone.CountInteractable(m => m.Card.Id == "GDB_124t2") == 2, "Bad Omen Objective summoned two 6/6 Taunt Demons after 2 turns");
+
+        // Now build a Starship (with GDB_466 Gravitational Displacer!)
+        Kill(g, Summon(g, p, "GDB_466")); // 5/4
+        var building = StarshipRules.BuildingStarship(p);
+        Check(building != null, "building Rogue Starship");
+
+        // GDB_124 with Starship -> immediate summon
+        p.BaseMana = 10; p.UsedMana = 0;
+        var omen2 = Generic.DrawCard(p, Cards.FromId("GDB_124"));
+        Check(PoweredUp.IsMet(omen2), "Bad Omen glows while building");
+        Check(g.Process(PlayCardTask.Any(p, omen2)), "play Bad Omen while building");
+        Check(p.BoardZone.CountInteractable(m => m.Card.Id == "GDB_124t2") == 4, "Bad Omen immediately summoned two more 6/6s");
+
+        // GDB_130 Crystal Welder (+2/+2 while building)
+        p.BaseMana = 10; p.UsedMana = 0;
+        var welder = (Minion)Generic.DrawCard(p, Cards.FromId("GDB_130"));
+        Check(PoweredUp.IsMet(welder) && g.Process(PlayCardTask.Any(p, welder)), "play Crystal Welder");
+        Check(welder.AttackDamage == 4 && welder.BaseHealth == 5, "Crystal Welder gained +2/+2");
+        Kill(g, welder);
+
+        // GDB_465 Barrel Roll (costs 1 while building, hits undamaged character for 5)
+        var barrel = Generic.DrawCard(p, Cards.FromId("GDB_465"));
+        g.AuraUpdate();
+        Check(barrel.Cost == 1, $"Barrel Roll costs 1 while building, got {barrel.Cost}");
+        Check(g.Process(PlayCardTask.Any(p, barrel, p.Opponent.Hero)), "play Barrel Roll at undamaged enemy hero");
+        Check(p.Opponent.Hero.Damage == 5, "Barrel Roll dealt 5 damage");
+
+        // GDB_474 Warp Drive (draw 2, cost 2 less while building)
+        p.BaseMana = 10; p.UsedMana = 0;
+        Entity.FromCard(p, Cards.FromId("CS2_182"), zone: p.DeckZone); // 4-cost Yeti on top
+        Entity.FromCard(p, Cards.FromId("CS2_182"), zone: p.DeckZone);
+        var warp = Generic.DrawCard(p, Cards.FromId("GDB_474"));
+        Check(g.Process(PlayCardTask.Any(p, warp)), "play Warp Drive");
+        var yetis = p.HandZone.Where(x => x.Card.Id == "CS2_182").ToArray();
+        Check(yetis.Length == 2 && yetis.All(x => x.Cost == 2), "Warp Drive discounted both drawn Yetis by 2");
+
+        // GDB_845 Laser Barrage (3 damage + neighbors while building) & GDB_476 Suffocate (destroy + random neighbor)
+        p.BaseMana = 10; p.UsedMana = 0;
+        while (p.HandZone.Count > 3) p.HandZone.Remove(p.HandZone.First());
+        var eLeft = Summon(g, p.Opponent, "CS2_182");
+        var eMid = Summon(g, p.Opponent, "CS2_182");
+        var eRight = Summon(g, p.Opponent, "CS2_182");
+        var laser = Generic.DrawCard(p, Cards.FromId("GDB_845"));
+        Check(g.Process(PlayCardTask.Any(p, laser, eMid)), "play Laser Barrage");
+        Check(eLeft.Damage == 3 && eMid.Damage == 3 && eRight.Damage == 3, "Laser Barrage hit target and both neighbors");
+        var suffocate = Generic.DrawCard(p, Cards.FromId("GDB_476"));
+        Check(g.Process(PlayCardTask.Any(p, suffocate, eMid)), "play Suffocate");
+        Check(eMid.Zone != p.Opponent.BoardZone && p.Opponent.BoardZone.Interactable.Length == 1, "Suffocate destroyed target + 1 random neighbor");
+
+        // GDB_856 Exarch Othaar (3 different Arcane spells, cost -2)
+        p.BaseMana = 10; p.UsedMana = 0;
+        while (p.HandZone.Count > 5) p.HandZone.Remove(p.HandZone.First());
+        var othaar = (Minion)Generic.DrawCard(p, Cards.FromId("GDB_856"));
+        int preOthaar = p.HandZone.Count;
+        Check(g.Process(PlayCardTask.Any(p, othaar)), "play Exarch Othaar");
+        var gainedArcane = p.HandZone.Skip(preOthaar - 1).ToArray();
+        Check(gainedArcane.Length == 3 && gainedArcane.Select(x => x.Card.Id).Distinct().Count() == 3
+            && gainedArcane.All(x => x.Card.Type == CardType.SPELL && x.Card[GameTag.SPELL_SCHOOL] == 1),
+            "Exarch Othaar gave 3 distinct Arcane spells");
+
+        // GDB_466 Gravitational Displacer launches -> summons copy of Starship!
+        foreach (var m in p.BoardZone.Interactable.ToArray()) Kill(g, m);
+        p.BaseMana = 10; p.UsedMana = 0;
+        LaunchViaDecision(g, p, building);
+        Check(p.BoardZone.CountInteractable(StarshipRules.IsStarship) == 2, "Gravitational Displacer summoned a copy of the Starship on launch");
+
+        // GDB_340 Star Vulpera: can target launched enemy Starship or enemy Starship Piece, CANNOT target non-Starship or launchpad!
+        Check(g.Process(EndTurnTask.Any(p)), "pass to p2");
+        var vulpera = (Minion)Generic.DrawCard(p.Opponent, Cards.FromId("GDB_340"));
+        var nonPiece = Summon(g, p, "CS2_231");
+        var pieceTarget = Summon(g, p, "GDB_101");
+        var validTargets = vulpera.ValidPlayTargets.ToArray();
+        Check(validTargets.Contains(building) && validTargets.Contains(pieceTarget) && !validTargets.Contains(nonPiece),
+            "Star Vulpera targets only enemy Starships and Starship Pieces");
+        Check(g.Process(PlayCardTask.Any(p.Opponent, vulpera, building)), "Star Vulpera destroys enemy launched Starship");
+        Check(building.Zone != p.BoardZone, "launched enemy Starship destroyed by Star Vulpera");
+    }
+
+    private static void VerifyTerranCardsAndJimRaynor()
+    {
+        var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE);
+        var p = g.Player1;
+
+        // Hold Hellion (SC_412), Siege Tank (SC_413), Thor (SC_414) in hand before launching.
+        var hellion = Generic.DrawCard(p, Cards.FromId("SC_412"));
+        var tank = Generic.DrawCard(p, Cards.FromId("SC_413"));
+        var thor = Generic.DrawCard(p, Cards.FromId("SC_414"));
+
+        // SC_403 Starport Location summons a 2/1 Starship Piece.
+        var starport = (BoardObject)Generic.DrawCard(p, Cards.FromId("SC_403"));
+        Check(g.Process(PlayCardTask.Any(p, starport)), "play Starport");
+        var locDecision = g.GetPendingDecisions().Single();
+        var locOpt = locDecision.Options.Single(o => o.TaskType == PlayerTaskType.ACTIVATE_LOCATION && o.EntityId == starport.Id);
+        Check(g.TryAnswer(new DecisionAnswer(locDecision.Id, locDecision.ControllerId, new[] { locOpt.OptionId }), out string locErr), "activate Starport: " + locErr);
+        Check(p.BoardZone.Interactable.Any(m => StarshipRules.IsStarshipPiece(m) && m.AttackDamage == 2 && m.BaseHealth == 1), "Starport summoned 2/1 Starship Piece");
+
+        // SC_410 Lift Off: Draw 2 Terran cards + summon 2/1 Starship Piece.
+        Entity.FromCard(p, Cards.FromId("SC_401"), zone: p.DeckZone);
+        Entity.FromCard(p, Cards.FromId("SC_404"), zone: p.DeckZone);
+        var liftOff = Generic.DrawCard(p, Cards.FromId("SC_410"));
+        Check(g.Process(PlayCardTask.Any(p, liftOff)), "play Lift Off");
+        Check(p.HandZone.Any(x => x.Card.Id == "SC_401") && p.HandZone.Any(x => x.Card.Id == "SC_404"), "Lift Off drew 2 Terran cards");
+
+        // Assemble ALL 5 Starport pieces + Ultra-Capacitor (SC_405) + Yamato Cannon (SC_406) + Missile Pod (SC_409)!
+        foreach (var existing in p.BoardZone.Interactable.ToArray()) Kill(g, existing);
+        foreach (string id in new[] { "SC_403a", "SC_403b", "SC_403c", "SC_403d", "SC_403f" })
+            Kill(g, Summon(g, p, id));
+
+        // SC_405 Ultra-Capacitor Battlecry
+        p.BaseMana = 10; p.UsedMana = 0;
+        var marineAlly = Summon(g, p, "SC_403t");
+        var ultra = (Minion)Generic.DrawCard(p, Cards.FromId("SC_405"));
+        Check(g.Process(PlayCardTask.Any(p, ultra)), "play Ultra-Capacitor");
+        Check(ultra.AttackDamage == 2 && ultra.BaseHealth == 2, "Ultra-Capacitor gained +1/+1 for 1 other friendly minion");
+        Kill(g, ultra);
+
+        // SC_406 Yamato Cannon Battlecry
+        var foeForYamato = Summon(g, p.Opponent, "CS2_182");
+        var yamato = (Minion)Generic.DrawCard(p, Cards.FromId("SC_406"));
+        Check(g.Process(PlayCardTask.Any(p, yamato)), "play Yamato Cannon");
+        Check(foeForYamato.Zone != p.Opponent.BoardZone, "Yamato Cannon Battlecry destroyed enemy minion");
+        Kill(g, yamato);
+
+        // SC_409 Missile Pod Battlecry
+        int oppDmgPrePod = p.Opponent.Hero.Damage;
+        var pod = (Minion)Generic.DrawCard(p, Cards.FromId("SC_409"));
+        Check(g.Process(PlayCardTask.Any(p, pod)), "play Missile Pod");
+        Check(p.Opponent.Hero.Damage == oppDmgPrePod + 1, "Missile Pod Battlecry damaged enemy hero");
+        Kill(g, pod);
+
+        // SC_408 Ghost: destroy lowest-Cost card in opponent's hand while building!
+        p.BaseMana = 10; p.UsedMana = 0;
+        while (p.HandZone.Count > 5) p.HandZone.Remove(p.HandZone.First(x => x != hellion && x != tank && x != thor));
+        while (p.Opponent.HandZone.Count > 0) p.Opponent.HandZone.Remove(p.Opponent.HandZone.First());
+        var cheap = Entity.FromCard(p.Opponent, Cards.FromId("CS2_231"), zone: p.Opponent.HandZone); // 0 cost
+        var expensive = Entity.FromCard(p.Opponent, Cards.FromId("CS2_182"), zone: p.Opponent.HandZone); // 4 cost
+        var ghost = (Minion)Generic.DrawCard(p, Cards.FromId("SC_408"));
+        Check(g.Process(PlayCardTask.Any(p, ghost)), "play Ghost while building");
+        Check(!p.Opponent.HandZone.Contains(cheap) && p.Opponent.HandZone.Contains(expensive), "Ghost destroyed lowest-Cost card in opponent hand");
+        Kill(g, ghost);
+        Kill(g, marineAlly);
+
+        // SC_404 Salvage the Bunker, SC_407 Lock On, SC_411 Concussive Shells (each discounts launch by 2)
+        p.BaseMana = 10; p.UsedMana = 0;
+        while (p.HandZone.Count > 6) p.HandZone.Remove(p.HandZone.First(x => x != hellion && x != tank && x != thor));
+        var bunker = Generic.DrawCard(p, Cards.FromId("SC_404"));
+        Check(g.Process(PlayCardTask.Any(p, bunker)), "play Salvage the Bunker");
+        Check(p.BoardZone.CountInteractable(m => m.Card.Id == "SC_403t") == 2, "Salvage summoned 2 Marines");
+        foreach (var m in p.BoardZone.Interactable.ToArray()) Kill(g, m);
+
+        var lockTarget = Summon(g, p.Opponent, "CS2_182");
+        var lockOn = Generic.DrawCard(p, Cards.FromId("SC_407"));
+        Check(g.Process(PlayCardTask.Any(p, lockOn, lockTarget)), "play Lock On");
+        Check(lockTarget.BaseHealth == 1, "Lock On set target Health to 1");
+
+        var shells = Generic.DrawCard(p, Cards.FromId("SC_411"));
+        int armorPreShells = p.Hero.Armor;
+        Check(g.Process(PlayCardTask.Any(p, shells, p.Opponent.Hero)), "play Concussive Shells");
+        Check(p.Hero.Armor == armorPreShells + 2 && StarshipRules.LaunchCost(p) == 0, "Concussive Shells +2 Armor & stacked discounts -> 0 launch cost");
+
+        // Launch Battlecruiser! All launch effects fire AND Hellion/Siege Tank/Thor in hand transform!
+        var cruiser = StarshipRules.BuildingStarship(p);
+        Check(cruiser != null && cruiser.Card.Id == "SC_999t", "Warrior building Battlecruiser");
+        int armorPreLaunch = p.Hero.Armor;
+        LaunchViaDecision(g, p, cruiser);
+        Check(p.Hero.Armor >= armorPreLaunch + 5, "Viking (SC_403ae) granted +5 Armor on launch");
+        Check(p.BoardZone.CountInteractable(m => m.Card.Id == "SC_403t") >= 2, "Medivac (SC_403fe) summoned Marines on launch");
+        Check(lockTarget.Zone != p.Opponent.BoardZone, "Liberator/Yamato/Missile Pod cleared enemy minion on launch");
+        Check(hellion.Card.Id == "SC_412t" && tank.Card.Id == "SC_413t" && thor.Card.Id == "SC_414t",
+            $"in-hand Terran upgrades transformed: {hellion.Card.Id}, {tank.Card.Id}, {thor.Card.Id}");
+        Check(thor[GameTag.TAG_SCRIPT_DATA_NUM_1] == 1, "Thor Explosive Payload counter shows 1 launched Starship");
+
+        // Newly drawn Hellion also transforms immediately upon entering hand!
+        var lateHellion = Generic.DrawCard(p, Cards.FromId("SC_412"));
+        Check(lateHellion.Card.Id == "SC_412t", "Hellion drawn after launch transforms into Hellbat");
+
+        // Play Hellbat (SC_412t): other friendly minions have +2 Attack and Rush.
+        foreach (var m in p.BoardZone.Interactable.ToArray()) Kill(g, m);
+        p.BaseMana = 10; p.UsedMana = 0;
+        var wisp = Summon(g, p, "CS2_231");
+        Check(g.Process(PlayCardTask.Any(p, hellion)), "play Hellbat");
+        Check(wisp.AttackDamage == 3 && wisp.IsRush, "Hellbat aura gave Wisp +2 Attack and Rush");
+
+        // Play Siege Tank, Deployed (SC_413t): 10 dmg to 1/1 Wisp -> 9 excess dmg hits enemy hero!
+        p.BaseMana = 10; p.UsedMana = 0;
+        var enemyWisp = Summon(g, p.Opponent, "CS2_231");
+        int oppDmgPreTank = p.Opponent.Hero.Damage;
+        Check(g.Process(PlayCardTask.Any(p, tank)), "play Deployed Siege Tank");
+        Check(enemyWisp.Zone != p.Opponent.BoardZone && p.Opponent.Hero.Damage == oppDmgPreTank + 9,
+            $"Deployed Siege Tank excess damage = 9, got {p.Opponent.Hero.Damage - oppDmgPreTank}");
+
+        // Play Thor, Explosive Payload (SC_414t): 5 dmg + 5 dmg x 1 launch = 10 dmg to lone enemy hero!
+        p.BaseMana = 10; p.UsedMana = 0;
+        p.Opponent.Hero.Damage = 0;
+        Check(g.Process(PlayCardTask.Any(p, thor, p.Opponent.Hero)), "play Thor, Explosive Payload");
+        Check(p.Opponent.Hero.Damage == 10, $"Thor dealt 5 + 5*1 = 10, got {p.Opponent.Hero.Damage}");
+
+        // Play Jim Raynor (SC_400): relaunches Battlecruiser (does NOT increment Thor launch counter!), equips Stimpack (SC_400p)!
+        foreach (var m in p.BoardZone.Interactable.ToArray()) Kill(g, m);
+        p.BaseMana = 10; p.UsedMana = 0;
+        int launchesPreRaynor = StarshipRules.LaunchedCount(p);
+        var raynor = Generic.DrawCard(p, Cards.FromId("SC_400"));
+        Check(g.Process(PlayCardTask.Any(p, raynor)), "play Jim Raynor");
+        Check(p.Hero.HeroPower.Card.Id == "SC_400p", "Jim Raynor equipped Stimpack hero power");
+        Check(p.BoardZone.Interactable.Any(m => m.Card.Id == "SC_999t" && m[StarshipRules.IsRelaunchedTag] == 1),
+            "Jim Raynor relaunched Battlecruiser with IS_RELAUNCHED_STARSHIP=1");
+        Check(StarshipRules.LaunchedCount(p) == launchesPreRaynor, "Jim Raynor relaunch does NOT count as a new launch");
+
+        // Use Stimpack hero power (SC_400p): summons 2/2 Marine & gives Terran minions +2 Attack!
+        p.BaseMana = 10; p.UsedMana = 0;
+        var relaunchedShip = p.BoardZone.Interactable.First(m => m.Card.Id == "SC_999t");
+        int shipAtkPreStim = relaunchedShip.AttackDamage;
+        Check(g.Process(HeroPowerTask.Any(p)), "use Stimpack hero power");
+        Check(relaunchedShip.AttackDamage == shipAtkPreStim + 2, "Stimpack buffed Terran Battlecruiser +2 Attack");
+    }
+
+    private static void VerifyCloneSnapshotAndFairViewPrivacy()
+    {
+        var g = NewGame(true, CardClass.WARLOCK, CardClass.MAGE);
+        var p = g.Player1;
+        Kill(g, Summon(g, p, "GDB_100"));
+        Kill(g, Summon(g, p, "GDB_104"));
+        var ship = StarshipRules.BuildingStarship(p);
+        Check(ship != null, "building ship exists");
+
+        // Reset FULL entity filters internal LaunchActorTag.
+        var full = PowerHistoryBuilder.FullEntity(ship, reset: true);
+        Check(full.Entity.Tags.Keys.All(t => !StarshipRules.IsInternalTag(t)), "FullEntity reset filters internal Starship tag");
+
+        // CloneExact + SaveSnapshot while building!
+        foreach (var resumed in new[] { g.CloneExact(true), Game.LoadSnapshot(g.SaveSnapshot()) })
+        {
+            var rShip = StarshipRules.BuildingStarship(resumed.Player1);
+            Check(rShip != null && rShip.Id == ship.Id && StarshipRules.PieceCount(rShip) == 2, "clone/snapshot preserved building Starship and pieces");
+            Check(StarshipRules.LaunchActor(rShip) != null, "clone/snapshot preserved launch actor");
+            LaunchViaDecision(resumed, resumed.Player1, rShip);
+            Check(StarshipRules.LaunchedCount(resumed.Player1) == 1, "cloned/snapshotted Starship launched cleanly");
+        }
+
+        // Launch, then verify CloneExact, SaveSnapshot, AND FairView projection!
+        LaunchViaDecision(g, p, ship);
+        var cloned = g.CloneExact(true);
+        var loaded = Game.LoadSnapshot(g.SaveSnapshot());
+        Check(StarshipRules.LaunchedCount(cloned.Player1) == 1 && StarshipRules.LaunchedCount(loaded.Player1) == 1,
+            "post-launch clone/snapshot preserved StarshipLaunchedFact");
+
+        // Fair-view projection for opponent: StarshipLaunchedFact stays valid & public, opponent hand/deck stay masked, stored payloads stay private.
+        var projected = g.HistoryFacts.ProjectForFairView(g, g.Player2.PlayerId);
+        Check(projected.Query.StarshipLaunches().Count() == 1, "fair-view projection preserves public StarshipLaunchedFact");
+        foreach (var stored in PayloadRules.Entries(ship, StarshipRules.PiecePayloadKey))
+            Check(!PayloadRules.SharedWith(stored, g.Player2.PlayerId), "private PayloadRules storage does not leak through SharedWith");
+#if ENGINE_SOURCE
+        var fair = HistoryFairOriginProof.FairGame(FairBotState.Create(g, g.Player2.PlayerId, 1935, DeckStyle.Control));
+        Check(fair.Player1.DeckZone.All(card => card is Unknown) && fair.Player1.HandZone.All(card => card is Unknown),
+            "opponent fair view keeps P1 deck and hand masked alongside Starship history");
+        Check(fair.HistoryFacts.Query.StarshipLaunches().Count() == 1, "fair-view game sees launched Starship fact");
+#endif
+    }
+}

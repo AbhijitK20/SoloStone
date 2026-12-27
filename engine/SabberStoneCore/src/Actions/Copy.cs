@@ -215,6 +215,7 @@ namespace SabberStoneCore.Actions
             {
                 OldGodRules.CopyState(source,copiedEntity);
                 TitanRules.CopyState(source as Minion,copiedEntity as Minion);
+                StarshipRules.CopyState(source as Minion,copiedEntity as Minion);
             }
             ObjectiveRules.CopyComposition(source, copiedEntity);
             if (copyEnchantments) PayloadRules.CopyState(source, copiedEntity, targetZone == Zone.HAND);

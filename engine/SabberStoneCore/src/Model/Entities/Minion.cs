@@ -164,7 +164,7 @@ namespace SabberStoneCore.Model.Entities
 		/// </summary>
 		public void Silence()
 		{
-			if (IsDormant) return;
+			if (IsDormant || IsLaunchpad) return;
 			// Tag 314: a minion that cannot be silenced (a co-op boss, a card that pins its own text) keeps every keyword,
 			// enchantment and trigger a silence would strip.
 			if (this[GameTag.CANT_BE_SILENCED] > 0) return;
@@ -295,6 +295,7 @@ namespace SabberStoneCore.Model.Entities
         public override void Reset()
         {
             Actions.TitanRules.Reset(this);
+            Actions.StarshipRules.Reset(this);
             this[GameTag.NUM_TURNS_IN_PLAY] = 0;
             bool exhausted = IsExhausted;
             NativeTags.Remove(Actions.LifecycleRules.RecruitAppliedPlayer1);
@@ -679,7 +680,9 @@ namespace SabberStoneCore.Model.Entities
 
 		public bool IsDormant => Zone == Controller.BoardZone && this[GameTag.DORMANT] > 0;
 
-        public bool Untouchable => Card.Untouchable || IsDormant;
+        public bool IsLaunchpad => Zone == Controller.BoardZone && this[Actions.StarshipRules.LaunchpadTag] > 0;
+
+        public bool Untouchable => Card.Untouchable || IsDormant || IsLaunchpad;
 
         internal void LeaveDormant()
         {
@@ -760,7 +763,7 @@ namespace SabberStoneCore.Model.Entities
 
 			set
 			{
-				if (value && (IsDormant || Zone != Controller.BoardZone)) return;
+				if (value && (IsDormant || IsLaunchpad || Zone != Controller.BoardZone)) return;
 				// Destroying it explicitly, or resetting it, ends the damage-only wound.
 				NativeTags.Remove(Actions.HealingRules.DamageWound);
 				if (value == base.ToBeDestroyed)

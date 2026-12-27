@@ -1,0 +1,528 @@
+#region copyright
+// SoloStone rules built on SabberStone. SabberStone is AGPL; see LICENSE.
+// Starship mechanics reference: OpenHS-Server commit 0907834 (Actions/Starship.cs, AGPL-3.0).
+#endregion
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
+using SabberStoneCore.Model;
+using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Tasks;
+using SabberStoneCore.Tasks.PlayerTasks;
+using SabberStoneCore.Tasks.SimpleTasks;
+
+namespace SabberStoneCore.Actions
+{
+    /// <summary>
+    /// Native Great Dark Beyond (SPACE) Starship lifecycle: uncapped piece storage via <see cref="PayloadRules"/>,
+    /// immutable launch history via <see cref="StarshipLaunchedFact"/>, and clean launchpad untouchable/activation rules.
+    /// Card IDs are registered from CardSets/Client/Sets/Wild so core engine files stay decoupled from card IDs.
+    /// </summary>
+    public static class StarshipRules
+    {
+        // Real Hearthstone client card/entity tags for Starships and Terran faction.
+        public const GameTag StarshipTag = (GameTag)3555;
+        public const GameTag LaunchpadTag = (GameTag)3563;
+        public const GameTag StarshipPieceTag = (GameTag)3568;
+        public const GameTag LaunchpadAbilityTag = (GameTag)3628;
+        public const GameTag LaunchCostDiscountTag = (GameTag)3640;
+        public const GameTag StarshipPieceKeywordTag = (GameTag)3684;
+        public const GameTag PieceEffectTag = (GameTag)3870;
+        public const GameTag LaunchTriggerTag = (GameTag)4013;
+        public const GameTag IsRelaunchedTag = (GameTag)4030;
+        public const GameTag HideHealthNumberTag = (GameTag)3471;
+        public const GameTag TerranTag = (GameTag)3458;
+
+        // Private per-Starship tag linking to its SetasideZone launch ability actor (filtered from wire/snapshots).
+        private const GameTag LaunchActorTag = (GameTag)33770;
+
+        // PayloadRules key for uncapped stored Starship Piece card records on a Starship entity.
+        public const int PiecePayloadKey = 19350;
+
+        // Registered from CardSets/Client/Sets/Wild/StarshipCards.cs (keeps CoreCouplingSourceCheck at 0).
+        private static string _launchCardId;
+        private static readonly Dictionary<string, ISimpleTask> LaunchEffects = new Dictionary<string, ISimpleTask>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> UpgradeOnLaunch = new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> PieceEffectByPieceId = new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly Dictionary<CardClass, string> StarshipTokenByClass = new Dictionary<CardClass, string>();
+        private static string _defaultStarshipTokenId;
+
+        private static readonly GameTag[] CopiedKeywords =
+        {
+            GameTag.TAUNT, GameTag.DIVINE_SHIELD, GameTag.RUSH, GameTag.WINDFURY, GameTag.LIFESTEAL,
+            GameTag.DEATHRATTLE, GameTag.SPELLBURST, GameTag.POISONOUS, GameTag.STEALTH,
+            LaunchTriggerTag, GameTag.CHARGE, GameTag.REBORN
+        };
+
+        public static bool IsInternalTag(GameTag tag) => tag == LaunchActorTag;
+
+        internal static bool RetainActor(Card enchantmentCard) =>
+            enchantmentCard != null && (enchantmentCard[PieceEffectTag] > 0 || LaunchEffects.ContainsKey(enchantmentCard.Id));
+
+        internal static void ConfigureLaunchCard(string launchCardId) => _launchCardId = launchCardId;
+
+        internal static void RegisterStarshipToken(CardClass heroClass, string tokenId)
+        {
+            if (heroClass == CardClass.NEUTRAL) _defaultStarshipTokenId = tokenId;
+            else StarshipTokenByClass[heroClass] = tokenId;
+        }
+
+        internal static void RegisterPieceEffect(string pieceId, string effectEnchantmentId) =>
+            PieceEffectByPieceId[pieceId] = effectEnchantmentId;
+
+        internal static void RegisterLaunchEffect(string effectEnchantmentId, ISimpleTask launchTask) =>
+            LaunchEffects[effectEnchantmentId] = launchTask;
+
+        internal static void RegisterUpgradeAfterLaunch(string baseCardId, string upgradedCardId) =>
+            UpgradeOnLaunch[baseCardId] = upgradedCardId;
+
+        public static bool IsTerran(Card card) => card != null && card[TerranTag] > 0;
+
+        public static bool IsStarshipCard(Card card) =>
+            card != null && card.Type == CardType.MINION && card[StarshipTag] > 0 && card[HideHealthNumberTag] > 0 && card[StarshipPieceTag] == 0;
+
+        public static bool IsStarship(Minion minion) => minion != null && IsStarshipCard(minion.Card);
+
+        public static bool IsStarshipPiece(Minion minion) =>
+            minion != null
+            && minion.Card[StarshipPieceTag] > 0 && minion.Card[StarshipPieceKeywordTag] > 0 && !minion.IsSilenced;
+
+        public static bool IsStarshipPieceCard(Card card) =>
+            card != null && card.Type == CardType.MINION && card[StarshipPieceTag] > 0 && card[StarshipPieceKeywordTag] > 0;
+
+        public static Minion OwnerMinion(IEntity source) => source is Enchantment e ? e.Target as Minion : source as Minion;
+
+        /// <summary>The controller's Starship currently on its launchpad (Untouchable), or null.</summary>
+        public static Minion BuildingStarship(Controller controller)
+        {
+            if (controller?.BoardZone == null) return null;
+            var span = controller.BoardZone.GetSpan();
+            for (int i = 0; i < span.Length; i++)
+            {
+                Minion m = span[i];
+                if (m[LaunchpadTag] > 0 && !m.ToBeDestroyed) return m;
+            }
+            return null;
+        }
+
+        public static bool IsBuildingStarship(Controller controller) => BuildingStarship(controller) != null;
+
+        public static bool IsBuildingStarshipForCard(IPlayable card) => card?.Controller != null && IsBuildingStarship(card.Controller);
+
+        /// <summary>All immutable Starship launches recorded for <paramref name="controller"/> this game (uncapped).</summary>
+        public static StarshipLaunchedFact[] LaunchedStarships(Controller controller) =>
+            controller == null ? Array.Empty<StarshipLaunchedFact>()
+                : controller.Game.HistoryFacts.Query.StarshipLaunches().Where(f => f.ControllerId == controller.Id).ToArray();
+
+        public static int LaunchedCount(Controller controller) =>
+            controller == null ? 0 : controller.Game.HistoryFacts.Query.StarshipLaunches().Count(f => f.ControllerId == controller.Id);
+
+        public static bool HasLaunched(Controller controller) => LaunchedCount(controller) > 0;
+
+        public static int LaunchedCountForCard(IPlayable card) => card?.Controller == null ? 0 : LaunchedCount(card.Controller);
+
+        /// <summary>Uncapped list of stored piece cards assembled into <paramref name="starship"/>.</summary>
+        public static Card[] PieceCards(Minion starship) =>
+            starship == null ? Array.Empty<Card>()
+                : PayloadRules.Entries(starship, PiecePayloadKey).Select(e => e.Card).ToArray();
+
+        public static int PieceCount(Minion starship) =>
+            starship == null ? 0 : PayloadRules.Entries(starship, PiecePayloadKey).Length;
+
+        public static Card StarshipCardFor(CardClass heroClass)
+        {
+            if (StarshipTokenByClass.TryGetValue(heroClass, out string id) && Cards.TryFromId(id, out Card classShip))
+                return classShip;
+            if (_defaultStarshipTokenId != null && Cards.TryFromId(_defaultStarshipTokenId, out Card defaultShip))
+                return defaultShip;
+            // Fallback tag-based lookup if called before explicit registration.
+            var all = Cards.All.Where(IsStarshipCard).ToArray();
+            return all.FirstOrDefault(x => x.Class != CardClass.NEUTRAL && HasClass(x, heroClass))
+                ?? all.FirstOrDefault(x => x.Class == CardClass.NEUTRAL && x[GameTag.MULTIPLE_CLASSES] == 0);
+        }
+
+        public static bool HasClass(Card card, CardClass heroClass)
+        {
+            if (card == null) return false;
+            if (card.Class == heroClass) return true;
+            int mask = card[GameTag.MULTIPLE_CLASSES];
+            return mask != 0 && heroClass > CardClass.INVALID && (mask & (1 << ((int)heroClass - 1))) != 0;
+        }
+
+        public static Card PieceEffectOf(Card piece)
+        {
+            if (piece == null) return null;
+            if (PieceEffectByPieceId.TryGetValue(piece.Id, out string id) && Cards.TryFromId(id, out Card effect))
+                return effect;
+            return Cards.All.FirstOrDefault(x => x.Type == CardType.ENCHANTMENT && x[PieceEffectTag] > 0
+                && x.Id.StartsWith(piece.Id, StringComparison.Ordinal)
+                && x.Id.Length > piece.Id.Length && char.IsLetter(x.Id[piece.Id.Length]));
+        }
+
+        public static IPlayable LaunchActor(Minion starship)
+        {
+            if (starship == null || _launchCardId == null) return null;
+            int id = starship[LaunchActorTag];
+            if (id <= 0) return null;
+            return starship.Game.IdEntityDic.TryGetValue(id, out var actor)
+                && actor.Card.Id == _launchCardId
+                && actor.Controller == starship.Controller
+                && actor.Zone == actor.Controller.SetasideZone
+                && actor[GameTag.PARENT_CARD] == starship.Id
+                ? actor : null;
+        }
+
+        internal static bool IsLaunchActor(Minion starship, IPlayable option) =>
+            starship != null && option != null && ReferenceEquals(LaunchActor(starship), option);
+
+        internal static void EnsureLaunchActor(Minion starship)
+        {
+            if (starship == null || _launchCardId == null || !starship.IsLaunchpad || starship.Zone != starship.Controller.BoardZone) return;
+            if (LaunchActor(starship) != null) return;
+            RetireLaunchActor(starship);
+            if (!Cards.TryFromId(_launchCardId, out Card launchCard)) return;
+            var owner = starship.Controller;
+            var actor = Entity.FromCard(owner, launchCard, new EntityData
+            {
+                [GameTag.CREATOR] = starship.Id,
+                [GameTag.PARENT_CARD] = starship.Id,
+                [LaunchpadAbilityTag] = 1
+            }, zone: owner.SetasideZone);
+            starship[LaunchActorTag] = actor.Id;
+            if (starship.Game.History) starship.Game.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(actor));
+        }
+
+        internal static void RetireLaunchActor(Minion starship)
+        {
+            if (starship == null) return;
+            int id = starship[LaunchActorTag];
+            if (id > 0 && starship.Game.IdEntityDic.TryGetValue(id, out var actor)
+                && actor[GameTag.PARENT_CARD] == starship.Id && actor.Zone == actor.Controller.SetasideZone)
+            {
+                actor[GameTag.PARENT_CARD] = 0;
+                actor.Controller.SetasideZone.Remove(actor);
+                actor[GameTag.ZONE] = (int)Zone.REMOVEDFROMGAME;
+            }
+            starship.NativeTags.Remove(LaunchActorTag);
+        }
+
+        internal static void Reset(Minion starship)
+        {
+            if (starship == null) return;
+            RetireLaunchActor(starship);
+            if (starship[LaunchpadTag] != 0) starship[LaunchpadTag] = 0;
+        }
+
+        internal static void Refresh(Game game)
+        {
+            foreach (var owner in new[] { game.Player1, game.Player2 })
+            {
+                var ship = BuildingStarship(owner);
+                if (ship != null) EnsureLaunchActor(ship);
+            }
+        }
+
+        internal static void CopyState(Minion source, Minion copy)
+        {
+            if (source == null || copy == null) return;
+            copy.NativeTags.Remove(LaunchActorTag);
+            if (!IsStarship(copy)) return;
+            foreach (var tag in new[] { GameTag.ELITE, LaunchTriggerTag, GameTag.SPELLBURST, GameTag.TAG_SCRIPT_DATA_NUM_1, GameTag.USE_ALTERNATE_CARD_TEXT, IsRelaunchedTag })
+                if (source[tag] != 0) copy[tag] = source[tag];
+            if (source.AppliedEnchantments != null && copy.AppliedEnchantments != null && !copy.IsLaunchpad)
+            {
+                int count = Math.Min(source.AppliedEnchantments.Count, copy.AppliedEnchantments.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    var orig = source.AppliedEnchantments[i];
+                    var dup = copy.AppliedEnchantments[i];
+                    if (orig.Card != dup.Card) continue;
+                    if (orig[GameTag.SPELLBURST] != 0) dup[GameTag.SPELLBURST] = orig[GameTag.SPELLBURST];
+                    if (orig.Power?.Aura != null && dup.OngoingEffect == null)
+                        dup.Power.Aura.Activate(dup);
+                    if (orig.ActivatedTrigger != null && dup.ActivatedTrigger == null)
+                        dup.Power?.Trigger?.Activate(dup);
+                }
+            }
+        }
+
+        public static int LaunchCost(Controller controller)
+        {
+            int baseCost = _launchCardId != null && Cards.TryFromId(_launchCardId, out Card card) ? card.Cost : 5;
+            return Math.Max(0, baseCost - (controller?[LaunchCostDiscountTag] ?? 0));
+        }
+
+        public static void DiscountNextLaunch(Controller controller, int amount)
+        {
+            if (controller == null || amount <= 0) return;
+            controller[LaunchCostDiscountTag] = controller[LaunchCostDiscountTag] + amount;
+        }
+
+        public static bool CanLaunch(Controller controller, Minion starship) =>
+            controller != null && starship != null
+            && controller.Game.State == State.RUNNING && controller.Game.Step == Step.MAIN_ACTION
+            && controller.Choice == null && controller.Opponent.Choice == null
+            && !controller.Game.Resolution.HasSuspendedEffect
+            && controller.Game.CurrentPlayer == controller
+            && !PlayLockRules.BlocksTurnActions(controller)
+            && starship.Game == controller.Game
+            && starship.Controller == controller
+            && starship.Zone == controller.BoardZone
+            && controller.Game.IdEntityDic.TryGetValue(starship.Id, out var actual) && ReferenceEquals(actual, starship)
+            && starship[LaunchpadTag] > 0 && !starship.ToBeDestroyed
+            && controller.RemainingMana >= LaunchCost(controller);
+
+        public static IEnumerable<LaunchStarshipTask> Options(Controller controller)
+        {
+            var ship = BuildingStarship(controller);
+            if (ship != null && CanLaunch(controller, ship))
+                yield return LaunchStarshipTask.Any(controller, ship);
+        }
+
+        private static readonly ISimpleTask PieceDeathTask = new CustomTask((g, c, s, t, stack) =>
+        {
+            if (!(s is Minion piece)) return;
+            OnPieceDied(g, piece);
+        });
+
+        internal static void EnqueuePieceDeath(Game game, Minion piece)
+        {
+            game.TaskQueue.Enqueue(PieceDeathTask, piece.Controller, piece, null, triggerKeyword: (int)StarshipPieceKeywordTag);
+        }
+
+        private static void OnPieceDied(Game game, Minion piece)
+        {
+            Controller owner = piece.Controller;
+            Minion ship = BuildingStarship(owner);
+            if (ship == null)
+            {
+                if (owner.BoardZone.IsFull) return;
+                Card shipCard = StarshipCardFor(owner.HeroClass);
+                if (shipCard == null) return;
+                ship = (Minion)Entity.FromCard(owner, shipCard, new EntityData
+                {
+                    [GameTag.ATK] = 0,
+                    [GameTag.HEALTH] = 0,
+                    [GameTag.COST] = 0,
+                    [LaunchpadTag] = 1,
+                    [GameTag.CREATOR] = owner.PlayerId,
+                });
+                int pos = Math.Max(0, Math.Min(piece.LastBoardPosition, owner.BoardZone.SlotCount));
+                Generic.SummonBlock.Invoke(game, ship, pos, null);
+                if (ship.Zone != owner.BoardZone) return;
+                ship.IsExhausted = true;
+                EnsureLaunchActor(ship);
+            }
+            AddPieceToStarship(game, owner, ship, piece.Card, piece);
+        }
+
+        private static void AddPieceToStarship(Game game, Controller owner, Minion ship, Card card, IPlayable source)
+        {
+            ship.AttackDamage = DamageArithmetic.Cap((long)ship.AttackDamage + card.ATK);
+            ship.BaseHealth = AttributeArithmetic.Clamp((long)ship.BaseHealth + card.Health);
+            ship.Cost = Math.Max(0, ship.Cost + card.Cost);
+
+            foreach (GameTag tag in CopiedKeywords)
+            {
+                if (card[tag] > 0 && ship[tag] == 0)
+                    ship[tag] = 1;
+            }
+            if ((card.CantBeTargetedBySpells || card[BonusEffects.Elusive] > 0) && !ship.CantBeTargetedBySpells)
+            {
+                ship.CantBeTargetedBySpells = true;
+                ship[BonusEffects.Elusive] = 1;
+            }
+            if (source != null && source[GameTag.PREMIUM] > ship[GameTag.PREMIUM])
+                ship[GameTag.PREMIUM] = source[GameTag.PREMIUM];
+
+            // Uncapped piece storage in PayloadRules (private to fair views unless explicitly shown on board).
+            PayloadRules.StoreCard(ship, PiecePayloadKey, card, PayloadPolicy.Copy);
+            int count = PieceCount(ship);
+            ship[GameTag.TAG_SCRIPT_DATA_NUM_1] = count;
+            if (ship[GameTag.USE_ALTERNATE_CARD_TEXT] == 0) ship[GameTag.USE_ALTERNATE_CARD_TEXT] = 1;
+
+            if (PieceEffectOf(card) is Card effect)
+            {
+                Generic.AddEnchantmentBlock(game, effect, source ?? ship, ship);
+                var attached = ship.AppliedEnchantments?.LastOrDefault(e => e.Card == effect);
+                if (attached != null && card[GameTag.SPELLBURST] > 0)
+                    attached[GameTag.SPELLBURST] = 1;
+            }
+        }
+
+        /// <summary>
+        /// Launch the controller's building Starship.
+        /// Paid launches go through <see cref="LaunchStarshipTask"/>; free launches come from The Exodar (GDB_120).
+        /// </summary>
+        public static bool Launch(Controller controller, Minion starship, bool free)
+        {
+            if (controller == null || starship == null || starship.Controller != controller
+                || starship.Zone != controller.BoardZone || starship[LaunchpadTag] == 0 || starship.ToBeDestroyed)
+                return false;
+            if (!free && !CanLaunch(controller, starship)) return false;
+
+            Game game = controller.Game;
+            int cost = free ? 0 : LaunchCost(controller);
+            bool ownBlock = !free;
+            if (ownBlock && game.History)
+                game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.PLAY, starship.Id, "", 0, 0));
+
+            if (!free)
+            {
+                Generic.SpendManaResources(controller, cost, preserveZeroWrites: true);
+                game.Facts.Paid(controller, starship, cost, action: HistoryPaymentKind.LaunchStarship);
+            }
+
+            if (game.History)
+                game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.POWER, starship.Id, "", 0, 0));
+
+            starship[LaunchpadTag] = 0;
+            starship[GameTag.HIDE_STATS] = 0;
+            starship[GameTag.ELITE] = 1;
+
+            if (game.History) game.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
+
+            // Activate piece enchantments (deferred while on launchpad) and enroll ship into board auras.
+            ActivateAfterLaunch(starship);
+
+            // Capture immutable piece list before launch effects or future mutations can alter the board.
+            string pieceIds = string.Join(",", PieceCards(starship).Select(c => c.Id));
+            RetireLaunchActor(starship);
+
+            // Record immutable launch fact (uncapped history for Thor, Hellion/Siege Tank, Jim Raynor).
+            game.Facts.StarshipLaunched(controller, starship, cost, free, pieceIds);
+
+            if (!free && controller[LaunchCostDiscountTag] > 0)
+                controller[LaunchCostDiscountTag] = 0;
+
+            // Fire piece launch effects in assembly order.
+            RunLaunchEffects(controller, starship);
+
+            // Transform Hellion / Siege Tank / Thor currently in hand.
+            UpgradeHandAfterLaunch(controller);
+
+            // Summoning sickness unless Charge or Rush.
+            starship[GameTag.NUM_TURNS_IN_PLAY] = 0;
+            if (game.CurrentPlayer == controller && !starship.HasCharge)
+            {
+                if (starship.IsRush)
+                {
+                    starship.IsExhausted = false;
+                    starship.AttackableByRush = true;
+                    game.RushMinions.Add(starship.Id);
+                }
+                else starship.IsExhausted = true;
+            }
+            else if (starship.HasCharge) starship.IsExhausted = false;
+
+            game.DeathProcessingAndAuraUpdate();
+
+            if (ownBlock)
+            {
+                controller.NumOptionsPlayedThisTurn++;
+                if (game.History) game.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
+            }
+            return true;
+        }
+
+        private static void ActivateAfterLaunch(Minion starship)
+        {
+            if (starship.Zone != starship.Controller.BoardZone || starship.IsSilenced) return;
+            var board = starship.Controller.BoardZone;
+            if (starship.AppliedEnchantments != null)
+            {
+                foreach (var enchantment in starship.AppliedEnchantments.ToArray())
+                {
+                    if (enchantment.Power?.Aura != null && enchantment.OngoingEffect == null)
+                        enchantment.Power.Aura.Activate(enchantment);
+                    if (enchantment.Power?.Trigger != null && enchantment.ActivatedTrigger == null)
+                        enchantment.Power.Trigger.Activate(enchantment);
+                }
+            }
+            SabberStoneCore.Model.Zones.BoardZone.ActivateAura(starship);
+            foreach (var aura in board.Auras) aura.EntityAdded(starship);
+            foreach (var aura in board.AdjacentAuras) aura.BoardChanged = true;
+        }
+
+        private static void RunLaunchEffects(Controller controller, Minion starship)
+        {
+            Game game = controller.Game;
+            var enchantments = starship.AppliedEnchantments?.ToArray() ?? Array.Empty<Enchantment>();
+            foreach (var enchantment in enchantments)
+            {
+                if (starship.Zone != controller.BoardZone) break;
+                if (!LaunchEffects.TryGetValue(enchantment.Card.Id, out var launchTask)) continue;
+                game.TaskQueue.StartEvent();
+                game.TaskQueue.Execute(launchTask, controller, starship, enchantment, triggerKeyword: (int)LaunchTriggerTag);
+                game.ProcessTasks();
+                game.TaskQueue.EndEvent();
+            }
+            if (starship[LaunchTriggerTag] > 0) starship[LaunchTriggerTag] = 0;
+        }
+
+        /// <summary>
+        /// Jim Raynor (SC_400): relaunch a previously launched Starship from its immutable <see cref="StarshipLaunchedFact"/>.
+        /// Enters play already launched (IS_RELAUNCHED_STARSHIP=1), re-applies its pieces, and fires launch effects.
+        /// Does not spend mana, does not clear launch discounts, and does not count as a new launch for Thor.
+        /// </summary>
+        public static Minion Relaunch(Controller controller, StarshipLaunchedFact launched, IEntity source)
+        {
+            if (controller == null || launched == null || controller.BoardZone.IsFull) return null;
+            Game game = controller.Game;
+            Card shipCard = launched.StarshipDefinition.ReadDefinition();
+            var ship = (Minion)Entity.FromCard(controller, shipCard, new EntityData
+            {
+                [GameTag.ATK] = 0,
+                [GameTag.HEALTH] = 0,
+                [GameTag.COST] = 0,
+                [IsRelaunchedTag] = 1,
+                [GameTag.CREATOR] = source?.Id ?? controller.PlayerId,
+            });
+            Generic.SummonBlock.Invoke(game, ship, -1, source);
+            if (ship.Zone != controller.BoardZone) return null;
+
+            if (!string.IsNullOrEmpty(launched.PieceCardIds))
+            {
+                foreach (string pieceId in launched.PieceCardIds.Split(','))
+                {
+                    if (pieceId.Length == 0) continue;
+                    if (Cards.TryFromId(pieceId, out Card pieceCard))
+                        AddPieceToStarship(game, controller, ship, pieceCard, source as IPlayable);
+                }
+            }
+            ship[GameTag.ELITE] = 1;
+            if (ship.HasCharge) ship.IsExhausted = false;
+            else if (ship.IsRush && game.CurrentPlayer == controller)
+            {
+                ship.IsExhausted = false;
+                ship.AttackableByRush = true;
+                game.RushMinions.Add(ship.Id);
+            }
+            RunLaunchEffects(controller, ship);
+            return ship;
+        }
+
+        internal static void OnHandEntered(IPlayable card)
+        {
+            if (card == null || card.Zone != card.Controller?.HandZone) return;
+            if (!UpgradeOnLaunch.TryGetValue(card.Card.Id, out string upgradedId)) return;
+            if (!HasLaunched(card.Controller)) return;
+            if (Cards.TryFromId(upgradedId, out Card upgraded) && upgraded != card.Card)
+                Generic.ChangeEntity(card.Controller, card, upgraded, false);
+        }
+
+        internal static void UpgradeHandAfterLaunch(Controller controller)
+        {
+            if (controller?.HandZone == null || !HasLaunched(controller)) return;
+            foreach (IPlayable card in controller.HandZone.ToArray())
+            {
+                if (card.Zone != controller.HandZone) continue;
+                if (!UpgradeOnLaunch.TryGetValue(card.Card.Id, out string upgradedId)) continue;
+                if (Cards.TryFromId(upgradedId, out Card upgraded) && upgraded != card.Card)
+                    Generic.ChangeEntityBlock(controller, card, upgraded, false);
+            }
+        }
+    }
+}
