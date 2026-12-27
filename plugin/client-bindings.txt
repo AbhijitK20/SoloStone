@@ -1172,6 +1172,7 @@ M	Assembly-CSharp	BnetBar	Update	*
 M	Assembly-CSharp	BnetBar	UpdateLayout	*
 M	Assembly-CSharp	BnetBarMenuButton	LockHighlight	System.Void(System.Boolean)
 M	Assembly-CSharp	BnetBarMenuButton	ShowGameMenuTooltip	(TooltipZone,System.String,System.String)
+M	Assembly-CSharp	BnetBarMenuButton	ShowGameMenuTooltip	*
 M	Assembly-CSharp	BnetBarMenuButton	Update	*
 M	Assembly-CSharp	BnetBarMenuButton	UpdateHighlight	()
 M	Assembly-CSharp	BnetBarMenuButton	UpdateHighlight	*
@@ -4992,6 +4993,7 @@ V	Assembly-CSharp	AlertPopup+Response	OK	0
 V	Assembly-CSharp	AlertPopup+ResponseDisplay	CANCEL	3
 V	Assembly-CSharp	AlertPopup+ResponseDisplay	CONFIRM	2
 V	Assembly-CSharp	AlertPopup+ResponseDisplay	CONFIRM_CANCEL	4
+V	Assembly-CSharp	AlertPopup+ResponseDisplay	NONE	0
 V	Assembly-CSharp	AlertPopup+ResponseDisplay	OK	1
 V	Assembly-CSharp	Anchor	TOP_LEFT_XZ	11
 V	Assembly-CSharp	Anchor	TOP_RIGHT_XZ	13
@@ -5175,6 +5177,7 @@ V	Assembly-CSharp	Notification+PopUpArrowDirection	Down	3
 V	Assembly-CSharp	NotificationManager+PopupTextType	BASIC	0
 V	Assembly-CSharp	OSCategory	PC	1
 V	Assembly-CSharp	PaymentMethod	VIRTUAL_CURRENCY	1
+V	Assembly-CSharp	PegUIElement+InteractionState	Over	2
 V	Assembly-CSharp	Player+Side	FRIENDLY	1
 V	Assembly-CSharp	Player+Side	OPPOSING	2
 V	Assembly-CSharp	PowerSource	ACPower	1

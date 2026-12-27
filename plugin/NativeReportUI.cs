@@ -336,10 +336,19 @@ internal static class NativeReportUI
                     done.Result = built;
                 }
                 catch (Exception failure) { done.Error = Safe(failure.GetType().Name + ": " + failure.Message); }
+                bool discardCommitted = false;
                 lock (completionLock)
                 {
                     if (string.Equals(activeReportId, activeId, StringComparison.Ordinal))
                         completed = done;
+                    else
+                        discardCommitted = done.Result != null;
+                }
+                if (discardCommitted)
+                {
+                    try { if (!string.IsNullOrEmpty(done.Result.ZipPath) && File.Exists(done.Result.ZipPath)) File.Delete(done.Result.ZipPath); }
+                    catch (Exception) { }
+                    ReportExport.Discard(done.Result);
                 }
             }) { IsBackground = true, Name = "SoloStoneReportExport" };
             try { worker.Priority = System.Threading.ThreadPriority.BelowNormal; } catch (Exception) { } // best effort on Mono/Wine
