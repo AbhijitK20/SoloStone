@@ -110,7 +110,8 @@ internal static class LocalUiTextChecks
             check(LocalUiText.Get("options.tracker.enable-all", "") == "全部开启" && LocalUiText.Get("options.tracker.disable-all", "") == "全部关闭",
                 "Chinese tracker master switch");
             string help = LocalUiText.Format("help.body", "", "invite");
-            check(LocalUiText.Get("help.discord", "") == "加入 Discord" && help.Contains("Discord：invite\n\n")
+            check(LocalUiText.Get("credits.button", "") == "致谢" && NativeReportText.BarTooltip.Contains("Discord")
+                && help.Contains("Discord：invite\n\n")
                 && help.StartsWith("SoloStone 是由社区推动的免费项目（github.com/KeyStarr/SoloStone）")
                 && help.Contains("应要求退款。\n\n<b>构筑对战</b>") && help.Contains("暴雪知识产权声明与贡献者见「致谢」"),
                 "Chinese Help starts with the refund notice, points to Credits for Blizzard IP, and preserves the supplied invite");
@@ -180,10 +181,13 @@ internal static class LocalUiTextChecks
         check(NativeReportText.IsDialogButtonId(NativeReportText.ExportId) && NativeReportText.IsDialogButtonId(NativeReportText.CloseId)
             && NativeReportText.IsDialogButtonId(NativeReportText.ResultOkId) && !NativeReportText.IsDialogButtonId(NativeReportText.MenuId),
             "report dialog button ids");
-        check(NativeReportText.IsControl(NativeReportText.MenuId) && NativeReportText.IsControl(NativeReportText.ExportId)
+        check(NativeReportText.IsControl(NativeReportText.MenuId) && NativeReportText.IsControl(NativeReportText.BarButtonId)
+            && NativeReportText.IsControl(NativeReportText.HomeButtonId) && NativeReportText.IsControl(NativeReportText.ExportId)
             && NativeReportText.IsControl(NativeReportText.CloseId) && NativeReportText.IsControl(NativeReportText.ResultOkId)
             && !NativeReportText.IsControl("report.include-save") && !NativeReportText.IsControl("report.save"),
             "report control ids updated to 2-step flow");
+        check(NativeReportText.BarTooltip.Contains("Discord"), "English bar bug button tooltip mentions Discord");
+        CheckBugButtonIcon(check);
         check(!NativeReportText.DryRun(0) && NativeReportText.DryRun(1), "DryRun lane gating");
         NativeReportText.TestRelease(() => check(NativeReportText.DryRun(0), "DryRun active inside TestRelease"));
         check(!NativeReportText.DryRun(0), "DryRun cleared after TestRelease");
@@ -240,24 +244,76 @@ internal static class LocalUiTextChecks
 
     private static void CheckHelpControls(Action<bool, string> check)
     {
-        check(NativeHelpText.IsDialogButtonId("help.discord") && NativeHelpText.IsDialogButtonId("help.close")
+        check(NativeHelpText.IsDialogButtonId("help.credits") && NativeHelpText.IsDialogButtonId("help.close")
+            && NativeHelpText.DialogButtonId(NativeHelpText.PopupId, "confirm") == NativeHelpText.CreditsId
+            && NativeHelpText.DialogButtonId(NativeHelpText.PopupId, "cancel") == NativeHelpText.CloseId
             && !NativeHelpText.IsDialogButtonId("home.help") && !NativeHelpText.IsDialogButtonId("help.close#2"),
             "only Help's exact dialog button ids receive the context exemption");
 
         var snapshot = new UiSnapshot();
-        snapshot.Elements.Add(new UiElement { Id = "help.discord", Type = "Button", Label = NativeHelpText.DiscordLabel, Context = NativeHelpText.Body });
+        snapshot.Elements.Add(new UiElement { Id = "help.credits", Type = "Button", Label = NativeHelpText.CreditsLabel, Context = NativeHelpText.Body });
         snapshot.Elements.Add(new UiElement { Id = "help.close", Type = "Button", Label = NativeHelpText.CloseLabel, Context = NativeHelpText.Body });
         snapshot.Elements.Add(new UiElement { Id = "dialog.confirm", Type = "Button", Label = "OK", Context = NativeHelpText.Body });
         UiRules.Finish(snapshot);
-        check(snapshot.Find("help.discord").Denied == null && snapshot.Find("help.close").Denied == null,
+        check(snapshot.Find("help.credits").Denied == null && snapshot.Find("help.close").Denied == null,
             "TestControl allows both Help buttons with the anti-scam body as context");
         check(snapshot.Find("dialog.confirm").Denied == "denylist:money", "other dialogs still check their context");
 
-        snapshot.Find("help.discord").Label = "Payment";
+        snapshot.Find("help.credits").Label = "Payment";
         snapshot.Find("help.close").Type = "CheckoutButton";
         UiRules.Finish(snapshot);
-        check(snapshot.Find("help.discord").Denied == "denylist:payment" && snapshot.Find("help.close").Denied == "denylist:checkout",
+        check(snapshot.Find("help.credits").Denied == "denylist:payment" && snapshot.Find("help.close").Denied == "denylist:checkout",
             "Help buttons still check their label and type");
+    }
+
+    private static void CheckBugButtonIcon(Action<bool, string> check)
+    {
+        bool threwNull = false, threwSize = false;
+        try { BugButtonIcon.Compose(null); } catch (ArgumentException) { threwNull = true; }
+        try { BugButtonIcon.Compose(new byte[16]); } catch (ArgumentException) { threwSize = true; }
+        check(threwNull && threwSize, "BugButtonIcon rejects null and wrong-size buffers");
+
+        var buffer = new byte[BugButtonIcon.PixelsWide * BugButtonIcon.PixelsHigh * 4];
+        for (int i = 0; i < buffer.Length; i += 4)
+        {
+            buffer[i] = 100;
+            buffer[i + 1] = 120;
+            buffer[i + 2] = 140;
+            buffer[i + 3] = (byte)(i % 256);
+        }
+        var before = (byte[])buffer.Clone();
+        BugButtonIcon.Compose(buffer);
+
+        int goldPixels = 0, darkPixels = 0, outerChanged = 0, alphaChanged = 0, asymPixels = 0;
+        for (int y = 0; y < BugButtonIcon.PixelsHigh; y++)
+        {
+            float py = (y + 0.5f) / BugButtonIcon.Scale;
+            for (int x = 0; x < BugButtonIcon.PixelsWide; x++)
+            {
+                int at = (y * BugButtonIcon.PixelsWide + x) * 4;
+                if (buffer[at + 3] != before[at + 3]) alphaChanged++;
+                float px = (x + 0.5f) / BugButtonIcon.Scale;
+                float dx = px - BugButtonIcon.GearX, dy = py - BugButtonIcon.GearY;
+                float far = MathF.Sqrt(dx * dx + dy * dy);
+                if (far > BugButtonIcon.GearRadius + 1f
+                    && (buffer[at] != before[at] || buffer[at + 1] != before[at + 1] || buffer[at + 2] != before[at + 2]))
+                    outerChanged++;
+                if (far < 12f)
+                {
+                    if (buffer[at] > 140 && buffer[at] > buffer[at + 2] + 35) goldPixels++;
+                    else if (buffer[at] < 45 && buffer[at + 1] < 45 && buffer[at + 2] < 45) darkPixels++;
+                }
+                int mirrorX = (int)MathF.Round(2f * BugButtonIcon.GearX * BugButtonIcon.Scale - 1f - x);
+                if (mirrorX >= 0 && mirrorX < BugButtonIcon.PixelsWide && far < 12f)
+                {
+                    int mAt = (y * BugButtonIcon.PixelsWide + mirrorX) * 4;
+                    if (Math.Abs(buffer[at] - buffer[mAt]) > 1 || Math.Abs(buffer[at + 1] - buffer[mAt + 1]) > 1)
+                        asymPixels++;
+                }
+            }
+        }
+        check(alphaChanged == 0 && outerChanged == 0 && goldPixels > 200 && darkPixels > 200 && asymPixels == 0,
+            $"BugButtonIcon draws symmetric gold beetle inside hole without touching outer frame or alpha (gold={goldPixels}, dark={darkPixels}, outer={outerChanged}, alpha={alphaChanged}, asym={asymPixels})");
     }
 
     private static void CheckCreditsControls(Action<bool, string> check, Dictionary<string, string> english, Dictionary<string, string> chinese)
@@ -328,9 +384,34 @@ internal static class LocalUiTextChecks
         }
         check(NativeCreditsText.PageHeader(0, "致谢") == "致谢 (1/7)", "Credits header supports localized role title");
         var hubSnap = new UiSnapshot();
-        hubSnap.Elements.Add(new UiElement { Id = NativeCreditsText.HomeId, Type = "UIBButton", Label = NativeCreditsText.ButtonLabel });
+        hubSnap.Elements.Add(new UiElement { Id = NativeReportText.HomeButtonId, Type = "UIBButton", Label = NativeReportText.MenuLabel });
         UiRules.Finish(hubSnap);
-        check(hubSnap.Elements.All(e => e.Denied == null), "TestControl allows Credits HUB button");
+        check(hubSnap.Elements.All(e => e.Denied == null), "TestControl allows Phone Report Bug HUB button");
+
+        var barUnverified = new UiSnapshot();
+        barUnverified.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = NativeReportText.MenuLabel });
+        UiRules.Finish(barUnverified);
+        check(barUnverified.Find(NativeReportText.BarButtonId).Denied == "denylist:bnet",
+            "TestControl denies unverified bar.report-bug handle");
+
+        var prevAllowed = UiRules.GameMenuControlAllowed;
+        try
+        {
+            object gearHandle = new object(), bugHandle = new object();
+            UiRules.GameMenuControlAllowed = element =>
+                (element.Id == UiRules.GameMenuId && ReferenceEquals(element.Handle, gearHandle))
+                || (element.Id == NativeReportText.BarButtonId && ReferenceEquals(element.Handle, bugHandle));
+            var barSnap = new UiSnapshot();
+            barSnap.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = NativeReportText.MenuLabel, Handle = bugHandle });
+            barSnap.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = "Payment", Handle = bugHandle });
+            barSnap.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = NativeReportText.MenuLabel, Handle = gearHandle });
+            UiRules.Finish(barSnap);
+            check(barSnap.Elements[0].Denied == null
+                && barSnap.Elements[1].Denied == "denylist:payment"
+                && barSnap.Elements[2].Denied == "denylist:bnet",
+                "TestControl requires exact handle-to-id match and still checks label for bar.report-bug");
+        }
+        finally { UiRules.GameMenuControlAllowed = prevAllowed; }
 
         foreach (string badId in new[] { "LOCAL_SOLOSTONE_CREDITS_", "LOCAL_SOLOSTONE_CREDITS_7", "LOCAL_SOLOSTONE_CREDITS_-1",
             "LOCAL_SOLOSTONE_CREDITS_00", "LOCAL_SOLOSTONE_CREDITS_foo", NativeHelpText.PopupId, null })
@@ -363,6 +444,23 @@ internal static class LocalUiTextChecks
         int token = flow.BeginSession();
         check(!flow.Pending, "new Credits session starts non-pending");
 
+        // TryBeginOpen from About uses the same generation-guarded 50 ms handoff.
+        check(flow.TryBeginOpen(100f, out int openToken) && flow.Pending, "TryBeginOpen marks session pending");
+        check(flow.CanOpenScheduled(openToken, hubSettled: true, now: 100.05f) && !flow.Pending,
+            "TryBeginOpen opens page 0 when HUB is settled");
+        check(flow.TryBeginOpen(101f, out int openCancelled) && flow.Pending, "TryBeginOpen queued before cancel");
+        flow.Cancel();
+        check(!flow.Pending && !flow.CanOpenScheduled(openCancelled, hubSettled: true, now: 101.05f),
+            "Cancel invalidates TryBeginOpen callback");
+        check(flow.TryBeginOpen(102f, out int openTimeout), "TryBeginOpen queued before timeout");
+        flow.Tick(atHome: true, now: 103.2f);
+        check(!flow.Pending && !flow.CanOpenScheduled(openTimeout, hubSettled: true, now: 103.25f),
+            "timeout invalidates TryBeginOpen callback");
+        check(flow.TryBeginOpen(104f, out int openLeftHub), "TryBeginOpen queued before leaving HUB");
+        flow.Tick(atHome: false, now: 104.05f);
+        check(!flow.Pending && !flow.CanOpenScheduled(openLeftHub, hubSettled: true, now: 104.1f),
+            "leaving HUB invalidates TryBeginOpen callback");
+        token = flow.BeginSession();
         // Normal step-through 0 -> 6, then final page refuses advance.
         for (int page = 0; page < NativeCreditsText.PageCount - 1; page++)
         {

@@ -308,6 +308,7 @@ F	Assembly-CSharp	BnetBar	m_menuButton	BnetBarMenuButton
 F	Assembly-CSharp	BnetBar	m_socialToastBone	UnityEngine.GameObject
 F	Assembly-CSharp	BnetBar	m_tutorialSkipButton	*
 F	Assembly-CSharp	BnetBar	m_tutorialSkipPopup	*
+F	Assembly-CSharp	BnetBarMenuButton	m_defaultBackground	*
 F	Assembly-CSharp	Board	m_BottomLeftBoardAssets	System.Collections.Generic.List`1<UnityEngine.GameObject>
 F	Assembly-CSharp	Board	m_BottomRightBoardAssets	System.Collections.Generic.List`1<UnityEngine.GameObject>
 F	Assembly-CSharp	Board	m_TopLeftBoardAssets	System.Collections.Generic.List`1<UnityEngine.GameObject>
@@ -1160,13 +1161,16 @@ M	Assembly-CSharp	BnetBar	HandleEscapeKey	*
 M	Assembly-CSharp	BnetBar	HideGameMenu	System.Void()
 M	Assembly-CSharp	BnetBar	OnFriendButtonReleased	*
 M	Assembly-CSharp	BnetBar	OnSkipTutorialButtonClicked	*
+M	Assembly-CSharp	BnetBar	PositionBGGuideAndCurrencyFrame	*
 M	Assembly-CSharp	BnetBar	RefreshCurrency	System.Void()
 M	Assembly-CSharp	BnetBar	Start	*
 M	Assembly-CSharp	BnetBar	ToggleActive	System.Void(System.Boolean)
 M	Assembly-CSharp	BnetBar	TryGetRelevantCurrencyFrame	System.Boolean(CurrencyType,CurrencyFrame&)
 M	Assembly-CSharp	BnetBar	Update	*
 M	Assembly-CSharp	BnetBar	UpdateLayout	*
+M	Assembly-CSharp	BnetBarMenuButton	LockHighlight	System.Void(System.Boolean)
 M	Assembly-CSharp	BnetBarMenuButton	ShowGameMenuTooltip	(TooltipZone,System.String,System.String)
+M	Assembly-CSharp	BnetBarMenuButton	Update	*
 M	Assembly-CSharp	BnetBarMenuButton	UpdateHighlight	()
 M	Assembly-CSharp	BnetBarMenuButton	UpdateHighlight	*
 M	Assembly-CSharp	BnetPresenceMgr	SetGameFieldBlob	*
@@ -3022,6 +3026,7 @@ M	Assembly-CSharp	PegUI	RemoveInputCamera	System.Void(UnityEngine.Camera)
 M	Assembly-CSharp	PegUIElement	AddEventListener	System.Boolean(UIEventType,UIEvent+Handler)
 M	Assembly-CSharp	PegUIElement	ClearEventListeners	System.Void()
 M	Assembly-CSharp	PegUIElement	GetDragTolerance	UnityEngine.Vector3()
+M	Assembly-CSharp	PegUIElement	GetInteractionState	PegUIElement+InteractionState()
 M	Assembly-CSharp	PegUIElement	IsEnabled	(UIEventType)
 M	Assembly-CSharp	PegUIElement	IsEnabled	System.Boolean()
 M	Assembly-CSharp	PegUIElement	IsEnabled	System.Boolean(UIEventType)

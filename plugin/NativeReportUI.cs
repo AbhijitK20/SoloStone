@@ -66,6 +66,7 @@ internal static class NativeReportUI
         get
         {
             if (menuButton != null) yield return new KeyValuePair<PegUIElement, string>(menuButton, NativeReportText.MenuId);
+            if (NativeBugButton.Button != null) yield return new KeyValuePair<PegUIElement, string>(NativeBugButton.Button, NativeReportText.BarButtonId);
         }
     }
     internal static JsonNode State()
@@ -84,6 +85,7 @@ internal static class NativeReportUI
         harmony.Patch(AccessTools.Method(typeof(GameMenu), "GetButtons"), postfix: new HarmonyMethod(typeof(NativeReportUI), nameof(ListRow)));
         harmony.Patch(AccessTools.Method(typeof(GameMenu), "Show"), prefix: new HarmonyMethod(typeof(NativeReportUI), nameof(PrepareMenu)));
         harmony.Patch(AccessTools.Method(typeof(GameMenu), "LayoutMenu"), postfix: new HarmonyMethod(typeof(NativeReportUI), nameof(FitMenu)) { priority = Priority.Last });
+        NativeBugButton.Initialize(harmony, logger);
     }
     private static void PrepareMenu(GameMenu __instance) => Guard(() => {
         AccessTools.Field(typeof(ButtonListMenu), "NORMAL_SCALE").SetValue(__instance, Vector3.one);
@@ -140,9 +142,9 @@ internal static class NativeReportUI
         Vector3 at = camera.WorldToScreenPoint(menu.transform.position);
         menu.transform.position += camera.ScreenToWorldPoint(new Vector3(x, y, at.z)) - camera.ScreenToWorldPoint(new Vector3(rect.center.x, rect.center.y, at.z));
     });
-    private static void Open()
+    internal static void Open()
     {
-        if (exporting) return;
+        if (exporting || busyReportId != null || Active) return;
         DialogManager dialogs = DialogManager.Get();
         if (dialogs == null) return;
         DismissBusyPopup();
@@ -340,6 +342,7 @@ internal static class NativeReportUI
     }
     // Before ClientBridge.Update, so a stalled bridge never owns completion delivery.
     internal static void Update() => Guard(() => {
+        NativeBugButton.Update();
         if ((busyReportId != null && Time.realtimeSinceStartup - busyShownAt >= BusyTimeoutSeconds)
             || (busyReportId == null && busyPopup != null))
             DismissBusyPopup();

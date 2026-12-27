@@ -22,6 +22,7 @@
     <Compile Include="../../plugin/GameLanguage.cs" Link="GameLanguage.cs" />
     <Compile Include="../../plugin/NativeWelcomeText.cs" Link="NativeWelcomeText.cs" />
     <Compile Include="../../plugin/NativeReportText.cs" Link="NativeReportText.cs" />
+    <Compile Include="../../plugin/BugButtonIcon.cs" Link="BugButtonIcon.cs" />
     <Compile Include="../../plugin/ReportRedaction.cs" Link="ReportRedaction.cs" />
     <Compile Include="$(IntermediateOutputPath)DeckRuntime.Generated.cs" />
   </ItemGroup>

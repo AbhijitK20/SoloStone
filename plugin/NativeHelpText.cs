@@ -13,8 +13,8 @@ internal static class NativeHelpText
     internal const string DiscordBugReportsWebUrl = "https://discord.com/channels/" + DiscordGuildId + "/" + BugReportsChannelId;
 
     internal const string PopupId = "LOCAL_SOLOSTONE_HELP";
-    internal const string HomeId = "home.help", DiscordId = "help.discord", CloseId = "help.close";
-    internal const string ButtonLabel = "About", Header = "ABOUT SOLOSTONE", DiscordLabel = "JOIN DISCORD", CloseLabel = "OK";
+    internal const string HomeId = "home.help", CreditsId = "help.credits", CloseId = "help.close";
+    internal const string ButtonLabel = "About", Header = "ABOUT SOLOSTONE", CreditsLabel = "CREDITS", CloseLabel = "OK";
 
     // AlertPopup grows with its text: keep it short enough to fit at 1280x720 without scrolling (test-control checks a budget).
     internal const string FreeNotice =
@@ -37,9 +37,9 @@ internal static class NativeHelpText
     // pop over the full-screen game: they log the URL instead (dry run). An unknown lane is treated as a test lane.
     internal static bool OpensBrowser(int lane) => lane == 0;
 
-    // Confirm is JOIN DISCORD, cancel is OK (also Escape). Other popups keep their own ids (null here).
+    // Confirm is CREDITS, cancel is OK (also Escape). Other popups keep their own ids (null here).
     internal static string DialogButtonId(string popupId, string button) =>
-        popupId != PopupId ? null : button == "confirm" ? DiscordId : button == "cancel" ? CloseId : null;
+        popupId != PopupId ? null : button == "confirm" ? CreditsId : button == "cancel" ? CloseId : null;
 
-    internal static bool IsDialogButtonId(string id) => id == DiscordId || id == CloseId;
+    internal static bool IsDialogButtonId(string id) => id == CreditsId || id == CloseId;
 }

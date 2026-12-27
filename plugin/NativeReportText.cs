@@ -6,7 +6,8 @@ internal static class NativeReportText
     internal const string PopupId = "LOCAL_SOLOSTONE_REPORT";
     internal const string BusyPopupId = "LOCAL_SOLOSTONE_REPORT_BUSY";
     internal const string ResultPopupId = "LOCAL_SOLOSTONE_REPORT_RESULT";
-    internal const string MenuId = "menu.report-issue", ExportId = "report.export", CloseId = "report.close", ResultOkId = "report.result.ok";
+    internal const string MenuId = "menu.report-issue", BarButtonId = "bar.report-bug", HomeButtonId = "home.report-bug",
+        ExportId = "report.export", CloseId = "report.close", ResultOkId = "report.result.ok";
 
     internal const string BugReportsAppUrl = NativeHelpText.DiscordBugReportsAppUrl;
     internal const string BugReportsWebUrl = NativeHelpText.DiscordBugReportsWebUrl;
@@ -14,6 +15,7 @@ internal static class NativeReportText
     internal static bool DiscordEnabled => !string.IsNullOrEmpty(BugReportsWebUrl);
 
     internal static string MenuLabel => LocalUiText.Get("menu.report-issue", "Report Bug");
+    internal static string BarTooltip => LocalUiText.Get("report.bar.tip", "Save game logs and report a bug on Discord.");
     internal static string Header => LocalUiText.Get("report.title", "REPORT A BUG");
     internal static string BusyHeader => LocalUiText.Get("report.busy.title", "EXPORTING LOGS");
     internal static string BusyBody => LocalUiText.Get("report.busy.body", "Saving your log zip (personal info removed)\nand opening Discord...");
@@ -78,7 +80,7 @@ internal static class NativeReportText
 
     internal static bool IsDialogButtonId(string id) => id == ExportId || id == CloseId || id == ResultOkId;
 
-    internal static bool IsControl(string id) => id == MenuId || IsDialogButtonId(id);
+    internal static bool IsControl(string id) => id == MenuId || id == BarButtonId || id == HomeButtonId || IsDialogButtonId(id);
 
     internal static string ReportId(DateTime utc, string matchId) => "SR-" + utc.ToUniversalTime().ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-"
         + (string.IsNullOrEmpty(matchId) ? "nomatch" : Regex.Replace(matchId, "[^A-Za-z0-9]", "").PadRight(6, '0').Substring(0, 6))
