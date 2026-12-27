@@ -339,6 +339,23 @@ namespace SabberStoneCore.Actions
 			minion[GameTag.ZONE] = (int)Zone.REMOVEDFROMGAME;
 		}
 
+		/// <summary>
+		/// Takes a card out of a controller's hand for good (Harth Stonebrew): off HandZone, ZONE_POSITION=0,
+		/// HIDE_ENTITY REMOVEDFROMGAME, then ZONE=REMOVEDFROMGAME. The engine keeps it in setaside, where
+		/// nothing can return it, and the client removes it from the hand zone instead of keeping stale slots.
+		/// </summary>
+		public static void RemoveCardFromHandToGame(IPlayable card)
+		{
+			if (card?.Zone?.Type != Zone.HAND) return;
+			var owner = card.Controller;
+			owner.HandZone.Remove(card);
+			card[GameTag.ZONE_POSITION] = 0;
+			if (owner.Game.History)
+				owner.Game.PowerHistory.Add(PowerHistoryBuilder.HideEntity(card.Id, Zone.REMOVEDFROMGAME));
+			owner.SetasideZone.AddWithoutZoneTag(card);
+			card[GameTag.ZONE] = (int)Zone.REMOVEDFROMGAME;
+		}
+
 		public static bool ShuffleIntoDeck(Controller c, IEntity sender, IPlayable playable, bool revealGenerated = false, bool alreadyHidden = false, string shufflePrefab = null, int? shuffleSourceId = null)
             => ShuffleIntoDeck(c, sender, playable, animateGenerated: true, revealGenerated: revealGenerated,
                 alreadyHidden: alreadyHidden, shufflePrefab: shufflePrefab, shuffleSourceId: shuffleSourceId);

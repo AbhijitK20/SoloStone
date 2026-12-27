@@ -93,8 +93,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         var chosenHand = matching.Length == 1 ? matching[0] : matching[g.Random.Next(matching.Length)];
                         if (matching.Length > 1) g.OnRandomHappened(true);
 
+                        using var mutation = c.HandZone.BeginCardStateMutation();
                         foreach (var old in c.HandZone.ToArray())
-                            Generic.RemoveFromZone(c, old);
+                            Generic.RemoveCardFromHandToGame(old);
 
                         foreach (string id in chosenHand.CardIds)
                         {
