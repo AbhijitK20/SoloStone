@@ -194,6 +194,7 @@ internal static class NativeAdventureShell
             {
                 guest = new GuestHeroDbfRecord();
                 guest.SetID(synthId);
+                SetLocText(guest, "NAME", GuestHeroName(start) ?? start.Class);
                 guest.SetVar("CARD_ID", cardDbId);
                 guest.SetVar("UNLOCK_EVENT", 0);
                 GameDbf.GuestHero.AddRecord(guest);
@@ -283,6 +284,16 @@ internal static class NativeAdventureShell
             var config = AdventureConfig.Get();
             if (config == null) return;
             RunDefinition def = RunCatalog.ForAdventure((int)config.GetSelectedAdventure());
+            if (def != null && def.Classes.Count > 1 && SoloBrawlAchievements.IsMode(def.Id))
+            {
+                if ((bool)fieldIsRunActive.GetValue(__instance) || methodShouldShowRunCompleted?.Invoke(__instance, null) is true)
+                {
+                    var run = LocalLadder.Profile?.RunOf(def);
+                    var selected = def.Classes.FirstOrDefault(c => c.Hero == run?.Hero && c.Hero != null);
+                    if (selected != null) RefreshFixedHeroKillCounter(__instance, def, selected);
+                }
+                return;
+            }
             if (def == null || !def.Client.SkipHeroSelect || def.Classes.Count != 1 || def.Classes[0].Hero == null) return;
             RunClassStart start = def.Classes[0];
             int heroDbId = GameUtils.TranslateCardIdToDbId(start.Hero);
@@ -320,6 +331,9 @@ internal static class NativeAdventureShell
         catch (Exception error) { log?.LogWarning("RUNMODE shell fixed-hero idle tray setup failed: " + error.Message); }
     }
 
+    private static string GuestHeroName(RunClassStart start) => ClientBridge.ClientKnowsCard(start.Hero)
+        ? DefLoader.Get()?.GetEntityDef(NativeMatch.TransportCardId(start.Hero))?.GetName() : null;
+
     private static void RefreshFixedHeroKillCounter(AdventureDungeonCrawlDisplay display, RunDefinition def, RunClassStart start)
     {
         if (fieldBossKillCounter == null) return;
@@ -345,8 +359,7 @@ internal static class NativeAdventureShell
         if (fieldNotCompleteHeader == null) return;
         object header = fieldNotCompleteHeader.GetValue(counter);
         if (header == null) return;
-        string heroName = ClientBridge.ClientKnowsCard(start.Hero)
-            ? DefLoader.Get()?.GetEntityDef(NativeMatch.TransportCardId(start.Hero))?.GetName() : null;
+        string heroName = GuestHeroName(start);
         if (string.IsNullOrEmpty(heroName)) return;
         int space = heroName.IndexOf(' ');
         string shortName = space > 0 ? heroName.Substring(0, space) : heroName;
