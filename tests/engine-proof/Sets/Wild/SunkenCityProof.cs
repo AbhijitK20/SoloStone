@@ -189,15 +189,22 @@ internal static class SunkenCityProof
         Check(loot.Zone == g.Player1.GraveyardZone && g.Player2.Hero.Health == p2Hp - 4,
             "TID_078 immediately destroys DR minion and triggers DR");
 
-        // TID_080 Inkveil Ambusher (attack boost + Immune reversed post-combat)
+        // TID_080 Inkveil Ambusher (attack boost + IMMUNE_WHILE_ATTACKING reversed post-combat; external Immune preserved)
         g = NewGame();
         var amb = Board(g.Player1, "TID_080");
         var big = Board(g.Player2, "CS2_182");
         Generic.ForcedAttack(g.Player1, amb, big);
         g.DeathProcessingAndAuraUpdate();
         Check(amb.Damage == 0 && big.Damage == 4, "TID_080 has +3 Atk and Immune while attacking");
-        Check(amb.AttackDamage == 1 && !amb.IsImmune,
-            $"TID_080 reverses +3 Atk and Immune after combat (atk={amb.AttackDamage}, immune={amb.IsImmune})");
+        Check(amb.AttackDamage == 1 && !amb.IsImmune && amb[GameTag.IMMUNE_WHILE_ATTACKING] == 0,
+            $"TID_080 reverses +3 Atk and IMMUNE_WHILE_ATTACKING after combat (atk={amb.AttackDamage}, immune={amb.IsImmune})");
+        // External Immune granted independently must survive Inkveil's attack.
+        amb.IsImmune = true;
+        var big2 = Board(g.Player2, "CS2_200");
+        Generic.ForcedAttack(g.Player1, amb, big2);
+        g.DeathProcessingAndAuraUpdate();
+        Check(amb.AttackDamage == 1 && amb.IsImmune && amb[GameTag.IMMUNE_WHILE_ATTACKING] == 0,
+            $"TID_080 preserves independently granted Immune after attacking (atk={amb.AttackDamage}, immune={amb.IsImmune})");
 
         // TID_098 Myrmidon
         g = NewGame();
@@ -847,9 +854,10 @@ internal static class SunkenCityProof
         Check(enemyBig.Damage == 6,
             $"Astra#7 Whispers with SD+2 deals 4+2=6 total damage, not per-hit (got {enemyBig.Damage})");
 
-        // 8. Pass 2 — Okani emits predicted PLAY transit followed by nested TRIGGER -> GRAVEYARD & fires committed-play triggers.
+        // 8. Pass 2/3 — Okani emits predicted PLAY transit followed by nested TRIGGER(okani.Id) -> GRAVEYARD before matching BlockEnd.
         g = NewGame();
         Check(Play(g.Player1, Hand(g.Player1, "TSC_032")), "Pass2#1 Okani plays");
+        var okani = g.Player1.BoardZone.First(m => m.Card.Id == "TSC_032");
         Check(PickChoiceByCardId(g.Player1, "TSC_032t"), "Pass2#1 Okani picks minion counter");
         g.CurrentPlayer = g.Player2;
         int histStart = g.PowerHistory.Full.Count;
@@ -862,13 +870,32 @@ internal static class SunkenCityProof
         Check(otherMinion.Cost == 2, "Pass2#2 one-use minion discount consumed on countered play");
         Check(countered.Zone == g.Player2.GraveyardZone, "Pass2#1 countered minion lands in graveyard");
         var rows = g.PowerHistory.Full.Skip(histStart).ToArray();
-        int playZoneIdx = Array.FindIndex(rows, r => r is SabberStoneCore.Kettle.PowerHistoryTagChange tc && tc.EntityId == countered.Id
-            && tc.Tag == GameTag.ZONE && tc.Value == (int)Zone.PLAY);
-        int triggerStartIdx = Array.FindIndex(rows, r => r is SabberStoneCore.Kettle.PowerHistoryBlockStart bs && bs.BlockType == BlockType.TRIGGER);
-        int gyZoneIdx = Array.FindIndex(rows, r => r is SabberStoneCore.Kettle.PowerHistoryTagChange tc && tc.EntityId == countered.Id
-            && tc.Tag == GameTag.ZONE && tc.Value == (int)Zone.GRAVEYARD);
-        Check(playZoneIdx >= 0 && triggerStartIdx > playZoneIdx && gyZoneIdx > triggerStartIdx,
-            $"Pass2#1 history has PLAY ({playZoneIdx}) -> nested TRIGGER ({triggerStartIdx}) -> GRAVEYARD ({gyZoneIdx})");
+        var stack = new Stack<SabberStoneCore.Kettle.PowerHistoryBlockStart>();
+        bool sawPlayTransit = false, sawNestedOkaniGy = false;
+        foreach (var entry in rows)
+        {
+            if (entry is SabberStoneCore.Kettle.PowerHistoryBlockStart bs)
+            {
+                stack.Push(bs);
+            }
+            else if (entry is SabberStoneCore.Kettle.PowerHistoryBlockEnd)
+            {
+                if (stack.Count > 0) stack.Pop();
+            }
+            else if (entry is SabberStoneCore.Kettle.PowerHistoryTagChange tc && tc.EntityId == countered.Id && tc.Tag == GameTag.ZONE)
+            {
+                if (tc.Value == (int)Zone.PLAY && stack.Any(b => b.BlockType == BlockType.PLAY && b.Source == countered.Id))
+                    sawPlayTransit = true;
+                if (tc.Value == (int)Zone.GRAVEYARD
+                    && stack.Count >= 2
+                    && stack.Peek().BlockType == BlockType.TRIGGER
+                    && stack.Peek().Source == okani.Id
+                    && stack.Any(b => b.BlockType == BlockType.PLAY && b.Source == countered.Id))
+                    sawNestedOkaniGy = true;
+            }
+        }
+        Check(sawPlayTransit && sawNestedOkaniGy,
+            $"Pass3#3 history has enclosing PLAY({countered.Id}) transit and nested TRIGGER({okani.Id}) -> GRAVEYARD before BlockEnd (play={sawPlayTransit}, gy={sawNestedOkaniGy})");
 
         // 9. Pass 2 — Coilfang Constrictor uses PlayLockRules (locks playability, then unlocks after opponent's next turn end).
         g = NewGame();
@@ -881,7 +908,7 @@ internal static class SunkenCityProof
         EndTurn(g); // Player 2's turn ends -> lock expires
         Check(locked[GameTag.CANT_PLAY] == 0, "Pass2#4 Constrictor lock clears cleanly after opponent's turn end");
 
-        // 10. Pass 2 — Vicious Slitherspear (TSC_827) reverses Attack buffs at owner's next turn start.
+        // 10. Pass 2/3 — Vicious Slitherspear (TSC_827) reverses Attack buffs at owner's next turn start, without subtracting past ULD_728 Subdue SET.
         g = NewGame();
         Play(g.Player1, Hand(g.Player1, "TSC_827"));
         var spear = g.Player1.BoardZone.First(m => m.Card.Id == "TSC_827");
@@ -891,6 +918,21 @@ internal static class SunkenCityProof
         Check(spear.AttackDamage == 3, $"Pass2#5 Slitherspear gains +2 Atk (got {spear.AttackDamage})");
         EndTurn(g); EndTurn(g); // own next turn starts
         Check(spear.AttackDamage == 1, $"Pass2#5 Slitherspear reverts to 1 Atk (got {spear.AttackDamage})");
+
+        // Stat-setter (ULD_728 Subdue) overriding pre-SET Slitherspear buffs must NOT drop it to 0/1 on expiry.
+        g = NewGame();
+        Play(g.Player1, Hand(g.Player1, "TSC_827"));
+        spear = g.Player1.BoardZone.First(m => m.Card.Id == "TSC_827");
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero);
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero);
+        Check(spear.AttackDamage == 3, $"Pass3#2 Slitherspear buffed to 3 Atk before Subdue (got {spear.AttackDamage})");
+        Check(Play(g.Player1, Hand(g.Player1, "ULD_728"), spear), "Pass3#2 Subdue casts on Slitherspear");
+        Check(spear.AttackDamage == 1 && spear.BaseHealth == 1, $"Pass3#2 Subdue sets Slitherspear to 1/1 (got {spear.AttackDamage}/{spear.BaseHealth})");
+        Play(g.Player1, Hand(g.Player1, "TID_001"), g.Player2.Hero); // post-Subdue +1 -> 2/1
+        Check(spear.AttackDamage == 2, $"Pass3#2 post-Subdue spell raises Slitherspear to 2/1 (got {spear.AttackDamage})");
+        EndTurn(g); EndTurn(g); // expiry removes only post-Subdue +1, NOT pre-Subdue +2
+        Check(spear.AttackDamage == 1 && spear.BaseHealth == 1,
+            $"Pass3#2 Slitherspear expires to 1/1 after Subdue (got {spear.AttackDamage}/{spear.BaseHealth})");
 
         // 11. Pass 2 — Immolate (TID_718) works with History=false and scopes each countdown to its own cast.
         var gNoHist = new Game(new GameConfig

@@ -374,11 +374,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         SingleTask = new CustomTask((g, c, s, t, k) =>
                         {
                             if (s is Minion me)
-                                foreach (var e in me.AppliedEnchantments?.Where(x => x.Card.Id == "TSC_827e").ToList() ?? new List<Enchantment>())
-                                {
-                                    e.Power.Enchant?.RemoveEffect(me);
-                                    e.Remove();
-                                }
+                                RemoveTemporaryAttackBuffs(me, "TSC_827e");
                         })
                     })
             });

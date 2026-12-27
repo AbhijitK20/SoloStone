@@ -352,6 +352,31 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
 
         internal static bool HasUnspentMana(Controller c) => c.RemainingMana > 0;
 
+        // Remove temporary ATK buff enchantments without subtracting past a subsequent ATK SET (e.g. ULD_728e Subdue).
+        internal static void RemoveTemporaryAttackBuffs(Minion me, string enchantId, bool removeImmuneWhileAttacking = false)
+        {
+            if (me?.AppliedEnchantments == null) return;
+            int lastSetIdx = -1;
+            for (int i = 0; i < me.AppliedEnchantments.Count; i++)
+            {
+                var enc = me.AppliedEnchantments[i];
+                if (enc.Power?.Enchant?.Effects?.Any(eff => eff.Tag == GameTag.ATK && eff.Operator == EffectOperator.SET) == true)
+                    lastSetIdx = i;
+            }
+            for (int i = me.AppliedEnchantments.Count - 1; i >= 0; i--)
+            {
+                var e = me.AppliedEnchantments[i];
+                if (e.Card.Id != enchantId) continue;
+                if (i > lastSetIdx)
+                    e.Power.Enchant?.RemoveEffect(me);
+                else if (removeImmuneWhileAttacking && e.Power.Enchant != null)
+                    foreach (var eff in e.Power.Enchant.Effects)
+                        if (eff.Tag == GameTag.IMMUNE_WHILE_ATTACKING)
+                            eff.RemoveFrom(me);
+                e.Remove();
+            }
+        }
+
         internal static void RefreshEmptyMana(Controller c, int amount)
         {
             if (amount <= 0) return;
