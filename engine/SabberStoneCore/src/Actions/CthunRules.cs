@@ -21,6 +21,9 @@ namespace SabberStoneCore.Actions
         internal const string AttackRecipeKey = "engine/cthun/after-attack/v1";
         internal static readonly SuspendableTask AttackRecipe = ExternalAbility(AttackRecipeKey);
         private static readonly string[] Catalog = { "BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4" };
+        private static readonly CardDefinitionSet EyestalkCards = new CardDefinitionSet();
+        public static void DeclareEyestalk(Card card) => EyestalkCards.Add(card);
+        internal static bool IsEyestalk(Card card) => EyestalkCards.Includes(card);
         public static bool IsInternalTag(GameTag tag) => (int)tag >= 31160 && (int)tag <= 31164;
 
         /// <summary>

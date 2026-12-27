@@ -147,10 +147,10 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 				(proxyCthun.OngoingEffect as OngoingEnchant)?.Update();
 				if (_type == RitualType.Buff || _type == RitualType.Blade)
 				{
-					// Eyestalk of C'Thun (WON_144): mirror Attack/Health gains only (not Taunt), idempotently.
-					foreach (var eye in controller.BoardZone.GetAll(p => p.Card.Id == "WON_144").OfType<Minion>())
+					// Eyestalk of C'Thun: mirror Attack/Health gains only (not Taunt), idempotently.
+					foreach (var eye in controller.BoardZone.GetAll(p => CthunRules.IsEyestalk(p.Card)).OfType<Minion>())
 						CthunRules.SyncEyestalk(game, controller, (IPlayable) source, eye);
-					foreach (var eye in controller.HandZone.GetAll(p => p.Card.Id == "WON_144").OfType<Minion>())
+					foreach (var eye in controller.HandZone.GetAll(p => CthunRules.IsEyestalk(p.Card)).OfType<Minion>())
 						CthunRules.SyncEyestalk(game, controller, (IPlayable) source, eye);
 				}
 				if (game.History)

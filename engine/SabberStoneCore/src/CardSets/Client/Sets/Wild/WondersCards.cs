@@ -626,12 +626,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     Generic.AddEnchantmentBlock(g, Cards.FromId("WON_090e"), (IPlayable)s, c, 0, 0, 0);
                 })
             });
-            Add(102900, "WON_090e", card => card.Power = new Power
+            Add(102900, "WON_090e", card =>
+            {
+                Generic.DeclareOverloadSuppressorEnchantment(card);
+                card.Power = new Power
             {
                 Trigger = new Trigger(TriggerType.TURN_END)
                 {
                     SingleTask = RemoveEnchantmentTask.Task
                 }
+            };
             });
 
             // [WON_091] Totally Totems — QUARANTINED (CS2_058 Strength Totem missing from facts/violet-hold-2026-09.json).
@@ -822,7 +826,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             });
 
             // [WON_144] Eyestalk of C'Thun — Taunt, Lifesteal. Whenever your C'Thun gains Attack or Health, this does too (wherever it is).
-            Add(102690, "WON_144", card => card.Power = new Power
+            Add(102690, "WON_144", card =>
+            {
+                CthunRules.DeclareEyestalk(card);
+                card.Power = new Power
             {
                 Trigger = new Trigger(TriggerType.ZONE)
                 {
@@ -836,6 +843,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         CthunRules.SyncEyestalk(g, c, (IPlayable)s, eye);
                     })
                 }
+            };
             });
 
             // [WON_146] Soridormi — Dormant for 2 turns. When this awakens, reduce the Cost of all Dragons in your hand by (4).
