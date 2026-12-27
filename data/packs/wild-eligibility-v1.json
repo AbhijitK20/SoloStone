@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 24,
+  "currentPoolVersion": 25,
   "boosterId": 714,
   "expansions": [
     {
@@ -2912,6 +2912,15 @@
         "REV_925", "REV_930", "REV_931", "REV_933", "REV_934", "REV_935", "REV_936", "REV_937", "REV_938", "REV_939",
         "REV_940", "REV_942", "REV_943", "REV_945", "REV_946", "REV_947", "REV_948", "REV_950", "REV_951", "REV_952",
         "REV_955", "REV_956", "REV_957", "REV_958", "REV_959", "REV_960", "REV_961", "REV_983", "REV_990"
+      ]
+    },
+    {
+      "poolVersion": 25,
+      "label": "wave-25-classic-hof-24",
+      "cards": [
+        "EX1_131", "EX1_134", "EX1_145", "EX1_165", "EX1_180", "EX1_181", "EX1_182", "EX1_185", "EX1_188", "EX1_189",
+        "EX1_248", "EX1_250", "EX1_258", "EX1_259", "EX1_304", "EX1_310", "EX1_312", "EX1_319", "EX1_323", "EX1_577",
+        "EX1_614", "EX1_620", "NEW1_008", "PRO_001"
       ]
     }
   ]
