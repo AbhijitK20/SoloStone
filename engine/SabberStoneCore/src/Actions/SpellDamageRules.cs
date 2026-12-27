@@ -22,8 +22,26 @@ namespace SabberStoneCore.Actions
         public static bool PreventsHealing(ICharacter target) => target is Hero
             && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false);
 
+        private static readonly System.Collections.Generic.Dictionary<int, (int School, int Bonus)> SchoolBonuses =
+            new System.Collections.Generic.Dictionary<int, (int School, int Bonus)>();
+
+        public static void DeclareSchoolSpellPower(Card playerEnchantment, int spellSchool, int bonus) =>
+            SchoolBonuses[playerEnchantment.AssetId] = (spellSchool, bonus);
+
+        private static int SchoolBonus(Spell spell)
+        {
+            if (SchoolBonuses.Count == 0 || spell?.Controller?.AppliedEnchantments == null) return 0;
+            int school = spell.Card[GameTag.SPELL_SCHOOL];
+            if (school <= 0) return 0;
+            int total = 0;
+            foreach (var e in spell.Controller.AppliedEnchantments)
+                if (SchoolBonuses.TryGetValue(e.Card.AssetId, out var entry) && entry.School == school)
+                    total += entry.Bonus;
+            return total;
+        }
+
         public static int Bonus(IPlayable source) => source is Spell spell
-            ? DamageArithmetic.Double(DamageArithmetic.Add(source.Controller.CurrentSpellPower, source[GameTag.SPELLPOWER]), spell.ReceveivesDoubleSpellDamage ? 1 : 0)
+            ? DamageArithmetic.Double(DamageArithmetic.Add(source.Controller.CurrentSpellPower, DamageArithmetic.Add(source[GameTag.SPELLPOWER], SchoolBonus(spell))), spell.ReceveivesDoubleSpellDamage ? 1 : 0)
             : source.Controller.CurrentSpellPower;
         public static int Amount(IPlayable source, int amount) => DamageArithmetic.Double(DamageArithmetic.Add(amount, Bonus(source)),
             source.Controller.ControllerAuraEffects[GameTag.SPELLPOWER_DOUBLE]);

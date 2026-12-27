@@ -23,13 +23,49 @@ namespace SabberStoneCore.Actions
         internal const GameTag AttackEntryDepth = (GameTag)31373;
         public const GameTag DoubleHeroDamage = (GameTag)31374;
         public const GameTag SecretTriggeredCount = (GameTag)31375;
+        internal const GameTag HeroDamageRedirectGuard = (GameTag)31376;
         // Unnamed client tag. The card data puts it on Fyrakk the Blazing, Captain Crowley, Tortolla, The Great Dracorex, Razidir and
         // some spells and locations; its meaning is unknown and it is not fire immunity, so no rule reads it. Silence still clears it.
         public const GameTag Tag4128 = (GameTag)4128;
-        public static bool IsInternalTag(GameTag tag) => (int)tag >= 31360 && (int)tag <= (int)SecretTriggeredCount;
+        public static bool IsInternalTag(GameTag tag) => (int)tag >= 31360 && (int)tag <= (int)HeroDamageRedirectGuard;
 
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
+        private static readonly Dictionary<int, int> HeroExtraDamageSources = new Dictionary<int, int>();
+        private static readonly HashSet<int> HeroDamageRedirectEnchantments = new HashSet<int>();
+
+        public static void DeclareHeroExtraDamage(Card minionCard, int amount)
+        {
+            if (minionCard == null || amount <= 0) throw new ArgumentException(nameof(minionCard));
+            HeroExtraDamageSources[minionCard.AssetId] = amount;
+        }
+
+        internal static int ExtraHeroDamage(Hero hero)
+        {
+            if (hero == null || HeroExtraDamageSources.Count == 0) return 0;
+            int total = 0;
+            var game = hero.Game;
+            for (int side = 0; side < 2; side++)
+            {
+                var board = (side == 0 ? game.Player1 : game.Player2).BoardZone;
+                foreach (var minion in board.Interactable)
+                    if (!minion.IsSilenced && !minion.IsDead && !minion.ToBeDestroyed
+                        && HeroExtraDamageSources.TryGetValue(minion.Card.AssetId, out int bonus))
+                        total += bonus;
+            }
+            return total;
+        }
+
+        public static void DeclareHeroDamageRedirect(Card playerEnchantment)
+        {
+            if (playerEnchantment == null) throw new ArgumentNullException(nameof(playerEnchantment));
+            HeroDamageRedirectEnchantments.Add(playerEnchantment.AssetId);
+        }
+
+        internal static bool HasHeroDamageRedirect(Hero hero) =>
+            hero != null && HeroDamageRedirectEnchantments.Count != 0
+            && hero.Game.CurrentPlayer == hero.Controller
+            && hero.Controller.AppliedEnchantments?.Any(e => HeroDamageRedirectEnchantments.Contains(e.Card.AssetId)) == true;
 
         internal static void PreventOutgoingAttackDamage(Card card) => NoOutgoingAttackDamage.Add(card);
         internal static int OutgoingAttackDamage(ICharacter source) =>
