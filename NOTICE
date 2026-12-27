@@ -202,6 +202,19 @@ Caverns of Time (WONDERS, set 1898) card scripts in engine/SabberStoneCore/src/C
   HsServer/WondersCardsGenHs5.cs, HsServer/HeroCardsGenHs.cs.
 All implementations were written natively against SoloStone's engine APIs. Files inside engine/ are AGPL-3.0.
 
+Forged in the Barrens + Wailing Caverns card implementations in engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Barrens/
+reference rule logic from OpenHS-Server (AGPL-3.0):
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Taken from:  commit 0907834, specifically:
+               HsServer/BarrensCardsGenHs.cs
+               HsServer/CurrentCoreCardsGen.cs
+
+SoloStone contributors wrote native SoloStone engine implementations using FrenzyRules, SigilRules, DormantRules,
+PayloadRules, CostRules, BoardZone.Interactable, and DecisionBattlecryTask/DecisionSpellTask. Files inside engine/
+are licensed under AGPL-3.0.
+
+
 
 
 Inherited notices inside the engine:
