@@ -51,15 +51,18 @@ namespace SabberStoneCore.Actions
         internal static void CaptureMulliganHand(Game game)
         {
             const string malacrass = "TRL_318";
+            const string holmes = "REV_022";
             var players = new[] { game.Player1, game.Player2 };
-            // Do not change archived replay state for matches that cannot produce Malacrass.
-            var malacrassCard = Cards.FromId(malacrass);
-            bool hasDirect = malacrassCard != null && players.Any(p => p.DeckCards.Any(card => card.IsSameCardAs(malacrassCard)) || p.HandZone.Any(card => card.Card.IsSameCardAs(malacrassCard)));
+            // Do not change archived replay state for matches that cannot produce Malacrass or Murloc Holmes.
+            var tracked = new[] { Cards.FromId(malacrass), Cards.FromId(holmes) }.Where(c => c != null).ToArray();
+            bool hasDirect = tracked.Length > 0 && players.Any(p =>
+                p.DeckCards.Any(card => tracked.Any(t => card.IsSameCardAs(t)))
+                || p.HandZone.Any(card => tracked.Any(t => card.Card.IsSameCardAs(t))));
             bool hasGenerator = players.Any(p => p.DeckCards.Any(card => card.Power != null));
             if (!hasDirect
                 && (!hasGenerator
                     || !(game.PoolFormat == Config.GenerationFormat.Wild
-                        && Loader.WildCatalog.PoolMembers(game.OfflinePools).Any(member => member.CardId == malacrass))))
+                        && Loader.WildCatalog.PoolMembers(game.OfflinePools).Any(member => member.CardId == malacrass || member.CardId == holmes))))
                 return;
 
             foreach (var owner in players)

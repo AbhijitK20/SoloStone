@@ -33,10 +33,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             // MAW_016 Order in the Court: Reorder your deck from highest Cost to lowest Cost. Draw a card.
             R(register, 78144, "MAW_016", card => SetPower(card, new CustomTask((g, c, s, t, k) =>
             {
-                var deck = c.DeckZone.ToArray();
-                foreach (var entry in deck) c.DeckZone.Remove(entry);
+                var ordered = c.DeckZone.OrderBy(e => e.Cost).ToArray();
                 // Top of SabberStone DeckZone (drawn first) is the end of the list, so sort ascending by Cost.
-                foreach (var entry in deck.OrderBy(e => e.Cost)) c.DeckZone.Add(entry);
+                for (int idx = 0; idx < ordered.Length; idx++) c.DeckZone.SetEntity(idx, ordered[idx]);
                 Generic.Draw(c);
             })));
 
@@ -287,9 +286,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                     if (!(s is Minion harvester) || !Alive(harvester) || t == null || !PayloadRules.CopiedFromOpponent(t)) return;
                     IPlayable orig = null;
                     int linkedId = t[PayloadRules.Link];
-                    if (linkedId != 0 && g.IdEntityDic.TryGetValue(linkedId, out var linked) && linked.Controller == c.Opponent)
+                    if (linkedId != 0)
+                    {
+                        // Known linked original: only steal that exact entity if still in opponent's eligible zones.
+                        if (!g.IdEntityDic.TryGetValue(linkedId, out var linked) || linked.Controller != c.Opponent)
+                            return;
+                        if (linked.Zone != c.Opponent.HandZone && linked.Zone != c.Opponent.DeckZone && linked.Zone != c.Opponent.BoardZone)
+                            return;
                         orig = linked;
-                    if (orig == null || (orig.Zone != c.Opponent.HandZone && orig.Zone != c.Opponent.DeckZone && orig.Zone != c.Opponent.BoardZone))
+                    }
+                    else
                     {
                         orig = c.Opponent.HandZone.Concat(c.Opponent.DeckZone)
                             .FirstOrDefault(e => !(e is Unknown) && e.Card.IsSameCardAs(t.Card))

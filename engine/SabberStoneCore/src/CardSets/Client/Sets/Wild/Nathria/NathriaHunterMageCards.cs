@@ -6,6 +6,7 @@ using SabberStoneCore.Auras;
 using SabberStoneCore.Conditions;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Identity;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -57,27 +58,56 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             });
 
             // MAW_011 / MAW_011e Defense Attorney Nathanos: Battlecry: Discover a friendly Deathrattle minion that died this game. Gain its Deathrattle and trigger it.
-            R(register, 79556, "MAW_011", card => SetPower(card, new DecisionBattlecryTask("client/MAW_011/v1",
-                new DiscoverThenContinueTask((g, c, s, k) =>
-                {
-                    var deadDr = DistinctCards(FriendlyDeadMinions(g, c, d => d[GameTag.DEATHRATTLE] != 0));
-                    return PickDistinct(g, deadDr, 3);
-                }, DiscoverRealRules.PrepareDiscover),
-                new CustomTask((g, c, s, t, k) =>
-                {
-                    var chosen = k.Playables?.LastOrDefault();
-                    if (chosen == null || !(s is Minion nathanos) || !Alive(nathanos)) return;
-                    var donor = c.GraveyardZone.LastOrDefault(d => d is Minion && d.Id != chosen.Id && d.Card.IsSameCardAs(chosen.Card));
-                    if (donor == null) donor = chosen;
-                    var before = nathanos.AppliedEnchantments?.ToArray() ?? Array.Empty<Enchantment>();
-                    PayloadRules.GainDeathrattles(nathanos, donor, "MAW_011e");
-                    foreach (var gained in nathanos.AppliedEnchantments?.Except(before).ToArray() ?? Array.Empty<Enchantment>())
+            R(register, 79556, "MAW_011", card =>
+            {
+                card.ConsumesHistory = true;
+                SetPower(card, new DecisionBattlecryTask("client/MAW_011/v1",
+                    new DiscoverThenContinueTask((g, c, s, k) =>
                     {
-                        var task = gained.Power?.DeathrattleTask;
-                        if (task != null)
-                            g.TaskQueue.Enqueue(in task, nathanos.Controller, nathanos, gained, triggerKeyword: (int)GameTag.DEATHRATTLE);
-                    }
-                }))));
+                        foreach (var old in PayloadRules.Entries(c, NathanosDeathKey)) PayloadRules.Remove(old);
+                        var deaths = g.HistoryFacts.Query.FriendlyDeathrattles(c.Id).ToArray();
+                        var distinctByCard = new List<MinionDiedFact>();
+                        var seen = new HashSet<Card>(CardIdentity.Comparer);
+                        foreach (var death in deaths)
+                        {
+                            var def = death.Definition.ReadDefinition();
+                            if (seen.Add(def)) distinctByCard.Add(death);
+                        }
+                        var picked = PickDistinct(g, distinctByCard, 3);
+                        foreach (var death in picked)
+                        {
+                            var entry = PayloadRules.StoreCard(c, NathanosDeathKey, death.Definition.ReadDefinition(), 0);
+                            entry[PayloadRules.Link] = checked((int)death.Incarnation);
+                        }
+                        return picked.Select(d => d.Definition.ReadDefinition()).ToArray();
+                    }, (source, offer) =>
+                    {
+                        DiscoverRealRules.PrepareDiscover(source, offer);
+                        var entries = PayloadRules.Entries(source.Controller, NathanosDeathKey);
+                        if (entries.Length > 0)
+                        {
+                            offer[PayloadRules.Link] = entries[0][PayloadRules.Link];
+                            PayloadRules.Remove(entries[0]);
+                        }
+                    }),
+                    new CustomTask((g, c, s, t, k) =>
+                    {
+                        var chosen = k.Playables?.LastOrDefault();
+                        if (chosen == null || !(s is Minion nathanos) || !Alive(nathanos)) return;
+                        int incarnation = chosen[PayloadRules.Link];
+                        var death = g.HistoryFacts.Query.FriendlyDeathrattles(c.Id)
+                            .FirstOrDefault(d => checked((int)d.Incarnation) == incarnation);
+                        if (death == null) return;
+                        var before = nathanos.AppliedEnchantments?.ToArray() ?? Array.Empty<Enchantment>();
+                        PayloadRules.GainDeath(nathanos, death, "MAW_011e");
+                        foreach (var gained in nathanos.AppliedEnchantments?.Except(before).ToArray() ?? Array.Empty<Enchantment>())
+                        {
+                            var task = gained.Power?.DeathrattleTask;
+                            if (task != null)
+                                g.TaskQueue.Enqueue(in task, nathanos.Controller, nathanos, gained, triggerKeyword: (int)GameTag.DEATHRATTLE);
+                        }
+                    })));
+            });
             R(register, 79994, "MAW_011e", card => card.Power = new Power());
 
             // REV_350 / REV_350t / REV_350t2 / REV_350e Frenzied Fangs: Summon two 2/1 Bats. Infuse (3): Give them +1/+2.
@@ -105,15 +135,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             // REV_352 / REV_352t Stonebound Gargon: Rush. Infuse (3): Also damages the minions next to whomever this attacks.
             InfuseRules.Register("REV_352", "REV_352t", 3);
             R(register, 78268, "REV_352", card => card.Power = new Power());
-            R(register, 78269, "REV_352t", card => SetTrigger(card, TriggerType.ATTACK, TriggerSource.SELF,
-                new CustomTask((g, c, s, t, k) =>
-                {
-                    if (!(s is Minion me)) return;
-                    var defender = g.CurrentEventData?.EventTarget as Minion;
-                    if (defender == null || defender.Zone != defender.Controller.BoardZone) return;
-                    foreach (var adj in defender.GetAdjacentMinions().Where(Alive).ToArray())
-                        new DamageTask(me.AttackDamage, EntityType.TARGET, false).Process(g, c, me, adj, k);
-                })));
+            R(register, 78269, "REV_352t", card => card.Tags[CombatRules.Cleave] = 1);
 
             // REV_353 / REV_353t / REV_353t2 Huntsman Altimor + Gargon Companions (REV_353t3/t4/t5)
             string[] gargons = { "REV_353t3", "REV_353t4", "REV_353t5" };
@@ -173,8 +195,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 {
                     foreach (var seed in PickDistinct(g, Wildseeds, 2))
                         SummonId(g, c, s, seed);
-                    var dormantSeeds = c.BoardZone.Slots.OfType<Minion>()
-                        .Where(m => m.IsDormant && Wildseeds.Contains(m.Card.Id)).ToArray();
+                    // untouchable-ok: Wild Spirits intentionally accelerates dormant Wildseeds.
+                    var dormantSeeds = c.BoardZone.Slots.OfType<Minion>().Where(m => m.IsDormant && Wildseeds.Any(id => m.Card.IsSameCardAs(Cards.FromId(id)))).ToArray();
                     foreach (var seed in dormantSeeds)
                         DormantRules.Accelerate(seed, 1);
                 }));

@@ -154,7 +154,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 SetPower(card, new CustomTask((g, c, s, t, k) =>
                 {
                     var lastShadow = g.HistoryFacts.Query.Casts()
-                        .Where(f => f.ControllerId == c.Id && f.DefinitionKnown
+                        .Where(f => f.ControllerId == c.Id && f.Outcome == HistoryCastOutcome.Completed && f.DefinitionKnown
                             && f.Definition.ReadDefinition()[GameTag.SPELL_SCHOOL] == SchoolShadow)
                         .Select(f => f.Definition.ReadDefinition())
                         .LastOrDefault();
@@ -259,7 +259,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 new CustomTask((g, c, s, t, k) =>
                 {
                     if (!(s is Minion me) || !Alive(me)) return;
-                    int atk = me.AttackDamage, hp = me.Health;
+                    int intrinsicAtk = Math.Max(0, me.AttackDamage - (me.AuraEffects?.ATK ?? 0));
+                    int intrinsicMaxHp = Math.Max(1, me.BaseHealth - (me.AuraEffects?.Health ?? 0));
+                    int carriedDamage = Math.Min(Math.Max(0, me.Damage), intrinsicMaxHp - 1);
                     c.BoardZone.Remove(me);
                     c.SetasideZone.Add(me);
                     var blade = (Weapon)Entity.FromCard(c, Cards.FromId("REV_316t"), new EntityData
@@ -267,8 +269,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         [GameTag.CREATOR] = s.Id,
                         [GameTag.DISPLAYED_CREATOR] = s.Id
                     });
-                    blade.AttackDamage = atk;
-                    blade.Durability = Math.Max(1, hp);
+                    blade.AttackDamage = intrinsicAtk;
+                    blade.Durability = intrinsicMaxHp;
+                    if (carriedDamage > 0) blade[GameTag.DAMAGE] = carriedDamage;
                     c.Hero.AddWeapon(blade);
                     if (blade.ActivatedTrigger == null) blade.Power?.Trigger?.Activate(blade);
                 })));
@@ -276,15 +279,18 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 new CustomTask((g, c, s, t, k) =>
                 {
                     if (!(s is Weapon blade) || c.Hero.Weapon != blade || blade.Durability <= 0 || c.BoardZone.IsFull) return;
-                    int atk = blade.AttackDamage, dur = blade.Durability;
+                    int intrinsicAtk = Math.Max(0, blade.AttackDamage - (blade.AuraEffects?.ATK ?? 0));
+                    int maxDur = Math.Max(1, blade[GameTag.DURABILITY]);
+                    int carriedDamage = Math.Min(Math.Max(0, blade.Damage), maxDur - 1);
                     blade.Destroy();
                     var remornia = (Minion)Entity.FromCard(c, Cards.FromId("REV_316"), new EntityData
                     {
                         [GameTag.CREATOR] = s.Id,
                         [GameTag.DISPLAYED_CREATOR] = s.Id
                     });
-                    remornia.AttackDamage = atk;
-                    remornia.BaseHealth = Math.Max(1, dur);
+                    remornia.AttackDamage = intrinsicAtk;
+                    remornia.BaseHealth = maxDur;
+                    if (carriedDamage > 0) remornia.InitDamage(carriedDamage);
                     Generic.SummonBlock(g, remornia, -1, s);
                 })));
 

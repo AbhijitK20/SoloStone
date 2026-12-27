@@ -90,7 +90,7 @@ namespace SabberStoneCore.Actions
             {
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
-                if (card.Id == "EDR_491") tracking |= 1;
+                if (card.Id == "EDR_491" || card.Id == "MAW_011") tracking |= 1;
                 if (card.Id == "JAIL_430" || card.Id == "JAIL_432" || card.Id == "JAIL_433" || card.Id == "JAIL_434"
                     || card.Id == "MAW_023" || card.Id == "REV_011" || card.Id == "REV_246") tracking |= 2;
                 if (tracking == 3) break;
@@ -323,6 +323,18 @@ namespace SabberStoneCore.Actions
                 ledger[Value]=game.Turn; ledger[Link]=incarnation;
                 GainDeathrattles(ledger,donor,"EDR_491e");
             }
+        }
+        public static void GainDeath(IPlayable recipient, MinionDiedFact death, string helper)
+        {
+            if (recipient == null || death == null) return;
+            var c = recipient.Controller;
+            int incarnation = checked((int)death.Incarnation);
+            var ledger = RawEntries(c, DeathLedgerKey).FirstOrDefault(e => e[Link] == incarnation);
+            if (ledger != null)
+                GainDeathrattles(recipient, ledger, helper, printed: false);
+            else if (c[(GameTag)(SuppressedDeathTagBase + incarnation)] == 0
+                && death.Definition.ReadDefinition().Power?.DeathrattleTask != null)
+                CaptureEffect(recipient, null, null, helper, death.Definition.Materialize(), death.EntityId);
         }
         public static void GainDeathsThisTurn(IPlayable recipient,string helper)
         {

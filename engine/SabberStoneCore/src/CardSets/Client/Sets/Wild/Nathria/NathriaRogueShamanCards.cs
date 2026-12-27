@@ -59,37 +59,42 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             });
 
             // REV_750 / REV_750t2 Sinstone Graveyard (Location): Summon a @/@ Ghost (+1/+1 per other card played this turn).
-            R(register, 82369, "REV_750", card => card.Power = new Power
+            R(register, 82369, "REV_750", card =>
             {
-                LocationActivation = new LocationActivation
+                card.ConsumesHistory = true;
+                card.Power = new Power
                 {
-                    Target = LocationTargetKind.None,
-                    RequiresFreeSlot = true,
-                    ClearsSlotBeforeFinalEffect = true,
-                    Task = new CustomTask((g, c, s, t, k) =>
+                    LocationActivation = new LocationActivation
                     {
-                        if (c.BoardZone.IsFull) return;
-                        int stats = 1 + c.NumCardsPlayedThisTurn;
-                        var ghost = (Minion)Entity.FromCard(c, Cards.FromId("REV_750t2"), new EntityData
+                        Target = LocationTargetKind.None,
+                        RequiresFreeSlot = true,
+                        ClearsSlotBeforeFinalEffect = true,
+                        Task = new CustomTask((g, c, s, t, k) =>
                         {
-                            [GameTag.CREATOR] = s.Id,
-                            [GameTag.DISPLAYED_CREATOR] = s.Id
-                        });
-                        ghost.AttackDamage = stats;
-                        ghost.BaseHealth = stats;
-                        Generic.SummonBlock(g, ghost, -1, s);
-                    })
-                }
+                            if (c.BoardZone.IsFull) return;
+                            bool playedThisTurn = g.HistoryFacts.Query.Plays(g.HistoryFacts.Query.ThisTurn)
+                                .Any(f => f.EntityId == s.Id);
+                            int stats = 1 + Math.Max(0, c.NumCardsPlayedThisTurn - (playedThisTurn ? 1 : 0));
+                            var ghost = (Minion)Entity.FromCard(c, Cards.FromId("REV_750t2"), new EntityData
+                            {
+                                [GameTag.CREATOR] = s.Id,
+                                [GameTag.DISPLAYED_CREATOR] = s.Id
+                            });
+                            ghost.AttackDamage = stats;
+                            ghost.BaseHealth = stats;
+                            Generic.SummonBlock(g, ghost, -1, s);
+                        })
+                    }
+                };
             });
             R(register, 82371, "REV_750t2");
 
             // REV_825 Double Cross: Secret: When your opponent spends all their Mana, draw two cards.
             R(register, 77148, "REV_825", card => card.Power = new Power
             {
-                Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
+                Trigger = new Trigger(TriggerType.LAST_MANA_SPENT)
                 {
                     TriggerSource = TriggerSource.ENEMY,
-                    OwnerCondition = new SelfCondition(secret => secret.Controller.Opponent.RemainingMana == 0),
                     SingleTask = ComplexTask.Secret(new DrawTask(2))
                 }
             });

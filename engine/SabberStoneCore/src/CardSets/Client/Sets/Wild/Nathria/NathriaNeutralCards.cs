@@ -6,6 +6,7 @@ using SabberStoneCore.Auras;
 using SabberStoneCore.Conditions;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Identity;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -16,14 +17,19 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
 {
     internal static partial class NathriaCards
     {
-        private static Card[] BuildHolmesClue(Game g, Controller c, IEntity s, TaskStack k, int clueIndex, Card real)
+        private static Card[] BuildHolmesClue(Game g, Controller c, IEntity s, TaskStack k,
+            int clueIndex, Card real, IEnumerable<Card> validAnswers)
         {
             if (real == null) return Array.Empty<Card>();
+            var forbidden = new HashSet<Card>(CardIdentity.Comparer) { real };
+            if (validAnswers != null)
+                foreach (var answer in validAnswers)
+                    if (answer != null) forbidden.Add(answer);
             var pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).All
-                .Where(x => !x.IsSameCardAs(real) && x.Type == real.Type
+                .Where(x => !forbidden.Contains(x) && x.Type == real.Type
                     && (x.Class == c.Opponent.HeroClass || x.Class == CardClass.NEUTRAL)).ToArray();
             if (pool.Length < 2)
-                pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).All.Where(x => !x.IsSameCardAs(real)).ToArray();
+                pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).All.Where(x => !forbidden.Contains(x)).ToArray();
             var fakes = PickDistinct(g, pool, 2).ToList();
             g.OnRandomHappened(true);
             fakes.Insert(g.Random.Next(fakes.Count + 1), real);
@@ -36,7 +42,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
         private static bool CheckHolmesAnswer(Controller c, TaskStack k)
         {
             var chosen = k.Playables?.LastOrDefault();
-            if (chosen == null || k.Number1 <= 0 || chosen.Card.AssetId != k.Number1)
+            var expected = k.Number1 > 0 ? Cards.FromAssetId(k.Number1) : null;
+            if (chosen == null || expected == null || !chosen.Card.IsSameCardAs(expected))
             {
                 k.Flag = false;
                 k.Number1 = 0;
@@ -88,7 +95,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             R(register, 79782, "MAW_034", card => SetPower(card, new CustomTask((g, c, s, t, k) =>
             {
                 foreach (var entry in c.DeckZone.ToArray())
-                    c.GraveyardZone.Add(c.DeckZone.Remove(entry));
+                    if (!DrawReplacementRules.DestroyOffboard(entry))
+                        c.GraveyardZone.Add(c.DeckZone.Remove(entry));
                 if (s is Minion jailer && Alive(jailer)) jailer.IsImmune = true;
             })));
 
@@ -200,36 +208,37 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         k.Flag = true;
                         foreach (var e in PayloadRules.Entries(c, MurlocClueKey)) PayloadRules.Remove(e);
                     }),
-                    // Clue 1: Card from opponent's opening hand (fallback to current hand/deck if none recorded)
+                    // Clue 1: Card from opponent's frozen opening hand (via TurnQueueRules.CaptureMulliganHand)
                     new DiscoverThenContinueTask((g, c, s, k) =>
                     {
-                        var opening = g.HistoryFacts.Query.HandEntries()
-                            .Where(f => f.ControllerId == c.Opponent.Id && f.Turn == 0
-                                && g.IdEntityDic.TryGetValue(f.EntityId, out var ent) && !(ent is Unknown))
-                            .Select(f => g.IdEntityDic[f.EntityId].Card).ToArray();
-                        var real = Pick(g, opening)
-                            ?? Pick(g, c.Opponent.HandZone.Where(e => !(e is Unknown)).Select(e => e.Card))
-                            ?? Pick(g, c.Opponent.DeckZone.Where(e => !(e is Unknown)).Select(e => e.Card));
+                        var opening = TurnQueueRules.MulliganHand(c.Opponent).Where(card => card != null).ToArray();
+                        var valid = opening.Length > 0 ? opening
+                            : c.Opponent.HandZone.Where(e => !(e is Unknown)).Select(e => e.Card).ToArray();
+                        if (valid.Length == 0)
+                            valid = c.Opponent.DeckZone.Where(e => !(e is Unknown)).Select(e => e.Card).ToArray();
+                        var real = Pick(g, valid);
                         if (real == null) { k.Flag = false; return Array.Empty<Card>(); }
-                        return BuildHolmesClue(g, c, s, k, 1, real);
+                        return BuildHolmesClue(g, c, s, k, 1, real, valid);
                     }, DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) => { if (k.Flag) CheckHolmesAnswer(c, k); }),
                     // Clue 2: Card in opponent's current hand
                     new DiscoverThenContinueTask((g, c, s, k) =>
                     {
                         if (!k.Flag) return Array.Empty<Card>();
-                        var real = Pick(g, c.Opponent.HandZone.Where(e => !(e is Unknown)).Select(e => e.Card));
+                        var handCards = c.Opponent.HandZone.Where(e => !(e is Unknown)).Select(e => e.Card).ToArray();
+                        var real = Pick(g, handCards);
                         if (real == null) { k.Flag = false; foreach (var e in PayloadRules.Entries(c, MurlocClueKey)) PayloadRules.Remove(e); return Array.Empty<Card>(); }
-                        return BuildHolmesClue(g, c, s, k, 2, real);
+                        return BuildHolmesClue(g, c, s, k, 2, real, handCards);
                     }, DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) => { if (k.Flag) CheckHolmesAnswer(c, k); }),
                     // Clue 3: Card in opponent's deck
                     new DiscoverThenContinueTask((g, c, s, k) =>
                     {
                         if (!k.Flag) return Array.Empty<Card>();
-                        var real = Pick(g, c.Opponent.DeckZone.Where(e => !(e is Unknown)).Select(e => e.Card));
+                        var deckCards = c.Opponent.DeckZone.Where(e => !(e is Unknown)).Select(e => e.Card).ToArray();
+                        var real = Pick(g, deckCards);
                         if (real == null) { k.Flag = false; foreach (var e in PayloadRules.Entries(c, MurlocClueKey)) PayloadRules.Remove(e); return Array.Empty<Card>(); }
-                        return BuildHolmesClue(g, c, s, k, 3, real);
+                        return BuildHolmesClue(g, c, s, k, 3, real, deckCards);
                     }, DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {

@@ -35,6 +35,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
         internal const int HalkiasSoulKey = 169104;
         internal const int MurlocClueKey = 169105;
         internal const int RelicCountKey = 169106;
+        internal const int NathanosDeathKey = 169107;
 
         internal static readonly string[] BasicTotems = { "CS2_050", "CS2_051", "CS2_052", "NEW1_009" };
         internal static readonly string[] Wildseeds = { "REV_360t", "REV_360t1", "REV_360t2" };
@@ -105,7 +106,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
         }
 
         internal static bool Alive(Minion m) =>
-            m != null && m.Zone == m.Controller.BoardZone && !m.IsDead && !m.ToBeDestroyed && !m.Untouchable && !m.IsDormant;
+            m != null && m.Zone == m.Controller.BoardZone && !m.IsDead && !m.ToBeDestroyed && !m.Untouchable;
 
         internal static Minion[] FriendlyBoard(Controller c) => c.BoardZone.Interactable.Where(Alive).ToArray();
         internal static Minion[] EnemyBoard(Controller c) => c.Opponent.BoardZone.Interactable.Where(Alive).ToArray();

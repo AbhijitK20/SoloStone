@@ -842,6 +842,7 @@ namespace SabberStoneCore.Actions
                 if (hand != null)
                 {
                     if (p.Card.HandProgress != null) HandProgressRules.OnHandEntry(p, p[HandProgressRules.Residence] == 0);
+                    if (InfuseRules.HasInfuse(p.Card)) InfuseRules.OnHandEntry(p, p[InfuseRules.Residence] == 0);
                     if (p.Card.Shatter != null) { p[ShatterRules.Residence]++; ShatterRules.AfterHandEntry(p); }
                     ShatterRules.StabilizeHand(c);
                     QuestRules.CombineHeldRewards(hand.Controller);

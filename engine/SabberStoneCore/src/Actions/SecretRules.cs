@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Model.Events;
 using SabberStoneCore.Tasks;
 
 namespace SabberStoneCore.Actions
@@ -39,6 +41,41 @@ namespace SabberStoneCore.Actions
         internal static void ClearCounteredMinion(Minion minion)
         {
             if (minion != null && minion[CounteredMinionTag] != 0) minion[CounteredMinionTag] = 0;
+        }
+
+        /// <summary>
+        /// Resolves minion-countering Secrets (MAW_006 Objection!) before board entry, auras,
+        /// EitherSideRules placement, or Colossal appendage summons, while preserving the client's
+        /// predicted PLAY transit in PowerHistory.
+        /// </summary>
+        internal static bool TryCounterMinion(Controller c, Game game, Minion minion, int zonePosition)
+        {
+            if (c == null || game == null || minion == null || game.CurrentPlayer != c || Suppressed(game))
+                return false;
+            var objection = c.Opponent.SecretZone.OfType<Spell>().FirstOrDefault(s =>
+                s.Card.Id == "MAW_006" && !s.IsExhausted && !Firing(s)
+                && s.ActivatedTrigger?.IsActive == true && s.Power?.Trigger?.SingleTask != null);
+            if (objection == null) return false;
+
+            // Preserve the client's predicted drop transit (same pattern as Magnetic plays).
+            if (game.History)
+            {
+                game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE, (int)Zone.PLAY));
+                game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE_POSITION, zonePosition + 1));
+            }
+
+            using (game.Resolution.Enter(ResolutionKind.OnPlay))
+            {
+                game.TaskQueue.StartEvent();
+                var task = ComplexTask.SecretResolution(objection.Power.Trigger.SingleTask);
+                objection.ActivatedTrigger?.Remove();
+                game.TaskQueue.Enqueue(in task, objection.Controller, objection, minion,
+                    historyTrigger: true, triggerKeyword: (int)GameTag.SECRET);
+                game.ProcessTasks();
+                game.TaskQueue.EndEvent();
+            }
+
+            return IsCounteredMinion(minion);
         }
 
         internal static bool Firing(IEntity secret) => secret?.Game?.FiringSecrets?.Contains(secret.Id) == true;

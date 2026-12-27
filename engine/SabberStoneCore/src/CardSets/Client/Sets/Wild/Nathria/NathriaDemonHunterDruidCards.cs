@@ -38,10 +38,23 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
 
         private static int ConsumeRelicCasts(Controller c)
         {
+            // Relic Vault ("The next Relic you play this turn casts twice") only applies to player plays,
+            // never to automatic casts from Artificer Xy'mox or similar effects.
+            if (c[AutoPlayRules.Active] != 0) return 1;
             var vault = c.AppliedEnchantments?.FirstOrDefault(e => e.Card.Id == "REV_942e");
             if (vault == null) return 1;
             vault.Remove();
             return 2;
+        }
+
+        private static void AutoCastRelic(Controller c, IEntity source, string relicId)
+        {
+            var spell = Entity.FromCard(c, Cards.FromId(relicId), new EntityData
+            {
+                [GameTag.CREATOR] = source.Id,
+                [GameTag.DISPLAYED_CREATOR] = source.Id
+            });
+            AutoPlayRules.Play(spell, source);
         }
 
         private static void ResolveRelic(Game g, Controller c, IEntity source, string relicId)
@@ -51,12 +64,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             {
                 case "REV_834": // Relic of Extinction: deal $@ damage to a random enemy minion, twice.
                 {
-                    int dmg = level + (source is Spell ? c.CurrentSpellPower : 0);
                     for (int i = 0; i < 2; i++)
                     {
                         var victim = Pick(g, EnemyBoard(c));
                         if (victim == null) break;
-                        new DamageTask(dmg, EntityType.TARGET, false).Process(g, c, source, victim);
+                        new DamageTask(level, EntityType.TARGET, true).Process(g, c, source, victim);
                     }
                     break;
                 }
@@ -242,11 +254,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 new CustomTask((g, c, s, t, k) =>
                 {
                     var chosen = k.Playables?.LastOrDefault();
-                    if (chosen != null) ResolveRelic(g, c, s, chosen.Card.Id);
+                    if (chosen != null) AutoCastRelic(c, s, chosen.Card.Id);
                 }))));
             R(register, 84549, "REV_937t", card => SetPower(card, new CustomTask((g, c, s, t, k) =>
             {
-                foreach (var id in new[] { "REV_834", "REV_943", "REV_508" }) ResolveRelic(g, c, s, id);
+                foreach (var id in new[] { "REV_834", "REV_943", "REV_508" }) AutoCastRelic(c, s, id);
             })));
         }
 

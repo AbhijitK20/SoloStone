@@ -5,6 +5,7 @@ using SabberStoneCore.Actions;
 using SabberStoneCore.CardSets.Client;
 using SabberStoneCore.Config;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Identity;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Decisions;
 using SabberStoneCore.Model.Entities;
@@ -72,6 +73,7 @@ internal static class NathriaProof
         VerifyWarlock();
         VerifyWarrior();
         VerifyNeutral();
+        VerifyReviewRegressions();
         VerifyCloneAndSnapshotRoundTrip();
         Console.WriteLine($"PASS wild-nathria: {NetNewCollectibleIds.Length} net-new collectible cards (+{ExistingMainIds.Length} existing on main = {NetNewCollectibleIds.Length + ExistingMainIds.Length} total set 1691)");
     }
@@ -735,9 +737,19 @@ internal static class NathriaProof
             Check(steno.Cost == 6 - g.Player1.NumCardsPlayedThisTurn, "MAW_020 costs 1 less per card played this turn");
 
             Play(g, g.Player1, AddHand(g.Player1, "REV_750"));
-            Check(LocationRules.Activate(g.Player1, g.Player1.BoardZone.GetLocations().Single()), "REV_750 activates");
+            var graveyard = g.Player1.BoardZone.GetLocations().Single();
+            Check(LocationRules.Activate(g.Player1, graveyard), "REV_750 activates on play turn");
             var ghost = g.Player1.BoardZone.Interactable.Single(m => m.Card.Id == "REV_750t2");
-            Check(ghost.AttackDamage == 1 + g.Player1.NumCardsPlayedThisTurn, "REV_750 summons scaled Ghost");
+            Check(ghost.AttackDamage == 1 + (g.Player1.NumCardsPlayedThisTurn - 1),
+                "REV_750 excludes its own play when activated on the same turn");
+            // On a later turn (after cooldown expires), REV_750 counts ALL cards played that turn.
+            EndTurn(g); EndTurn(g); EndTurn(g); EndTurn(g);
+            Play(g, g.Player1, AddHand(g.Player1, "GAME_005"));
+            Play(g, g.Player1, AddHand(g.Player1, "GAME_005"));
+            Check(LocationRules.Activate(g.Player1, graveyard), "REV_750 activates on later turn");
+            var laterGhost = g.Player1.BoardZone.Interactable.Last(m => m.Card.Id == "REV_750t2");
+            Check(laterGhost.AttackDamage == 1 + g.Player1.NumCardsPlayedThisTurn,
+                "REV_750 counts full turn plays on later-turn activations");
 
             int playedBefore = g.Player1.NumCardsPlayedThisTurn;
             Play(g, g.Player1, AddHand(g.Player1, "REV_940"));
@@ -1223,40 +1235,308 @@ internal static class NathriaProof
         }
     }
 
+    private static void VerifyReviewRegressions()
+    {
+        // #3 & #4: Objection! counters BEFORE board entry (Colossal leaves 0 appendages; Disguised onto enemy board doesn't throw & restores controller)
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.DRUID);
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_006"));
+            EndTurn(g);
+            var colaque = AddHand(g.Player2, "TSC_026"); // Colossal +1 (TSC_026t)
+            Play(g, g.Player2, colaque);
+            Check(g.Player2.BoardZone.SlotCount == 0 && colaque.Zone == g.Player2.SetasideZone,
+                "MAW_006 counters Colossal before board entry with zero appendages summoned");
+
+            EndTurn(g);
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_006"));
+            EndTurn(g);
+            var disguised = AddHand(g.Player2, "JAIL_452"); // Disguised Detective played to opponent's side (chooseOne: 2)
+            Play(g, g.Player2, disguised, chooseOne: 2);
+            Check(g.Player1.BoardZone.SlotCount == 0 && g.Player2.BoardZone.SlotCount == 0
+                && disguised.Controller == g.Player2 && disguised.Zone == g.Player2.SetasideZone,
+                "MAW_006 counters Disguised minion cleanly without ZoneException and preserves original controller");
+        }
+
+        // #5 & #6: Infuse shuffle resets partial progress; Afterlife Attendant preserves deck progress on draw AND covers NX2_005/NX2_011 without double-counting
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE);
+            var golem = AddHand(g.Player1, "REV_843"); // Infuse (3) + attack sum
+            Kill(g, Summon(g.Player1, "CS2_200")); // +6 attack, remaining 3 -> 2
+            Check(golem[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2, "REV_843 ticks partially in hand");
+            Play(g, g.Player1, AddHand(g.Player1, "REV_507")); // shuffles golem back into deck
+            PickFirst(g, g.Player1);
+            Check(golem.Zone == g.Player1.DeckZone, "REV_507 shuffled partial Golem into deck");
+            var redrawn = Generic.Draw(g.Player1, golem);
+            Check(redrawn[GameTag.TAG_SCRIPT_DATA_NUM_1] == 3, "Shuffled & redrawn Infuse card resets partial counter to 3");
+            for (int i = 0; i < 3; i++) Kill(g, Summon(g.Player1, "CS2_172")); // 3x 3/2 = +9/+9 (NOT +15/+15!)
+            var infused = g.Player1.HandZone.Single(e => e.Id == redrawn.Id);
+            Check(infused.Card.Id == "REV_843t" && ((Minion)infused).AttackDamage == 11,
+                "Shuffled & redrawn Golem discarded prior partial attack sum (2 + 9 = 11)");
+
+            // Afterlife Attendant + NX2_005 / NX2_011 (HandProgressMode.OwnerDeaths) deck progress preserved on draw + hand no double-count
+            var g2 = NewGame(CardClass.ROGUE, CardClass.MAGE, p1Deck: new[] { "NX2_005", "REV_956" });
+            Summon(g2.Player1, "MAW_031");
+            var nxDeck = g2.Player1.DeckZone.Single(e => e.Card.Id == "NX2_005");
+            var nxHand = AddHand(g2.Player1, "NX2_011");
+            int nxHandInit = nxHand[GameTag.TAG_SCRIPT_DATA_NUM_1];
+            int nxDeckInit = nxDeck[GameTag.TAG_SCRIPT_DATA_NUM_1];
+            Check(nxHandInit >= 2 && nxDeckInit >= 2, "NX2_011 and NX2_005 start with printed Infuse counters");
+            Kill(g2, Summon(g2.Player1, "CS2_182")); // 1 death
+            Check(nxHand[GameTag.TAG_SCRIPT_DATA_NUM_1] == nxHandInit - 1, "NX2_011 in hand ticks exactly once per death (no double count)");
+            Check(nxDeck[GameTag.TAG_SCRIPT_DATA_NUM_1] == nxDeckInit - 1, "MAW_031 ticks NX2_005 in deck");
+            var drawnNx = Generic.Draw(g2.Player1, nxDeck);
+            Check(drawnNx[GameTag.TAG_SCRIPT_DATA_NUM_1] == nxDeckInit - 1, "Drawing deck-progressed NX2_005 preserves legitimate deck progress");
+            for (int i = 0; i < nxDeckInit - 1; i++) Kill(g2, Summon(g2.Player1, "CS2_182"));
+            Check(g2.Player1.HandZone.Single(e => e.Id == drawnNx.Id).Card.Id == "NX2_005t",
+                "Drawn NX2_005 completes Infuse after remaining deaths");
+        }
+
+        // #7 & #8: Murloc Holmes captures frozen opening hand via TurnQueueRules.CaptureMulliganHand & excludes all valid answers from decoys
+        {
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.MAGE,
+                Player2HeroClass = CardClass.WARRIOR,
+                FillDecks = false,
+                SkipMulligan = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("REV_022"), 15).ToList(),
+                Player2Deck = new[] { "CS2_172", "CS2_182", "CS2_200", "CS2_122", "CS2_120", "CS2_118", "CS2_119", "CS2_121", "CS2_124", "CS2_125" }
+                    .Select(Cards.FromId).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            g.StartGame();
+            var capturedOpening = TurnQueueRules.MulliganHand(g.Player2);
+            Check(capturedOpening.Length >= 3, "TurnQueueRules.CaptureMulliganHand enrolled REV_022 and captured P2 opening hand");
+            // Empty P2's current hand and replace with a distinct card so Clue 1 MUST come from frozen opening hand!
+            while (g.Player2.HandZone.Count > 0) g.Player2.HandZone.Remove(0);
+            AddHand(g.Player2, "EX1_015"); // Novice Engineer (not in opening)
+            var holmes = g.Player1.HandZone.FirstOrDefault(e => e.Card.Id == "REV_022") ?? AddHand(g.Player1, "REV_022");
+            Play(g, g.Player1, holmes);
+            Check(g.Player1.Choice != null, "REV_022 Clue 1 opens from frozen opening hand");
+            var openingSet = new HashSet<Card>(capturedOpening, CardIdentity.Comparer);
+            var clue1Cards = g.Player1.Choice.Choices.Select(id => g.IdEntityDic[id].Card).ToArray();
+            Check(clue1Cards.Count(c => openingSet.Contains(c)) == 1,
+                "REV_022 Clue 1 offers exactly 1 frozen opening card and excludes all other opening cards from decoys");
+        }
+
+        // #9: The Jailer triggers JAIL_398 (IMPFERNAL!) in-deck Deathrattle via DrawReplacementRules.DestroyOffboard
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE, p1Deck: new[] { "JAIL_398" });
+            int foeHpBefore = g.Player2.Hero.Health;
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_034"));
+            Check(g.Player1.DeckZone.Count == 0 && (g.Player2.Hero.Health < foeHpBefore || g.Player1.BoardZone.Interactable.Count() > 1),
+                "MAW_034 uses DestroyOffboard so JAIL_398 triggers its in-deck Deathrattle");
+        }
+
+        // #10: Artificer Xy'mox casts Relics as real automatic spells (Spell Damage + HistoryFacts + preserves Relic Vault charge)
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE);
+            var foe = Summon(g.Player2, "CS2_200"); // 6/7
+            Summon(g.Player1, "CS2_142"); // Kobold Geomancer (+1 Spell Damage)
+            Play(g, g.Player1, AddHand(g.Player1, "REV_942")); // Relic Vault
+            Check(LocationRules.Activate(g.Player1, g.Player1.BoardZone.GetLocations().Single()), "Relic Vault activates");
+            int castsBefore = g.HistoryFacts.Query.Casts().Count();
+            Play(g, g.Player1, AddHand(g.Player1, "REV_937")); // Xy'mox Discover Relic
+            int extinctionId = g.Player1.Choice.Choices.Single(id => g.IdEntityDic[id].Card.Id == "REV_834");
+            PickChoice(g, g.Player1, extinctionId);
+            // Level 1 + 1 Spell Damage = 2 dmg x2 = 4 dmg (NOT 2 dmg, and NOT doubled by Vault!)
+            Check(foe.Damage == 4, "REV_937 automatic Relic of Extinction benefits from Spell Damage and does not consume Vault");
+            Check(g.HistoryFacts.Query.Casts().Count(f => f.Outcome == HistoryCastOutcome.Completed && f.CasterKind == HistoryCastKind.Effect) == 1,
+                "REV_937 automatic Relic cast recorded in HistoryFacts as completed Effect cast");
+            Check(g.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "REV_942e") == true, "REV_942e Relic Vault charge remains unconsumed after Xy'mox");
+        }
+
+        // #12: Remornia isolates intrinsic stats from external auras (Raid Leader)
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE);
+            var leader = Summon(g.Player1, "CS2_122"); // Raid Leader (+1 Atk aura)
+            var rem = Summon(g.Player1, "REV_316"); // 5/10 (+1 aura = 6/10)
+            Check(rem.AttackDamage == 6, "Remornia receives Raid Leader +1 Atk aura on board");
+            var foe = Summon(g.Player2, "CS2_182"); // 4/5
+            Generic.AttackBlock(g.Player1, rem, foe, false, false);
+            Check(g.Player1.Hero.Weapon?.Card.Id == "REV_316t" && g.Player1.Hero.Weapon.AttackDamage == 5,
+                "REV_316t weapon has intrinsic 5 Attack (no permanent Raid Leader aura baked in)");
+            Generic.AttackBlock(g.Player1, g.Player1.Hero, g.Player2.Hero, false, false);
+            var returned = g.Player1.BoardZone.Interactable.Single(m => m.Card.Id == "REV_316");
+            Check(returned.AttackDamage == 6 && returned.Health == 5 && returned.BaseHealth == 10,
+                "Returned REV_316 keeps intrinsic 5/10 with 5 damage (+1 aura = 6 Atk)");
+            Kill(g, leader);
+            Check(returned.AttackDamage == 5, "Killing Raid Leader drops returned REV_316 back to intrinsic 5 Attack");
+        }
+
+        // #13: Infused Stonebound Gargon uses native CombatRules.Cleave (respects Silence)
+        {
+            var g = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            var gargon = Summon(g.Player1, "REV_352t");
+            Check(gargon.Card[CombatRules.Cleave] == 1, "REV_352t registers CombatRules.Cleave");
+            gargon.Silence();
+            var f1 = Summon(g.Player2, "CS2_200");
+            var f2 = Summon(g.Player2, "CS2_200");
+            Generic.ForcedAttack(g.Player1, gargon, f1);
+            Check(f2.Damage == 0, "Silenced REV_352t does not cleave neighbors");
+        }
+
+        // #14: Double Cross uses TriggerType.LAST_MANA_SPENT (fires on Hero Power, not on 0-cost card at 0 mana)
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_182" });
+            Play(g, g.Player1, AddHand(g.Player1, "REV_825"));
+            EndTurn(g);
+            g.Player2.BaseMana = 2;
+            g.Player2.UsedMana = 0;
+            Check(g.Process(HeroPowerTask.Any(g.Player2, g.Player1.Hero)), "P2 spends last 2 mana on Hero Power");
+            Check(g.Player1.SecretZone.Count == 0 && g.Player1.HandZone.Count == 2,
+                "REV_825 triggers on Hero Power spending last mana");
+        }
+
+        // #15: Defense Attorney Nathanos excludes silenced Deathrattles and discovers acquired Deathrattles
+        {
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.HUNTER,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                SkipMulligan = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("MAW_011"), 10).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            g.StartGame();
+            var silencedDr = Summon(g.Player1, "REV_356"); // Batty Guest (printed DR)
+            silencedDr.Silence();
+            Kill(g, silencedDr);
+            var vanilla = Summon(g.Player1, "CS2_172"); // Bloodfen Raptor (no printed DR)
+            Generic.AddEnchantmentBlock(g, Cards.FromId("CS2_038e"), vanilla, vanilla); // Ancestral Spirit acquired DR
+            Kill(g, vanilla);
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_011"));
+            Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count == 1
+                && g.IdEntityDic[g.Player1.Choice.Choices[0]].Card.Id == "CS2_172",
+                "MAW_011 excludes silenced REV_356 and offers CS2_172 with acquired Deathrattle");
+            PickFirst(g, g.Player1);
+            Check(g.Player1.BoardZone.Interactable.Count(m => m.Card.Id == "MAW_011") == 2,
+                "MAW_011 triggers acquired Ancestral Spirit Deathrattle");
+        }
+
+        // #16: Lady Darkvein ignores countered Shadow spells
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+            EndTurn(g);
+            Play(g, g.Player2, AddHand(g.Player2, "EX1_287")); // Counterspell
+            EndTurn(g);
+            Play(g, g.Player1, AddHand(g.Player1, "REV_372")); // Countered Shadow spell!
+            Play(g, g.Player1, AddHand(g.Player1, "REV_373")); // Lady Darkvein
+            Check(g.Player1.BoardZone.Interactable.Where(m => m.Card.Id == "REV_373t").All(s => !s.HasDeathrattle),
+                "REV_373 ignores Counterspell-countered Shadow spell");
+        }
+
+        // #17: Harvester of Envy stops when linked original left eligible zones (does not steal unrelated copy)
+        {
+            var g = NewGame(CardClass.PRIEST, CardClass.MAGE);
+            var orig1 = AddHand(g.Player2, "CS2_182");
+            var orig2 = AddHand(g.Player2, "CS2_182");
+            var copy = Entity.FromCard(g.Player1, orig1.Card, null, g.Player1.HandZone);
+            copy[PayloadRules.CopySourceController] = g.Player2.PlayerId;
+            copy[PayloadRules.Link] = orig1.Id;
+            // orig1 is discarded/gone, while unrelated orig2 remains in opponent's hand
+            g.Player2.HandZone.Remove(orig1);
+            g.Player2.GraveyardZone.Add(orig1);
+            Summon(g.Player1, "REV_011");
+            Play(g, g.Player1, copy);
+            Check(orig2.Controller == g.Player2 && orig2.Zone == g.Player2.HandZone,
+                "REV_011 does not steal unrelated second copy when linked original is already gone");
+        }
+    }
+
     private static void VerifyCloneAndSnapshotRoundTrip()
     {
-        // Build rich Nathria state: mid-Infuse Sire Denathrius, Afterlife Attendant, Dormant Wildseed,
-        // Location, and suspended Theotar DecisionBattlecryTask choice -> CloneExact + GameSnapshot round-trip!
+        // Build rich Nathria state:
+        // - Odd-death Infused Sire Denathrius (REV_906t with 1/2 toward next tick, 6 dmg)
+        // - Partial Sinfueled Golem (REV_843 with 1/3 deaths and +6 attack sum)
+        // - Second-stage Huntsman Altimor (REV_353t with 1/4 stage-2 deaths)
+        // - Afterlife Attendant, Dormant Wildseed, Location, and suspended Theotar choice!
         var g = NewGame(CardClass.HUNTER, CardClass.WARRIOR, p1Deck: new[] { "REV_956", "CS2_182" });
         Summon(g.Player1, "MAW_031");
         Play(g, g.Player1, AddHand(g.Player1, "REV_362")); // Location
         Play(g, g.Player1, AddHand(g.Player1, "REV_360")); // Dormant Wildseed
-        var sire = AddHand(g.Player1, "REV_906");
-        Kill(g, Summon(g.Player1, "CS2_182"));
-        Kill(g, Summon(g.Player1, "CS2_182")); // Sire -> REV_906t (6 dmg)
-        var myHandCard = AddHand(g.Player1, "CS2_172");
+        var altimor = AddHand(g.Player1, "REV_353"); // Infuse 4 -> REV_353t -> Infuse 4 -> REV_353t2
+        for (int i = 0; i < 4; i++) Kill(g, Summon(g.Player1, "CS2_172")); // Altimor -> REV_353t (stage 2, 4 remaining)
+        var sire = AddHand(g.Player1, "REV_906"); // Infuse 2 -> REV_906t (6 dmg)
+        Kill(g, Summon(g.Player1, "CS2_172"));
+        Kill(g, Summon(g.Player1, "CS2_172")); // Sire -> REV_906t (6 dmg, 2 remaining); Altimor stage 2: 2 remaining
+        var golem = AddHand(g.Player1, "REV_843"); // Infuse 3, attack sum
+        Kill(g, Summon(g.Player1, "CS2_200")); // 1 odd death (6 Atk): Sire 1/2 remaining, Golem 2 remaining (+6 Atk), Altimor stage 2: 1 remaining!
         var enemyHandCard = AddHand(g.Player2, "CS2_200");
         Play(g, g.Player1, AddHand(g.Player1, "REV_238")); // suspends mid-Theotar!
         Check(g.Player1.Choice != null, "Theotar suspended choice active before clone/snapshot");
 
-        // CloneExact round-trip
-        var cloned = g.CloneExact();
-        Check(cloned.Player1.Choice != null, "CloneExact preserves suspended Theotar choice");
-        PickFirst(cloned, cloned.Player1);
-        PickFirst(cloned, cloned.Player1);
-        Check(cloned.Player1.HandZone.Any(e => e.Card.Id == "CS2_200"), "Cloned Theotar completes swap cleanly");
+        void VerifyContinuation(Game target, string label)
+        {
+            Check(target.Player1.Choice != null, $"{label}: preserves suspended Theotar choice");
+            var sCard = target.Player1.HandZone.Single(e => e.Card.Id == "REV_906t");
+            var gCard = target.Player1.HandZone.Single(e => e.Card.Id == "REV_843");
+            var aCard = target.Player1.HandZone.Single(e => e.Card.Id == "REV_353t");
+            Check(sCard[GameTag.TAG_SCRIPT_DATA_NUM_1] == 1 && sCard[GameTag.TAG_SCRIPT_DATA_NUM_2] == 6,
+                $"{label}: preserves odd-death Sire Denathrius (1 remaining, 6 dmg)");
+            Check(gCard[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2, $"{label}: preserves partial Golem (2 remaining)");
+            Check(aCard[GameTag.TAG_SCRIPT_DATA_NUM_1] == 1, $"{label}: preserves stage-2 Altimor (1 remaining)");
 
-        // Binary GameSnapshot round-trip
-        byte[] bytes = g.SaveSnapshot();
-        var restored = Game.LoadSnapshot(bytes);
-        Check(restored.Player1.Choice != null, "Snapshot round-trip preserves suspended Theotar choice");
-        Check(restored.Player1.HandZone.Any(e => e.Card.Id == "REV_906t" && e[GameTag.TAG_SCRIPT_DATA_NUM_2] == 6),
-            "Snapshot round-trip preserves Infused Sire Denathrius damage counter");
-        PickFirst(restored, restored.Player1);
-        PickFirst(restored, restored.Player1);
-        Check(restored.Player1.HandZone.Any(e => e.Card.Id == "CS2_200"), "Restored Theotar completes swap cleanly");
-        Check(restored.Player1.HandZone.Concat(restored.Player2.HandZone)
-            .Any(e => e.Card.Id == "REV_906t" && e[GameTag.TAG_SCRIPT_DATA_NUM_2] == 6),
-            "Theotar preserves Sire Denathrius Infuse damage counter across hand swap");
+            // Complete Theotar swap (always pick enemy's CS2_200, and swap out CS2_172 if present or skip Sire/Golem/Altimor)
+            PickFirst(target, target.Player1);
+            PickFirst(target, target.Player1);
+            Check(target.Player1.HandZone.Any(e => e.Card.Id == "CS2_200"), $"{label}: Theotar completes swap cleanly");
+
+            // Continue deaths on remaining held Infuse cards!
+            Kill(target, Summon(target.Player1, "CS2_182")); // 4 Atk -> odd-death Sire ticks 6->7 (if still in P1 hand), Altimor -> REV_353t2 (if still in P1 hand)
+            Kill(target, Summon(target.Player1, "CS2_182")); // 4 Atk -> Golem completes 6+4+4=+14/+14 (16/16) (if still in P1 hand)
+            if (target.Player1.HandZone.Any(e => e.Id == sCard.Id))
+                Check(target.Player1.HandZone.Single(e => e.Id == sCard.Id)[GameTag.TAG_SCRIPT_DATA_NUM_2] == 7,
+                    $"{label}: odd-death Sire Denathrius ticks 6 -> 7 on 1 more death");
+            if (target.Player1.HandZone.Any(e => e.Id == gCard.Id))
+            {
+                var doneGolem = (Minion)target.Player1.HandZone.Single(e => e.Id == gCard.Id);
+                Check(doneGolem.Card.Id == "REV_843t" && doneGolem.AttackDamage == 16,
+                    $"{label}: partial Golem preserves prior +6 attack sum and finishes at 16 Attack");
+            }
+            if (target.Player1.HandZone.Any(e => e.Id == aCard.Id))
+                Check(target.Player1.HandZone.Single(e => e.Id == aCard.Id).Card.Id == "REV_353t2",
+                    $"{label}: stage-2 Altimor completes to REV_353t2");
+        }
+
+        // Also build a clean non-Theotar state so ALL THREE (Sire, Golem, Altimor) are guaranteed in P1's hand!
+        var gInf = NewGame(CardClass.HUNTER, CardClass.WARRIOR);
+        var alt2 = AddHand(gInf.Player1, "REV_353");
+        for (int i = 0; i < 4; i++) Kill(gInf, Summon(gInf.Player1, "CS2_172")); // -> REV_353t
+        var sire2 = AddHand(gInf.Player1, "REV_906");
+        Kill(gInf, Summon(gInf.Player1, "CS2_172"));
+        Kill(gInf, Summon(gInf.Player1, "CS2_172")); // Sire -> REV_906t (6 dmg), Altimor stage 2: 2 rem
+        var golem2 = AddHand(gInf.Player1, "REV_843");
+        Kill(gInf, Summon(gInf.Player1, "CS2_200")); // 6 Atk: Sire 1/2 rem, Golem 2 rem (+6 Atk), Altimor stage 2: 1 rem
+
+        void VerifyInfuseOnly(Game target, string label)
+        {
+            Kill(target, Summon(target.Player1, "CS2_182")); // +4 Atk -> Sire 7 dmg, Altimor -> REV_353t2!
+            Kill(target, Summon(target.Player1, "CS2_182")); // +4 Atk -> Golem -> REV_843t (2+6+4+4 = 16 Atk)!
+            Check(target.Player1.HandZone.Single(e => e.Id == sire2.Id)[GameTag.TAG_SCRIPT_DATA_NUM_2] == 7,
+                $"{label}: odd-death Sire continues to 7 dmg");
+            var doneGolem = (Minion)target.Player1.HandZone.Single(e => e.Id == golem2.Id);
+            Check(doneGolem.Card.Id == "REV_843t" && doneGolem.AttackDamage == 16 && doneGolem.Health == 16,
+                $"{label}: partial Golem continues to 16/16");
+            Check(target.Player1.HandZone.Single(e => e.Id == alt2.Id).Card.Id == "REV_353t2",
+                $"{label}: stage-2 Altimor continues to REV_353t2");
+        }
+
+        var gInfClone = gInf.CloneExact();
+        var gInfSnap = Game.LoadSnapshot(gInf.SaveSnapshot());
+        VerifyInfuseOnly(gInf, "Original");
+        VerifyInfuseOnly(gInfClone, "CloneExact");
+        VerifyInfuseOnly(gInfSnap, "Snapshot");
+
+        VerifyContinuation(g.CloneExact(), "CloneExact+Theotar");
+        VerifyContinuation(Game.LoadSnapshot(g.SaveSnapshot()), "Snapshot+Theotar");
     }
 }

@@ -9,15 +9,17 @@ using SabberStoneCore.Model.Entities;
 namespace SabberStoneCore.Actions
 {
     /// <summary>
-    /// Native Infuse support for Murder at Castle Nathria (set 1691) and future Wild Infuse cards.
+    /// Native Infuse support for Murder at Castle Nathria (set 1691) and unified deck-Infuse
+    /// support for HandProgressMode.OwnerDeaths cards (NX2_005, NX2_011).
     /// Kept in Actions so no SnapshotSchema namespace-discovered type IDs shift.
     /// </summary>
     public static class InfuseRules
     {
-        private const GameTag AttackSum = (GameTag)33200;
-        private const GameTag Initialized = (GameTag)33201;
+        private const GameTag AttackSum = (GameTag)33500;
+        internal const GameTag Residence = (GameTag)33501;
+        private const GameTag DeckProgress = (GameTag)33502;
 
-        public static bool IsInternalTag(GameTag tag) => (int)tag >= 33200 && (int)tag <= 33201;
+        public static bool IsInternalTag(GameTag tag) => (int)tag >= 33500 && (int)tag <= 33502;
 
         private sealed class Definition
         {
@@ -52,23 +54,99 @@ namespace SabberStoneCore.Actions
             Definitions[cardId] = new Definition(targetId, threshold, filter, endless, attackSumEnchantId, secondStageOffset);
         }
 
-        public static bool HasInfuse(Card card) => card != null && Definitions.ContainsKey(card.Id);
+        public static bool HasInfuse(Card card) => card != null
+            && (Definitions.ContainsKey(card.Id) || card.HandProgress?.Mode == HandProgressMode.OwnerDeaths);
+
+        private static bool InHand(IPlayable card) => card != null && card.Zone == card.Controller.HandZone
+            && card.Game.IdEntityDic.TryGetValue(card.Id, out var actual) && ReferenceEquals(actual, card);
+
+        internal static bool ConsumeDeckProgress(IPlayable card)
+        {
+            if (card == null || card[DeckProgress] == 0) return false;
+            card[DeckProgress] = 0;
+            return true;
+        }
+
+        internal static void OnHandEntry(IPlayable card, bool freshResidence)
+        {
+            if (card == null || !freshResidence || !InHand(card)) return;
+            if (!Definitions.TryGetValue(card.Card.Id, out var def)) return;
+            card[Residence] = checked(card[Residence] + 1);
+            if (ConsumeDeckProgress(card)) return;
+            ResetToPrinted(card, def);
+        }
+
+        internal static void OnDeckEntry(IPlayable card)
+        {
+            if (card == null) return;
+            if (Definitions.TryGetValue(card.Card.Id, out var def))
+            {
+                if (card[DeckProgress] != 0) card[DeckProgress] = 0;
+                if (card[Residence] != 0) card[Residence] = 0;
+                ResetToPrinted(card, def);
+                return;
+            }
+            var hp = card.Card.HandProgress;
+            if (hp?.Mode == HandProgressMode.OwnerDeaths)
+            {
+                if (card[DeckProgress] != 0) card[DeckProgress] = 0;
+                if (card[GameTag.TAG_SCRIPT_DATA_NUM_1] != hp.Initial)
+                    card[GameTag.TAG_SCRIPT_DATA_NUM_1] = hp.Initial;
+            }
+        }
+
+        internal static void CopyState(IPlayable source, IPlayable copy)
+        {
+            if (copy == null) return;
+            if (Definitions.TryGetValue(copy.Card.Id, out var def))
+            {
+                if (copy[DeckProgress] != 0) copy[DeckProgress] = 0;
+                if (copy[Residence] != 0) copy[Residence] = 0;
+                ResetToPrinted(copy, def);
+            }
+            else if (copy.Card.HandProgress?.Mode == HandProgressMode.OwnerDeaths)
+            {
+                if (copy[DeckProgress] != 0) copy[DeckProgress] = 0;
+            }
+        }
+
+        private static void ResetToPrinted(IPlayable card, Definition def)
+        {
+            if (card[AttackSum] != 0) card[AttackSum] = 0;
+            if (card[GameTag.TAG_SCRIPT_DATA_NUM_1] != def.Threshold)
+                card[GameTag.TAG_SCRIPT_DATA_NUM_1] = def.Threshold;
+            if (def.Endless)
+            {
+                int printed2 = card.Card[GameTag.TAG_SCRIPT_DATA_NUM_2] > 0 ? card.Card[GameTag.TAG_SCRIPT_DATA_NUM_2] : 6;
+                if (card[GameTag.TAG_SCRIPT_DATA_NUM_2] != printed2)
+                    card[GameTag.TAG_SCRIPT_DATA_NUM_2] = printed2;
+            }
+            else if (def.SecondStageOffset > 0)
+            {
+                int printed2 = def.Threshold + def.SecondStageOffset;
+                if (card[GameTag.TAG_SCRIPT_DATA_NUM_2] != printed2)
+                    card[GameTag.TAG_SCRIPT_DATA_NUM_2] = printed2;
+            }
+        }
 
         internal static void CaptureFriendlyDeath(Minion fallen)
         {
-            if (fallen == null || Definitions.Count == 0) return;
+            if (fallen == null) return;
             var owner = fallen.Controller;
             if (owner == null) return;
 
             bool infuseInDeck = owner.BoardZone.Interactable.Any(m =>
                 !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && m.Card.Id == "MAW_031");
 
-            var candidates = new List<int>();
-            foreach (var card in owner.HandZone)
-                if (Definitions.ContainsKey(card.Card.Id)) candidates.Add(card.Id);
+            var candidates = new List<(int EntityId, int ResidenceGen, bool FromDeck)>();
+            if (Definitions.Count > 0)
+                foreach (var card in owner.HandZone)
+                    if (Definitions.ContainsKey(card.Card.Id))
+                        candidates.Add((card.Id, card[Residence], false));
             if (infuseInDeck)
                 foreach (var card in owner.DeckZone)
-                    if (Definitions.ContainsKey(card.Card.Id)) candidates.Add(card.Id);
+                    if (Definitions.ContainsKey(card.Card.Id) || card.Card.HandProgress?.Mode == HandProgressMode.OwnerDeaths)
+                        candidates.Add((card.Id, 0, true));
 
             if (candidates.Count == 0) return;
             var game = owner.Game;
@@ -76,20 +154,45 @@ namespace SabberStoneCore.Actions
 
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (!game.IdEntityDic.TryGetValue(candidates[i], out var card)) continue;
+                var item = candidates[i];
+                if (!game.IdEntityDic.TryGetValue(item.EntityId, out var card)) continue;
                 if (card.Controller != owner) continue;
-                bool inHand = card.Zone == owner.HandZone;
-                bool inDeck = infuseInDeck && card.Zone == owner.DeckZone;
+                bool inHand = !item.FromDeck && card.Zone == owner.HandZone && card[Residence] == item.ResidenceGen;
+                bool inDeck = item.FromDeck && infuseInDeck && card.Zone == owner.DeckZone;
                 if (!inHand && !inDeck) continue;
+
+                // Deck Infuse for unified HandProgressMode.OwnerDeaths cards (e.g., NX2_005, NX2_011).
+                // Hand deaths for those cards are already handled by HandProgressRules.CaptureFriendlyDeath.
+                if (inDeck && !Definitions.ContainsKey(card.Card.Id))
+                {
+                    var hp = card.Card.HandProgress;
+                    if (hp?.Mode != HandProgressMode.OwnerDeaths) continue;
+                    int hpRemaining = card[DeckProgress] == 0 ? hp.Initial : card[GameTag.TAG_SCRIPT_DATA_NUM_1];
+                    if (hpRemaining <= 0) hpRemaining = hp.Initial;
+                    hpRemaining--;
+                    if (hpRemaining > 0)
+                    {
+                        card[DeckProgress] = 1;
+                        card[GameTag.TAG_SCRIPT_DATA_NUM_1] = hpRemaining;
+                    }
+                    else
+                    {
+                        card[DeckProgress] = 0;
+                        card[GameTag.TAG_SCRIPT_DATA_NUM_1] = 0;
+                        Upgrade(card, Cards.FromId(hp.TargetId), inHand: false, 0, null);
+                    }
+                    continue;
+                }
+
                 if (!Definitions.TryGetValue(card.Card.Id, out var def)) continue;
                 if (def.Filter != null && !def.Filter(fallen)) continue;
 
-                if (card[Initialized] == 0)
+                if (inDeck && card[DeckProgress] == 0)
+                    ResetToPrinted(card, def);
+                else if (inHand && card[Residence] == 0)
                 {
-                    card[GameTag.TAG_SCRIPT_DATA_NUM_1] = def.Threshold;
-                    if (def.Endless && card[GameTag.TAG_SCRIPT_DATA_NUM_2] < 6)
-                        card[GameTag.TAG_SCRIPT_DATA_NUM_2] = 6;
-                    card[Initialized] = 1;
+                    ResetToPrinted(card, def);
+                    card[Residence] = 1;
                 }
 
                 if (def.AttackSumEnchantId != null)
@@ -101,6 +204,7 @@ namespace SabberStoneCore.Actions
 
                 if (remaining > 0)
                 {
+                    if (inDeck) card[DeckProgress] = 1;
                     card[GameTag.TAG_SCRIPT_DATA_NUM_1] = remaining;
                     if (def.SecondStageOffset > 0)
                         card[GameTag.TAG_SCRIPT_DATA_NUM_2] = remaining + def.SecondStageOffset;
@@ -109,6 +213,7 @@ namespace SabberStoneCore.Actions
 
                 if (def.Endless)
                 {
+                    if (inDeck) card[DeckProgress] = 1;
                     card[GameTag.TAG_SCRIPT_DATA_NUM_1] = def.Threshold;
                     card[GameTag.TAG_SCRIPT_DATA_NUM_2] = Math.Max(6, card[GameTag.TAG_SCRIPT_DATA_NUM_2]) + 1;
                     continue;
@@ -116,7 +221,7 @@ namespace SabberStoneCore.Actions
 
                 int bonusAttack = card[AttackSum];
                 card[AttackSum] = 0;
-                card[Initialized] = 0;
+                card[DeckProgress] = 0;
                 card[GameTag.TAG_SCRIPT_DATA_NUM_1] = 0;
                 Upgrade(card, Cards.FromId(def.TargetId), inHand, bonusAttack, def.AttackSumEnchantId);
             }
@@ -143,11 +248,15 @@ namespace SabberStoneCore.Actions
             foreach (var e in attachments.Where(e => result.AppliedEnchantments?.Contains(e) == true))
                 e.RebindCardStateTarget(result);
 
+            result[DeckProgress] = 0;
+            result[AttackSum] = 0;
             result[GameTag.TAG_SCRIPT_DATA_NUM_1] = target[GameTag.TAG_SCRIPT_DATA_NUM_1];
             if (target[GameTag.TAG_SCRIPT_DATA_NUM_2] != 0)
                 result[GameTag.TAG_SCRIPT_DATA_NUM_2] = target[GameTag.TAG_SCRIPT_DATA_NUM_2];
-            if (Definitions.ContainsKey(target.Id))
-                result[Initialized] = 1;
+            if (inHand && Definitions.ContainsKey(target.Id))
+                result[Residence] = checked(result[Residence] + 1);
+            else if (!inHand)
+                result[Residence] = 0;
 
             if (target.Type == CardType.MINION && result is Minion minion)
             {
@@ -169,25 +278,19 @@ namespace SabberStoneCore.Actions
                     }
                 }
             }
-            else if (target.Type == CardType.WEAPON && result is Weapon weapon)
-            {
-                result.NativeTags.Remove(GameTag.ATK);
-                result.NativeTags.Remove(GameTag.DURABILITY);
-                weapon.AttackDamage = target.ATK;
-                weapon.Durability = target[GameTag.DURABILITY];
-            }
 
-            if (attackSumEnchantId != null && bonusAttack > 0)
-            {
-                Generic.AddEnchantmentBlock(owner.Game, Cards.FromId(attackSumEnchantId), result, result, bonusAttack, bonusAttack);
-            }
+            if (bonusAttack > 0 && !string.IsNullOrEmpty(attackSumEnchantId))
+                Generic.AddEnchantmentBlock(owner.Game, Cards.FromId(attackSumEnchantId), result, result,
+                    num1: bonusAttack, num2: bonusAttack);
 
             if (inHand && owner.Game.History && owner.Game.PowerHistory?.Enabled == true)
             {
-                var change = owner.Game.PowerHistory.Last.OfType<PowerHistoryChangeEntity>().LastOrDefault(e => e.Entity.Id == result.Id);
+                var change = owner.Game.PowerHistory.Last.OfType<PowerHistoryChangeEntity>()
+                    .LastOrDefault(e => e.Entity.Id == result.Id);
                 if (change != null)
                 {
-                    foreach (var tag in old.Tags.Keys.Union(target.Tags.Keys)) change.Entity.Tags[tag] = target[tag];
+                    foreach (var tag in old.Tags.Keys.Union(target.Tags.Keys))
+                        change.Entity.Tags[tag] = target[tag];
                     change.Entity.Tags[GameTag.TAG_SCRIPT_DATA_NUM_1] = result[GameTag.TAG_SCRIPT_DATA_NUM_1];
                     if (result[GameTag.TAG_SCRIPT_DATA_NUM_2] != 0)
                         change.Entity.Tags[GameTag.TAG_SCRIPT_DATA_NUM_2] = result[GameTag.TAG_SCRIPT_DATA_NUM_2];

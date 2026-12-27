@@ -169,7 +169,8 @@ namespace SabberStoneCore.Actions
 						break;
 				}
 
-                if (miniaturizeForms.Count > 0 && game.State != State.COMPLETE)
+                if (miniaturizeForms.Count > 0 && game.State != State.COMPLETE
+                    && !(source is Minion counteredMinion && SecretRules.IsCounteredMinion(counteredMinion)))
                 {
                     // If a Battlecry Discover is pending, defer granting Mini/Giant until ResumeDecisionPlay
                     // so the Mini/Giant does not take the hand slot needed by the Discover pick.
@@ -193,6 +194,7 @@ namespace SabberStoneCore.Actions
 
         private static void FinishCardPlay(Controller c, IPlayable source, bool echo)
         {
+            if (source is Minion m) SecretRules.ClearCounteredMinion(m);
             PayloadRules.FinishPlay(c, source);
             OutcastRules.EndPrimary(source);
             StayInHandRules.Finish(source);
@@ -440,6 +442,23 @@ namespace SabberStoneCore.Actions
 						 $"{(zonePosition > -1 ? "position " + zonePosition : "")}.");
 
 				c.NumMinionsPlayedThisTurn++;
+                if (SecretRules.TryCounterMinion(c, game, minion, zonePosition))
+                {
+                    using (game.Resolution.Enter(ResolutionKind.OnPlay))
+                    {
+                        game.TaskQueue.StartEvent();
+                        OnPlayTrigger.Invoke(game, minion);
+                    }
+                    OutcastRules.Clear(minion);
+                    if (minion.Controller != c)
+                    {
+                        minion.Controller = c;
+                        minion[GameTag.CONTROLLER] = c.PlayerId;
+                    }
+                    c.SetasideZone.Add(minion);
+                    game.DeathProcessingAndAuraUpdate();
+                    return true;
+                }
                 if (playedFromHand)
                 {
                     // Fresh Soldiers use printed tier. Realized Soldiers recover the tier Cost cleared on hand exit.
@@ -479,10 +498,16 @@ namespace SabberStoneCore.Actions
 
                 if (SecretRules.IsCounteredMinion(minion))
                 {
-                    SecretRules.ClearCounteredMinion(minion);
                     OutcastRules.Clear(minion);
-                    if (minion.Zone == c.BoardZone) c.BoardZone.Remove(minion);
+                    var actualOwner = minion.Controller;
+                    if (minion.Zone == actualOwner.BoardZone) actualOwner.BoardZone.Remove(minion);
+                    if (minion.Controller != c)
+                    {
+                        minion.Controller = c;
+                        minion[GameTag.CONTROLLER] = c.PlayerId;
+                    }
                     c.SetasideZone.Add(minion);
+                    game.DeathProcessingAndAuraUpdate();
                     return true;
                 }
 
