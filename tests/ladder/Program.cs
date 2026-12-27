@@ -775,18 +775,25 @@ try
             SeedClassicStarter(wildUiPath);
             using (var wildStore = new LocalProfile(wildUiPath))
             {
+                var neutralPairs = new[] {
+                    "CS2_179", "CS2_182", "CS2_200", "CS2_222", "CS2_120", "CS2_171", "CS2_172",
+                    "CS2_173", "EX1_015", "EX1_019", "EX1_096", "EX1_066", "EX1_007", "EX1_556"
+                }.SelectMany(id => new[] { id, id }).ToArray(); // 28 cards
                 wildStore.CommitChange(next =>
                 {
-                    foreach (string id in new[] { "VAC_424", "VAC_558", "WORK_063", "VAC_507", "CS2_093", "CS2_108" })
+                    foreach (var grp in neutralPairs.Concat(new[] { "VAC_424", "VAC_558", "WORK_063", "VAC_507", "CS2_093", "CS2_108" })
+                        .GroupBy(id => id, StringComparer.Ordinal))
                     {
-                        var row = next.Collection.SingleOrDefault(c => c.Id == id);
-                        if (row == null) next.Collection.Add(new LocalCardCount { Id = id, Count = 1, Acquired = 1 });
-                        else { row.Count = Math.Max(row.Count, 1); row.Acquired = Math.Max(row.Acquired, 1); }
+                        var row = next.Collection.SingleOrDefault(c => c.Id == grp.Key);
+                        int need = Math.Min(grp.Count(), LocalEconomy.PlayableCap(SabberStoneCore.Model.Cards.FromId(grp.Key)));
+                        if (row == null) next.Collection.Add(new LocalCardCount { Id = grp.Key, Count = need, Acquired = need });
+                        else { row.Count = Math.Max(row.Count, need); row.Acquired = Math.Max(row.Acquired, need); }
                     }
                     return true;
                 });
                 var wildDraft = wildStore.CreateDraft("Raylla Wild", "HERO_08", LocalProfile.WildFormat);
-                wildStore.SaveDraft(wildDraft.Id, "Raylla Wild", "HERO_08", new[] { "VAC_424" }, wildDraft.SortOrder, format: LocalProfile.WildFormat);
+                var wild29 = new[] { "VAC_424" }.Concat(neutralPairs).ToArray();
+                wildStore.SaveDraft(wildDraft.Id, "Raylla Wild", "HERO_08", wild29, wildDraft.SortOrder, format: LocalProfile.WildFormat);
 
                 var wildUi = new LocalCollectionUI(wildStore);
                 var visitedPaladin1905 = SabberStoneCore.Model.Cards.FromId("VAC_558");
@@ -809,6 +816,30 @@ try
                     "Wild draft parameterless CatalogCards() excludes additional Tourists");
                 Check(!wildCatalogIds.Contains("CS2_093") && !wildCatalogIds.Contains("CS2_108"),
                     "Wild draft parameterless CatalogCards() excludes non-1905 visited-class and unrelated class cards");
+
+                // Loading a Standard loaner switches catalog/CanAdd to Standard; ResetDraft restores Wild format, catalog, and CanAdd.
+                wildUi.LoadLoaner(0);
+                var afterLoanerIds = wildUi.CatalogCards().Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+                Check(!afterLoanerIds.Contains("VAC_424") && !afterLoanerIds.Contains("VAC_558") && !wildUi.CanAdd(visitedPaladin1905, 0),
+                    "LoadLoaner switches draft catalog and CanAdd to Standard");
+                wildUi.ResetDraft();
+                var afterResetIds = wildUi.CatalogCards().Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+                Check(afterResetIds.Contains("VAC_424") && afterResetIds.Contains("VAC_558")
+                    && !afterResetIds.Contains("WORK_063") && !afterResetIds.Contains("VAC_507")
+                    && wildUi.CanAdd(visitedPaladin1905, 0) && !wildUi.CanAdd(secondMageTourist, 0),
+                    "ResetDraft restores Wild format so CatalogCards() and CanAdd() return to Wild Tourist rules");
+
+                // Complete 30-card Wild Tourist deck resolves cleanly through SelectCustom() + ResolveSelectedDeck().
+                var wild30 = new[] { "VAC_424", "VAC_558" }.Concat(neutralPairs).ToArray();
+                wildStore.SaveDraft(wildDraft.Id, "Raylla Wild", "HERO_08", wild30, wildDraft.SortOrder, format: LocalProfile.WildFormat);
+                wildUi.ResetDraft();
+                Check(wildUi.DraftValid && wildUi.DraftCount == 30, "complete 30-card Wild Tourist draft validates in LocalCollectionUI");
+                wildUi.SelectCustom();
+                var resolvedWild = wildUi.ResolveSelectedDeck();
+                Check(resolvedWild.IsWild && resolvedWild.Hero == "HERO_08"
+                    && resolvedWild.CardIds.Contains("VAC_424") && resolvedWild.CardIds.Contains("VAC_558")
+                    && resolvedWild.Build().Count == 30,
+                    "ResolveSelectedDeck() resolves saved Wild Tourist deck via PlayableDeck");
             }
         }
     }

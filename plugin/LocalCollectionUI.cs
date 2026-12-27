@@ -70,7 +70,7 @@ internal sealed class LocalCollectionUI
         if (!long.TryParse(selectedDeck.Substring("custom:".Length), NumberStyles.None, CultureInfo.InvariantCulture, out long id))
             throw new InvalidOperationException("Personal deck identity is invalid.");
         LocalCustomDeck saved = profile.GetDraft(id) ?? throw new InvalidOperationException("Personal deck no longer exists.");
-        return LocalDecks.Custom(saved.Name, saved.Hero, saved.Cards).WithSideboards(saved.Sideboards, true);
+        return LocalProfile.PlayableDeck(saved.Name, saved.Hero, saved.Cards, saved.Sideboards, saved.Format);
     }
 
     internal int PageFor(string screen) => screen == "Collection" ? collectionPage : screen == "DeckBuilder" ? catalogPage : 0;
@@ -369,6 +369,7 @@ internal sealed class LocalCollectionUI
         {
             draftName = saved.Name;
             draftHero = saved.Hero;
+            draftFormat = saved.Format ?? LocalProfile.StandardFormat;
             draftCards.Clear();
             draftCards.AddRange(saved.Cards);
         }
