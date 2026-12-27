@@ -475,13 +475,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             R(r, 72481, "TSC_209", card => Power(card, new CustomTask((g, c, s, t, k) =>
             {
                 var targets = AllMinions(c).ToArray();
-                var ids = new HashSet<string>(targets.Select(m => m.Card.Id), StringComparer.Ordinal);
+                var ids = new HashSet<int>(targets.Select(m => m.Card.Identity));
                 foreach (var m in targets) m.Destroy();
                 foreach (var pl in new[] { c, c.Opponent })
                 {
-                    foreach (var p in pl.HandZone.Where(x => ids.Contains(x.Card.Id)).ToArray())
+                    foreach (var p in pl.HandZone.Where(x => ids.Contains(x.Card.Identity)).ToArray())
                         Generic.DiscardBlock(pl, p);
-                    foreach (var p in pl.DeckZone.Where(x => ids.Contains(x.Card.Id)).ToArray())
+                    foreach (var p in pl.DeckZone.Where(x => ids.Contains(x.Card.Identity)).ToArray())
                     {
                         pl.DeckZone.Remove(p);
                         pl.GraveyardZone.Add(p);

@@ -256,8 +256,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             string next = IsSchoolSpell(sp, SpellSchool.ARCANE) ? "TID_709t"
                                 : IsSchoolSpell(sp, SpellSchool.FIRE) ? "TID_709t2"
                                 : IsSchoolSpell(sp, SpellSchool.FROST) ? "TID_709t3" : null;
-                            if (next == null || next == me.Card.Id) return;
-                            Generic.ChangeEntityBlock(c, me, Cards.FromId(next), true);
+                            var nextCard = next == null ? null : Cards.FromId(next);
+                            if (nextCard == null || me.Card.IsSameCardAs(nextCard)) return;
+                            Generic.ChangeEntityBlock(c, me, nextCard, true);
                         })
                     }
                 };
