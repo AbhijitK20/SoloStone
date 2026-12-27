@@ -1565,6 +1565,72 @@ public static class LocalDecks
 #endif
     }
 
+    internal static bool TryGetCard(string id, out EngineCard card)
+    {
+        card = null;
+        if (string.IsNullOrEmpty(id)) return false;
+        try { card = Cards.FromId(id); return card != null; }
+        catch (KeyNotFoundException) { return false; }
+    }
+
+    internal static int CountNativeTourists(IEnumerable<string> ids)
+    {
+        if (ids == null) return 0;
+        int count = 0;
+        foreach (string id in ids)
+            if (TryGetCard(id, out var card) && IsTourist(card)) count++;
+        return count;
+    }
+
+    internal static SabberStoneCore.Enums.CardClass ResolveActiveTourist(IEnumerable<string> ids,
+        SabberStoneCore.Enums.CardClass heroClass, out int touristCount)
+    {
+        touristCount = 0;
+        if (ids == null) return SabberStoneCore.Enums.CardClass.INVALID;
+        var visited = SabberStoneCore.Enums.CardClass.INVALID;
+        foreach (string id in ids)
+        {
+            if (!TryGetCard(id, out var card) || !IsTourist(card)) continue;
+            touristCount++;
+            if (visited == SabberStoneCore.Enums.CardClass.INVALID && IsAllowedInDeck(card, heroClass))
+                visited = TouristClass(card);
+        }
+        return visited;
+    }
+
+    internal static bool AllowsNativeCollectionCard(string hero, IEnumerable<string> deckCardIds, string cardId,
+        int nativeCardSet, IEnumerable<int> nativeCardClasses, int nativeTouristTag, bool allowOffClassTouristForFilter)
+    {
+        if (string.IsNullOrEmpty(hero) || !PlayerHeroes.Contains(hero)) return true;
+        var heroClass = HeroClass(hero);
+        var touristClass = ResolveActiveTourist(deckCardIds, heroClass, out _);
+        if (TryGetCard(cardId, out var card))
+        {
+            if (IsAllowedInDeck(card, heroClass)) return true;
+            if (touristClass == SabberStoneCore.Enums.CardClass.INVALID || touristClass == SabberStoneCore.Enums.CardClass.NEUTRAL)
+                return false;
+            if ((int)card.Set != 1905) return false;
+            if (!allowOffClassTouristForFilter && IsTourist(card)) return false;
+            return (card.Class != SabberStoneCore.Enums.CardClass.NEUTRAL || card[(SabberStoneCore.Enums.GameTag)476] != 0 || card.MultiClassGroup != 0)
+                && IsAllowedInDeck(card, touristClass);
+        }
+        if (nativeCardClasses == null) return true;
+        bool matchesTourist = false;
+        foreach (int cls in nativeCardClasses)
+        {
+            if (cls == (int)SabberStoneCore.Enums.CardClass.NEUTRAL || cls == (int)heroClass) return true;
+            if (touristClass != SabberStoneCore.Enums.CardClass.INVALID && cls == (int)touristClass) matchesTourist = true;
+        }
+        if (!matchesTourist || nativeCardSet != 1905) return false;
+        return allowOffClassTouristForFilter || nativeTouristTag <= 0;
+    }
+
+    internal static bool ExceedsNativeTouristLimit(IEnumerable<string> deckCardIds, string candidateCardId, int candidateTouristTag)
+    {
+        bool isTourist = candidateTouristTag > 0 || (TryGetCard(candidateCardId, out var card) && IsTourist(card));
+        return isTourist && CountNativeTourists(deckCardIds) >= 1;
+    }
+
     internal static SabberStoneCore.Enums.CardClass TouristClass(IEnumerable<string> ids, SabberStoneCore.Enums.CardClass heroClass)
     {
         if (ids == null) return SabberStoneCore.Enums.CardClass.INVALID;

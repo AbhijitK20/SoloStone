@@ -14,6 +14,8 @@ internal static partial class NativeUIProbe
     {
         // No contraband ownership prefix: retail CanCardBeAddedAsOwned owns sideboard cards only through the collection.
         InitializeSideboardSubset(harmony);
+        NativeTouristDeckRules.Initialize(harmony, () => active, id => Profile?.GetDraft(id) != null,
+            message => log?.LogInfo(message), message => log?.LogWarning(message));
         InitializeWildFormat(harmony);
         harmony.Patch(AccessTools.Method(typeof(CollectionManagerDisplay), "UpdateSetFilters",
                 new[] { typeof(FormatType), typeof(bool), typeof(bool), typeof(bool) }),
@@ -40,11 +42,17 @@ internal static partial class NativeUIProbe
     private static bool EnforcePersonalCopyLimit(CollectionDeck __instance, EntityDef __0, ref bool __result)
     {
         if (!active || __instance is SideboardDeck || !NativeUIProjection.IsPersonalId(__instance.ID)
-            || Profile.GetDraft(__instance.ID) == null) return true;
+            || Profile?.GetDraft(__instance.ID) == null) return true;
         string id = __0?.GetCardId();
-        if (id == null || !NativeUIProjection.DeckCopyLimitReached(__instance.GetCardsWithCardID(), id)) return true;
-        __result = false;
-        return false;
+        if (id == null) return true;
+        if (NativeUIProjection.DeckCopyLimitReached(__instance.GetCardsWithCardID(), id)
+            || !NativeTouristDeckRules.CardAllowedByClassRule(__0, __instance, allowOffClassTouristForFilter: false)
+            || NativeTouristDeckRules.ExceedsTouristLimit(__0, __instance))
+        {
+            __result = false;
+            return false;
+        }
+        return true;
     }
 
     internal static void RefreshCoreProgression(string bonusCardId = null)

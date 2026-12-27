@@ -76,6 +76,7 @@ site ClientBridge.RetryBoardLoad | Enumerate | PrefabInstanceLoadTracker.(member
 site CopyTransportBridge.Begin | Property | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client)
 
 # FairBotState..cctor
+site FairBotState..cctor | Field | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client)
 site FairBotState..cctor | Method | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client)
 
 # FireFxScene.Read
