@@ -602,6 +602,11 @@ namespace SabberStoneCore.Auras
 			Remove();
 		}
 
+		internal void ApplyImmediately(IPlayable entity)
+		{
+			if (On) Apply(entity);
+		}
+
 		internal void DeApply(IPlayable entity)
 		{
 			if (!AppliedEntityIdCollection.Remove(entity.Id))

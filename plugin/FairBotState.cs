@@ -1075,10 +1075,15 @@ public sealed class FairBotState
                 if (held.Card.Id != "DMF_518") continue;
                 var price = chooser.HandZone[i].Cost;
                 held.OngoingEffect?.Remove();
-                new SabberStoneCore.Auras.AdaptiveCostEffect(_ => 0).Activate((Playable)held);
-                int discount = Math.Max(0, held.Cost - price);
-                held.OngoingEffect.Remove();
-                new SabberStoneCore.Auras.AdaptiveCostEffect(_ => discount).Activate((Playable)held);
+                int rootDiscount = Math.Max(0, held.Cost - price);
+                int baselineNonOriginal = copyChooser.DeckZone.Count(x =>
+                    !copy.HistoryFacts.Query.StartedInDeck(x.Id, copyChooser.Id));
+                new SabberStoneCore.Auras.AdaptiveCostEffect(p =>
+                {
+                    int currentNonOriginal = p.Controller.DeckZone.Count(x =>
+                        !p.Game.HistoryFacts.Query.StartedInDeck(x.Id, p.Controller.Id));
+                    return Math.Max(0, rootDiscount + (currentNonOriginal - baselineNonOriginal));
+                }).Activate((Playable)held);
             }
         // Masking removed the holder's attachments; restore only the public minions, after every id is final.
         if (publicHand != null)

@@ -51,7 +51,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Generic.AddHandPhase(c, copy);
             }), configure: MinionTarget);
             Register(61132, "DMF_226", configure: card => card.Power = new Power
-                { Aura = new AdaptiveCostEffect(p => p.Controller.Hero.AttackDamage >= 6 ? p.Card.Cost - 1 : 0) });
+            {
+                Aura = new AdaptiveCostEffect(_ => 1, EffectOperator.SET,
+                    new SelfCondition(p => p.Controller.Hero.AttackDamage >= 6))
+            });
             Register(61133, "DMF_227", EffectContext.Task(ctx => ctx.PlayedFromEdge ?
                 ctx.RunLegacy(new DamageTask(1, EntityType.ENEMIES)) : TaskState.COMPLETE));
             Register(61135, "DMF_229", new CustomTask((g, c, s, t, stack) =>

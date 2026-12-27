@@ -33,6 +33,7 @@ internal static class DarkmoonFaireProof
         Races();
         Interactions();
         CorruptedPlays();
+        ReviewRegressions();
         for (int seed = 1; seed <= 3; seed++)
         {
             var g = NewGame(CardClass.WARLOCK, seed);
@@ -694,6 +695,435 @@ internal static class DarkmoonFaireProof
             var pit = NewGame(CardClass.SHAMAN);
             Play(pit, AddToHand(pit.Player1, upgraded ? "DMF_703t" : "DMF_703"));
             Check(pit.Player1.BoardZone.Count == (upgraded ? 3 : 2), "Pit Master bodies");
+        }
+    }
+
+    private static void ReviewRegressions()
+    {
+        // Corrupt excludes active SET auras (Crystal Core), preserves local buffs, and handles disabled PowerHistory.
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            Generic.AddEnchantmentBlock(g, Cards.FromId("UNG_067t1e"), p.Hero, p);
+            var sweet = (Minion)AddToHand(p, "DMF_517");
+            var felsteel = (Minion)AddToHand(p, "DMF_248");
+            var growth = (Minion)AddToHand(p, "DMF_124");
+            g.DeathProcessingAndAuraUpdate();
+            Play(g, AddToHand(p, "CS2_182"));
+            var sweetUp = (Minion)p.HandZone.Single(x => x.Id == sweet.Id);
+            Check(sweetUp.Card.Id == "DMF_517a" && sweetUp.AttackDamage == 5 && sweetUp.BaseHealth == 5
+                && sweetUp._modifiedATK == 0 && sweetUp._modifiedHealth == 0,
+                "Corrupting Sweet Tooth under Crystal Core does not bake aura or base stats");
+            var felUp = (Weapon)p.HandZone.Single(x => x.Id == felsteel.Id);
+            Check(felUp.Card.Id == "DMF_248t" && felUp.AttackDamage == 4 && felUp.Durability == 3
+                && (felUp.AppliedEnchantments == null || felUp.AppliedEnchantments.All(e => e.Card.Id != "UNG_067t1e2")),
+                "Corrupting Felsteel under Crystal Core yields 4/3 weapon without minion-only aura actor");
+            var growthUp = (Minion)p.HandZone.Single(x => x.Id == growth.Id);
+            Check(growthUp.Card.Id == "DMF_124t" && growthUp._modifiedATK == 0 && growthUp._modifiedHealth == 0
+                && growthUp.AttackDamage == 5 && growthUp.BaseHealth == 5,
+                "First Corrupt of Horrendous Growth under Crystal Core keeps local delta 0 (5/5)");
+            p.UsedMana = 0;
+            Play(g, AddToHand(p, "CS2_182"));
+            g.DeathProcessingAndAuraUpdate();
+            Check(growthUp._modifiedATK == 1 && growthUp._modifiedHealth == 1
+                && growthUp.AttackDamage == 6 && growthUp.BaseHealth == 6,
+                "Repeat Corrupt of Horrendous Growth under Crystal Core keeps +1/+1 delta (6/6)");
+
+            // Costumed Entertainer (+2/+2) on Sweet Tooth under Crystal Core survives Corrupt and AuraUpdate.
+            var gce = NewGame(CardClass.ROGUE);
+            var pce = gce.Player1;
+            Generic.AddEnchantmentBlock(gce, Cards.FromId("UNG_067t1e"), pce.Hero, pce);
+            var sweetCe = (Minion)AddToHand(pce, "DMF_517");
+            gce.DeathProcessingAndAuraUpdate();
+            Play(gce, AddToHand(pce, "DMF_189")); // Costumed Entertainer: give random hand minion +2/+2.
+            Check(sweetCe.AttackDamage == 7 && sweetCe.BaseHealth == 7,
+                "Costumed Entertainer buffs Sweet Tooth to 7/7 under Crystal Core");
+            pce.UsedMana = 0;
+            Play(gce, AddToHand(pce, "CS2_182"));
+            gce.DeathProcessingAndAuraUpdate();
+            var sweetCeUp = (Minion)pce.HandZone.Single(x => x.Id == sweetCe.Id);
+            Check(sweetCeUp.Card.Id == "DMF_517a" && sweetCeUp._modifiedATK == 2 && sweetCeUp._modifiedHealth == 2
+                && sweetCeUp.AttackDamage == 7 && sweetCeUp.BaseHealth == 7,
+                "Corrupting Costumed Entertainer-buffed Sweet Tooth under Crystal Core stays 7/7");
+
+            // Hand-buffed Felsteel (+2/+2) without Crystal Core preserves buff + attachments on the weapon.
+            var gw = NewGame(CardClass.DEMONHUNTER);
+            var pw = gw.Player1;
+            var buffed = (Minion)AddToHand(pw, "DMF_248");
+            Generic.AddEnchantmentBlock(gw, Cards.FromId("DMF_524e"), pw.Hero, buffed);
+            Generic.AddEnchantmentBlock(gw, Cards.FromId("DMF_524e"), pw.Hero, buffed);
+            Play(gw, AddToHand(pw, "CS2_182"));
+            var w = (Weapon)pw.HandZone.Single(x => x.Id == buffed.Id);
+            Check(w.Card.Id == "DMF_248t" && w.AttackDamage == 6 && w.Durability == 5
+                && w.AppliedEnchantments.Count(e => e.Card.Id == "DMF_524e") == 2,
+                "Hand-buffed Felsteel carries +2/+2 and surviving enchantments onto weapon");
+
+            var gc = NewGame(CardClass.DEMONHUNTER, history: true);
+            var pc = gc.Player1;
+            var held = AddToHand(pc, "DMF_248");
+            foreach (var (label, clone) in new[] { ("CloneExact", gc.CloneExact()), ("CloneForSimulation", gc.CloneForSimulation(42)) })
+            {
+                var cp = clone.Player1;
+                cp.UsedMana = 0;
+                Play(clone, AddToHand(cp, "CS2_182"));
+                var upgraded = cp.HandZone.Single(x => x.Id == held.Id);
+                Check(upgraded is Weapon && upgraded.Card.Id == "DMF_248t",
+                    $"Corrupt succeeds in {label} with disabled PowerHistory");
+            }
+        }
+
+        // Yogg's wheel succeeds when History is disabled.
+        {
+            var g = NewGame(CardClass.MAGE, seed: 2, history: false);
+            var p = g.Player1;
+            for (int i = 0; i < 10; i++)
+            {
+                p.UsedMana = 0;
+                Play(g, AddToHand(p, "DMF_254t4"));
+            }
+            p.UsedMana = 0;
+            Play(g, AddToHand(p, "DMF_004"));
+            Check(g.IdEntityDic.Values.OfType<Spell>().Any(x => x.Card.Id.StartsWith("DMF_004t")),
+                "Yogg's wheel resolves cleanly when History is disabled");
+        }
+
+        // Malevolent Strike (DMF_518) preserves nonzero deck-origin discount + Prep + Loatheb across AuraUpdate and CloneExact.
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            var o = g.Player2;
+            var strike = AddToHand(p, "DMF_518");
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            g.DeathProcessingAndAuraUpdate();
+            int baseDiscounted = strike.Cost;
+            Check(baseDiscounted == 3, $"Malevolent Strike has nonzero deck-origin discount (expected 3, got {baseDiscounted})");
+
+            var maskedBase = FairBotState.Create(g, p.PlayerId, 83, DeckStyle.Control);
+            var maskedBaseStrike = maskedBase.FingerprintGame.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            maskedBase.FingerprintGame.AuraUpdate();
+            Check(maskedBaseStrike.Cost == baseDiscounted, "Malevolent Strike preserves deck-origin discount after AuraUpdate");
+            var clonedBase = maskedBase.FingerprintGame.CloneExact();
+            var clonedBaseStrike = clonedBase.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            clonedBase.AuraUpdate();
+            Check(clonedBaseStrike.Cost == baseDiscounted, "Malevolent Strike preserves deck-origin discount after CloneExact + AuraUpdate");
+
+            Play(g, AddToHand(p, "EX1_145"));
+            g.DeathProcessingAndAuraUpdate();
+            int preppedDiscounted = strike.Cost;
+            Check(preppedDiscounted == 1, $"Malevolent Strike + Preparation costs 1 (got {preppedDiscounted})");
+            var maskedPrep = FairBotState.Create(g, p.PlayerId, 85, DeckStyle.Control);
+            var maskedPrepStrike = maskedPrep.FingerprintGame.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            maskedPrep.FingerprintGame.AuraUpdate();
+            Check(maskedPrepStrike.Cost == preppedDiscounted, "Malevolent Strike + Preparation survives FairBotState + AuraUpdate");
+            var clonedPrep = maskedPrep.FingerprintGame.CloneExact();
+            var clonedPrepStrike = clonedPrep.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            clonedPrep.AuraUpdate();
+            Check(clonedPrepStrike.Cost == preppedDiscounted, "Malevolent Strike + Preparation survives CloneExact + AuraUpdate");
+
+            Core2026Proof.End(g);
+            Play(g, AddToHand(o, "FP1_030"));
+            Core2026Proof.End(g);
+            g.DeathProcessingAndAuraUpdate();
+            int loathebCost = strike.Cost;
+            int nonOriginInDeck = p.DeckZone.Count(x => !g.HistoryFacts.Query.StartedInDeck(x.Id, p.Id));
+            Check(nonOriginInDeck >= 1 && loathebCost == 5 - nonOriginInDeck + 5,
+                $"Malevolent Strike + deck-origin discount ({nonOriginInDeck}) + Loatheb costs {5 - nonOriginInDeck + 5} (got {loathebCost})");
+            var maskedLoatheb = FairBotState.Create(g, p.PlayerId, 87, DeckStyle.Control);
+            var maskedLoathebStrike = maskedLoatheb.FingerprintGame.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            maskedLoatheb.FingerprintGame.AuraUpdate();
+            Check(maskedLoathebStrike.Cost == loathebCost, "Malevolent Strike + Loatheb survives FairBotState + AuraUpdate");
+            var clonedLoatheb = maskedLoatheb.FingerprintGame.CloneExact();
+            var clonedLoathebStrike = clonedLoatheb.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            clonedLoatheb.AuraUpdate();
+            Check(clonedLoathebStrike.Cost == loathebCost, "Malevolent Strike + Loatheb survives CloneExact + AuraUpdate");
+        }
+
+        // Rigged Faire Game (DMF_107) still remembers hero damage after hero replacement on the same turn.
+        {
+            var g = NewGame(CardClass.MAGE);
+            var p = g.Player1;
+            var o = g.Player2;
+            Play(g, AddToHand(p, "DMF_107"));
+            Core2026Proof.End(g);
+            o.UsedMana = 0;
+            Play(g, AddToHand(o, "CS2_024"), p.Hero);
+            new SabberStoneCore.Tasks.SimpleTasks.ReplaceHeroTask("BRM_027h", "BRM_027p", removeSource: false)
+                .Process(g, p, o.Hero, null, new SabberStoneCore.Model.TaskStack());
+            int handBefore = p.HandZone.Count;
+            Core2026Proof.End(g);
+            Check(p.SecretZone.Count == 1 && p.HandZone.Count == handBefore + 1,
+                "Rigged Faire Game does not trigger after hero replacement following same-turn damage");
+        }
+
+        // Mystery Winner (DMF_122) discovers a Secret to hand and does NOT exclude already-active Secrets.
+        {
+            bool sawActiveSecret = false;
+            var activeIds = new[] { "EX1_610", "EX1_611", "EX1_554", "EX1_533", "EX1_609" };
+            for (int seed = 1; seed <= 40 && !sawActiveSecret; seed++)
+            {
+                var g = NewGame(CardClass.HUNTER, seed);
+                var p = g.Player1;
+                foreach (var secretId in activeIds)
+                    Entity.FromCard(p, Cards.FromId(secretId), zone: p.SecretZone);
+                Play(g, AddToHand(p, "DMF_122"));
+                if (p.Choice != null && p.Choice.Choices.Any(id => activeIds.Contains(g.IdEntityDic[id].Card.Id)))
+                    sawActiveSecret = true;
+            }
+            Check(sawActiveSecret, "Mystery Winner can Discover already-active Secrets to hand");
+        }
+
+        // BoardRotationRules clears Rush tracking on full-board rotation and avoids duplicate RushMinions entries.
+        {
+            var g = NewGame(CardClass.WARRIOR);
+            var p = g.Player1;
+            var o = g.Player2;
+            for (int i = 0; i < 7; i++)
+            {
+                var filler = Summon(o, "CS2_182");
+                filler[GameTag.DORMANT] = 1;
+            }
+            var rush = Summon(p, "CS2_182");
+            rush.IsRush = true;
+            rush.IsExhausted = false;
+            rush.AttackableByRush = true;
+            g.RushMinions.Add(rush.Id);
+            g.RushMinions.Add(rush.Id);
+            BoardRotationRules.SwitchSides(new System.Collections.Generic.List<(Minion, int)> { (rush, 0) }, p.Hero);
+            Check(rush.Zone == o.GraveyardZone && !rush.AttackableByRush && !g.RushMinions.Contains(rush.Id),
+                "Rotating Rush minion into a full board clears AttackableByRush and all RushMinions entries");
+
+            var gd = NewGame(CardClass.WARRIOR);
+            var pd = gd.Player1;
+            var od = gd.Player2;
+            var r2 = Summon(od, "CS2_182");
+            r2.IsRush = true;
+            gd.RushMinions.Add(r2.Id);
+            gd.RushMinions.Add(r2.Id);
+            BoardRotationRules.SwitchSides(new System.Collections.Generic.List<(Minion, int)> { (r2, 0) }, pd.Hero);
+            Check(gd.RushMinions.Count(id => id == r2.Id) == 1,
+                "Rotating Rush minion to active player keeps a single RushMinions entry");
+        }
+
+        // Sayge (DMF_109) uses CombatRules.SecretTriggeredCount even if the graveyard changed.
+        {
+            var g = NewGame(CardClass.MAGE);
+            var p = g.Player1;
+            var o = g.Player2;
+            Play(g, AddToHand(p, "EX1_287"));
+            Play(g, AddToHand(p, "EX1_294"));
+            Core2026Proof.End(g);
+            o.UsedMana = 0;
+            Play(g, AddToHand(o, "CS2_029"), p.Hero);
+            o.UsedMana = 0;
+            Play(g, AddToHand(o, "CS2_182"));
+            Core2026Proof.End(g);
+            Check(p[CombatRules.SecretTriggeredCount] == 2, "Two triggered Secrets recorded on SecretTriggeredCount");
+            foreach (var secret in p.GraveyardZone.Where(x => x.Card.IsSecret).ToArray())
+                p.GraveyardZone.Remove(secret);
+            int handBefore = p.HandZone.Count;
+            Play(g, AddToHand(p, "DMF_109"));
+            Check(p.HandZone.Count == handBefore + 3,
+                $"Sayge draws using SecretTriggeredCount even if graveyard changed (expected +3, got +{p.HandZone.Count - handBefore})");
+        }
+
+        // Devouring Hunger (DMF_004t5) clamps large sums without OverflowException.
+        {
+            var g = NewGame(CardClass.MAGE, history: true);
+            var p = g.Player1;
+            var yogg = Summon(p, "DMF_004");
+            var big1 = Summon(g.Player2, "CS2_182");
+            var big2 = Summon(g.Player2, "CS2_182");
+            big1.AttackDamage = 1_500_000_000; big1.BaseHealth = 1_500_000_000;
+            big2.AttackDamage = 1_500_000_000; big2.BaseHealth = 1_500_000_000;
+            var hunger = (Spell)Entity.FromCard(p, Cards.FromId("DMF_004t5"), new EntityData
+            {
+                [GameTag.CREATOR] = yogg.Id, [GameTag.DISPLAYED_CREATOR] = yogg.Id
+            });
+            Generic.CastAutomaticSpell(p, g, hunger, null, 0);
+            Check(big1.IsDead && big2.IsDead && yogg.AttackDamage > 0 && yogg.BaseHealth > 0,
+                "Devouring Hunger clamps large minion stat sums without throwing OverflowException");
+        }
+
+        // Codex round-2 #1: Rinling's Rifle (DMF_088) queues via AfterAttackRules (final durability + forced hero attack).
+        {
+            var g = NewGame(CardClass.HUNTER, seed: 5);
+            var p = g.Player1;
+            var rifle = (Weapon)AddToHand(p, "DMF_088");
+            Play(g, rifle);
+            rifle.Durability = 1;
+            Check(g.Process(SabberStoneCore.Tasks.PlayerTasks.HeroAttackTask.Any(p, g.Player2.Hero)),
+                "Rinling's Rifle swings on final durability");
+            Check(p.Choice != null && p.Choice.Choices.Count > 0,
+                "Rinling's Rifle discovers Secret even after breaking on final durability");
+            PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
+            Check(p.SecretZone.Count == 1, "Rinling's Rifle casts chosen Secret after breaking");
+
+            var gf = NewGame(CardClass.HUNTER, seed: 5);
+            var pf = gf.Player1;
+            Play(gf, AddToHand(pf, "DMF_088"));
+            Check(Generic.AttackBlock(pf, pf.Hero, gf.Player2.Hero, true, false),
+                "Rinling's Rifle accepts forced hero attack");
+            AfterAttackRules.Flush(gf);
+            Check(pf.Choice != null && pf.Choice.Choices.Count > 0,
+                "Rinling's Rifle queues Secret Discover cleanly after forced hero attack");
+        }
+
+        // Codex round-2 #3: Malevolent Strike (DMF_518) tracks new non-original deck cards dynamically during masked simulation.
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            var strike = AddToHand(p, "DMF_518");
+            g.DeathProcessingAndAuraUpdate();
+            Check(strike.Cost == 5, "Malevolent Strike starts at 5 mana");
+            var masked = FairBotState.Create(g, p.PlayerId, 91, DeckStyle.Control);
+            var mg = masked.FingerprintGame;
+            var mp = mg.Player1;
+            var ms = mp.HandZone.Single(x => x.Card.Id == "DMF_518");
+            Check(ms.Cost == 5, "Masked Malevolent Strike starts at 5 mana");
+            Play(mg, AddToHand(mp, "LOOT_026")); // Fal'dorei Strider shuffles 3 spiders into deck.
+            mg.DeathProcessingAndAuraUpdate();
+            Check(ms.Cost == 2, $"Masked Malevolent Strike drops from 5 to 2 after Fal'dorei Strider (got {ms.Cost})");
+        }
+
+        // Codex round-2 #4: Felsaber (YOP_002) and Deathmatch Pavilion (DMF_706) recognize forced hero attacks.
+        {
+            var g = NewGame(CardClass.DEMONHUNTER);
+            var p = g.Player1;
+            var felsaber = Summon(p, "YOP_002");
+            Play(g, AddToHand(p, "CS2_106")); // Fiery War Axe
+            Check(Generic.AttackBlock(p, p.Hero, g.Player2.Hero, true, false), "Forced hero attack succeeds");
+            Check(p.Hero.NumAttacksThisTurn == 0 && !felsaber.CantAttack,
+                "Felsaber unlocks attacking after a forced hero attack");
+            Play(g, AddToHand(p, "DMF_706"));
+            Check(p.BoardZone.Count(m => m.Card.Id == "DMF_706t") == 2,
+                "Deathmatch Pavilion summons 2 Duelists after a forced hero attack");
+        }
+
+        // Codex round-2 #5: Jewel of N'Zoth (DMF_084) uses recorded death state (excludes silenced, includes granted Deathrattle).
+        {
+            var g = NewGame(CardClass.HUNTER);
+            var p = g.Player1;
+            var silenced = Summon(p, "EX1_096"); // Loot Hoarder (printed DR)
+            silenced.Silence();
+            Core2026Proof.Kill(g, silenced);
+            var granted = Summon(p, "CS2_182"); // Chillwind Yeti (no printed DR)
+            Generic.AddEnchantmentBlock(g, Cards.FromId("EX1_158e"), p.Hero, granted); // Soul of the Forest DR
+            Core2026Proof.Kill(g, granted);
+            Play(g, AddToHand(p, "DMF_084"));
+            Check(p.BoardZone.Count(m => m.Card.Id == "CS2_182") == 1
+                && p.BoardZone.Count(m => m.Card.Id == "EX1_096") == 0,
+                "Jewel of N'Zoth resurrects granted Deathrattle and skips silenced printed Deathrattle");
+        }
+
+        // Codex round-2 #6: Grand Empress Shek'zara (DMF_516) records Discover fact and does not match Unknown deck slots.
+        {
+            var g = NewGame(CardClass.ROGUE, seed: 3, deck: Deck("CS2_182", "CS2_120"));
+            var p = g.Player1;
+            Play(g, AddToHand(p, "DMF_516"));
+            Check(p.Choice != null, "Shek'zara opens Discover");
+            PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
+            Check(g.HistoryFacts.Query.Discoveries().Any(), "Shek'zara records Discover history");
+
+            var gm = NewGame(CardClass.ROGUE, seed: 3);
+            var pm = gm.Player1;
+            AddToHand(pm, "DMF_516");
+            var masked = FairBotState.Create(gm, pm.PlayerId, 17, DeckStyle.Control);
+            var mg = masked.FingerprintGame;
+            var mp = mg.Player1;
+            int handBefore = mp.HandZone.Count;
+            int deckBefore = mp.DeckZone.Count;
+            Play(mg, mp.HandZone.Single(x => x.Card.Id == "DMF_516"));
+            Check(mp.Choice != null, "Masked Shek'zara opens Discover");
+            var unknownOffer = mp.Choice.Choices.FirstOrDefault(id =>
+                mg.IdEntityDic.TryGetValue(id, out var proxy)
+                && mg.IdEntityDic.TryGetValue(proxy[SabberStoneCore.Actions.DiscoverRealRules.BoundEntity], out var real)
+                && real is Unknown);
+            if (unknownOffer != 0)
+            {
+                PlayerDecisionProof.Answer(mg, unknownOffer);
+                Check(mp.HandZone.Count == handBefore && mp.DeckZone.Count == deckBefore - 1,
+                    "Masked Shek'zara picking Unknown draws only 1 card instead of every Unknown slot");
+            }
+        }
+
+        // Codex round-2 #7: Bladed Lady (DMF_226) uses EffectOperator.SET to 1 (ignores discounts and taxes when hero Attack >= 6).
+        {
+            var g = NewGame(CardClass.DEMONHUNTER);
+            var p = g.Player1;
+            var lady = AddToHand(p, "DMF_226");
+            p.Hero.AttackDamage = 6;
+            Generic.AddEnchantmentBlock(g, Cards.FromId("DMF_113e"), p.Hero, lady); // -2 cost
+            g.DeathProcessingAndAuraUpdate();
+            Check(lady.Cost == 1, $"Bladed Lady with -2 discount and 6 hero Attack costs 1 (got {lady.Cost})");
+
+            var gt = NewGame(CardClass.DEMONHUNTER);
+            var pt = gt.Player1;
+            var ladyTax = AddToHand(pt, "DMF_226");
+            pt.Hero.AttackDamage = 6;
+            SabberStoneCore.Actions.CostRules.AddModifier((Playable)ladyTax, SabberStoneCore.Enchants.EffectOperator.ADD, 2, gt.Turn);
+            gt.DeathProcessingAndAuraUpdate();
+            Check(ladyTax.Cost == 1, $"Bladed Lady with +2 tax and 6 hero Attack costs 1 (got {ladyTax.Cost})");
+        }
+
+        // Codex round-2 #8: Baton (DMF_524) and Whatley (DMF_525) use maximum matching across multi-tribe cards.
+        {
+            for (int seed = 1; seed <= 5; seed++)
+            {
+                var gb = NewGame(CardClass.WARRIOR, seed);
+                var pb = gb.Player1;
+                var mech = (Minion)AddToHand(pb, "GVG_085"); // Annoy-o-Tron (Mech)
+                var amalgam = (Minion)AddToHand(pb, "DMF_532"); // ALL
+                var pirate = (Minion)AddToHand(pb, "CS2_146"); // Southsea Deckhand (Pirate)
+                Play(gb, AddToHand(pb, "DMF_524"));
+                Check(gb.Process(SabberStoneCore.Tasks.PlayerTasks.HeroAttackTask.Any(pb, gb.Player2.Hero)),
+                    "Baton attacks with Annoy-o-Tron + Amalgam + Pirate");
+                Check(mech.AttackDamage == mech.Card.ATK + 1
+                    && amalgam.AttackDamage == amalgam.Card.ATK + 1
+                    && pirate.AttackDamage == pirate.Card.ATK + 1,
+                    $"Baton buffs all 3 via maximum matching on seed {seed}");
+
+                var gw = NewGame(CardClass.WARRIOR, seed);
+                var pw = gw.Player1;
+                foreach (var old in pw.DeckZone.ToArray()) pw.DeckZone.Remove(old);
+                Entity.FromCard(pw, Cards.FromId("GVG_085"), zone: pw.DeckZone);
+                Entity.FromCard(pw, Cards.FromId("DMF_532"), zone: pw.DeckZone);
+                Entity.FromCard(pw, Cards.FromId("CS2_146"), zone: pw.DeckZone);
+                Play(gw, AddToHand(pw, "DMF_525"));
+                Check(pw.HandZone.Count == 3 && pw.DeckZone.Count == 0,
+                    $"Whatley draws all 3 via maximum matching on seed {seed}");
+            }
+        }
+
+        // Codex round-2 #9: Tent Trasher (DMF_528) counts Draenei minions.
+        {
+            var g = NewGame(CardClass.WARRIOR);
+            var p = g.Player1;
+            var trasher = AddToHand(p, "DMF_528");
+            g.DeathProcessingAndAuraUpdate();
+            int baseCost = trasher.Cost;
+            Summon(p, "EX1_382"); // Aldor Peacekeeper (Draenei)
+            g.DeathProcessingAndAuraUpdate();
+            Check(trasher.Cost == baseCost - 1, $"Tent Trasher discounts for Draenei (expected {baseCost - 1}, got {trasher.Cost})");
+        }
+
+        // Codex round-2 #10: Rally! (YOP_009) uses HeraldRules.TierCost and SummonRecordedDeath.
+        {
+            var g = NewGame(CardClass.SHAMAN);
+            var p = g.Player1;
+            p[HeraldRules.Progress] = 4;
+            var soldier = HeraldProof.Herald(g, p); // 4-cost tier-2 Soldier
+            Check(soldier != null && HeraldRules.TierCost(soldier) == 4, "Herald Soldier has TierCost 4");
+            Core2026Proof.Kill(g, soldier);
+            var twoDrop = Summon(p, "CS2_120");
+            var threeDrop = Summon(p, "CS2_125");
+            Core2026Proof.Kill(g, twoDrop);
+            Core2026Proof.Kill(g, threeDrop);
+            Play(g, AddToHand(p, "YOP_009"));
+            Check(p.BoardZone.Count(m => m.Card.Id == soldier.Card.Id) == 0
+                && p.BoardZone.Count(m => m.Card.Id == "CS2_120") == 1
+                && p.BoardZone.Count(m => m.Card.Id == "CS2_125") == 1,
+                "Rally! excludes 4-cost Herald Soldier from 1-cost resurrection slot");
         }
     }
 }

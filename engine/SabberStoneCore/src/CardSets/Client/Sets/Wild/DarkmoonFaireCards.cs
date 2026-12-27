@@ -471,10 +471,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             // occupies the fourth slot even though it is the first spell token.
             int segment = result == 1 ? 4 : result <= 4 ? result - 1 : result;
             // The wheel actor also reads its destination from the source entity.
-            if (g.History)
+            if (g.History && g.PowerHistory?.Enabled == true)
+            {
                 g.PowerHistory.Add(PowerHistoryBuilder.TagChange(source.Id, GameTag.FX_DATANUM_1, segment));
-            using (g.PowerHistory.CardSubSpell("DMF_004", source.Id))
-                g.PowerHistory.SelectEffect(segment);
+                using (g.PowerHistory.CardSubSpell("DMF_004", source.Id))
+                    g.PowerHistory.SelectEffect(segment);
+            }
             var spell = (Spell)Entity.FromCard(c, Cards.FromId("DMF_004t" + result), new EntityData
             {
                 [GameTag.CREATOR] = source.Id, [GameTag.DISPLAYED_CREATOR] = source.Id
@@ -532,7 +534,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     g.IdEntityDic.TryGetValue(s[GameTag.CREATOR], out var yogg);
                     var victims = c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable)
                         .Where(m => m != yogg && !m.IsDead && !m.ToBeDestroyed).ToArray();
-                    int attack = victims.Sum(m => m.AttackDamage), health = victims.Sum(m => m.Health);
+                    int attack = AttributeArithmetic.Clamp(victims.Sum(m => (long)m.AttackDamage));
+                    int health = AttributeArithmetic.Clamp(victims.Sum(m => (long)m.Health));
                     foreach (var victim in victims) victim.Destroy();
                     if (yogg is Minion eater && eater.Zone == c.BoardZone && victims.Length != 0)
                         Generic.AddEnchantmentBlock(g, Cards.FromId("DMF_004t5e"), (IPlayable)s, eater, attack, health);
@@ -595,14 +598,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             if (missing.Count == 1 && missing.Contains(s.Card)) Shuffle(c, s, "DMF_254");
         }
 
-        private static Card[] SecretPool(Controller c, IEntity s)
+        private static Card[] SecretPool(Controller c, IEntity s, bool excludeActive = true)
         {
             var pool = RandomCardTask.GetCardList(s, CardType.SPELL, c.HeroClass, controller: c)
                 .Where(card => card.IsSecret).ToArray();
             if (pool.Length == 0 && c.HeroClass != s.Card.Class)
                 pool = RandomCardTask.GetCardList(s, CardType.SPELL, s.Card.Class, controller: c)
                     .Where(card => card.IsSecret).ToArray();
-            return pool.Where(card => !c.SecretZone.HasSameCard(card)).ToArray();
+            return excludeActive ? pool.Where(card => !c.SecretZone.HasSameCard(card)).ToArray() : pool;
         }
 
         private static ISimpleTask Secrets() => new DiscoverThenContinueTask((g, c, s, stack) =>

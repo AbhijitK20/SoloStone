@@ -37,6 +37,8 @@ namespace SabberStoneCore.Actions
                     minion[GameTag.CONTROLLER] = owner.PlayerId;
                     if (owner.BoardZone.IsFull)
                     {
+                        minion.AttackableByRush = false;
+                        minion.Game.RushMinions.RemoveAll(id => id == minion.Id);
                         owner.GraveyardZone.Add(minion);
                         continue;
                     }
@@ -46,8 +48,8 @@ namespace SabberStoneCore.Actions
                     bool rushOnly = activeTurn && minion.IsRush && !minion.HasCharge;
                     minion.IsExhausted = !activeTurn || (!minion.HasCharge && !minion.IsRush);
                     minion.AttackableByRush = rushOnly;
-                    minion.Game.RushMinions.Remove(minion.Id);
-                    if (rushOnly) minion.Game.RushMinions.Add(minion.Id);
+                    minion.Game.RushMinions.RemoveAll(id => id == minion.Id);
+                    if (rushOnly && !minion.Game.RushMinions.Contains(minion.Id)) minion.Game.RushMinions.Add(minion.Id);
                 }
             }
             finally
