@@ -26,8 +26,22 @@ namespace SabberStoneCore.Actions
         private static bool IsSpellDamageDoubler(Minion minion) =>
             !minion.IsDead && !minion.IsSilenced && minion.Card[DoubleSpellDamageBonus] != 0;
 
-        public static bool PreventsHealing(ICharacter target) => target is Hero
-            && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false);
+        private static readonly CardDefinitionSet EnemyHealingBlockers = new CardDefinitionSet();
+
+        public static void DeclareEnemyHealingBlocker(Card minion)
+        {
+            if (minion == null) throw new System.ArgumentNullException(nameof(minion));
+            EnemyHealingBlockers.Add(minion);
+        }
+
+        internal static bool IsEnemyHealingBlocker(Card card) => card != null && EnemyHealingBlockers.Includes(card);
+
+        private static bool BlocksEnemyHealing(Minion minion) =>
+            !minion.IsDead && !minion.IsSilenced && EnemyHealingBlockers.Includes(minion.Card);
+
+        public static bool PreventsHealing(ICharacter target) =>
+            (target is Hero && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false))
+            || (!EnemyHealingBlockers.IsEmpty && (target.Controller?.Opponent?.BoardZone.AnyInteractable(BlocksEnemyHealing) ?? false));
 
         private static readonly System.Collections.Generic.Dictionary<int, (int School, int Bonus)> MinionSchoolBonuses =
             new System.Collections.Generic.Dictionary<int, (int School, int Bonus)>();
