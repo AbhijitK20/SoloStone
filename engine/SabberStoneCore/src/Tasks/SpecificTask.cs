@@ -965,8 +965,9 @@ namespace SabberStoneCore.Tasks
 					return 0;
 				}
 
-				Generic.Draw(c, minionToDraw);
-				Generic.Draw(c, spellToDraw);
+				minionToDraw = Generic.Draw(c, minionToDraw);
+				spellToDraw = Generic.Draw(c, spellToDraw);
+				if (minionToDraw?.Zone != c.HandZone || spellToDraw?.Zone != c.HandZone) return 0;
 
 				int temp = minionToDraw.Cost;
 				minionToDraw.Cost = spellToDraw.Cost;

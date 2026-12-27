@@ -344,7 +344,8 @@ namespace SabberStoneCore.Actions
                 alreadyHidden: alreadyHidden, shufflePrefab: shufflePrefab, shuffleSourceId: shuffleSourceId);
 
         internal static bool ShuffleIntoDeck(Controller c, IEntity sender, IPlayable playable, bool animateGenerated,
-            bool revealGenerated, bool alreadyHidden, string shufflePrefab = null, int? shuffleSourceId = null)
+            bool revealGenerated, bool alreadyHidden, string shufflePrefab = null, int? shuffleSourceId = null,
+            string shuffleEffectCard = null)
 			{
 				using var operation = c.Game.Facts.EnsureShuffle(sender?.Controller.Id ?? 0);
 				if (c.DeckZone.IsFull)
@@ -360,7 +361,7 @@ namespace SabberStoneCore.Actions
 				//c.DeckZone.Add(playable, c.DeckZone.Count == 0 ? -1 : Util.Random.Next(c.DeckZone.Count + 1));
 				c.DeckZone.AddAtRandomPosition(playable);
                 PlagueRules.AfterShuffle(c,playable);
-				bool presented = c.Game.History && animateGenerated && c.Game.PowerHistory.GeneratedShuffle(playable, revealGenerated, shufflePrefab, shuffleSourceId);
+				bool presented = c.Game.History && animateGenerated && c.Game.PowerHistory.GeneratedShuffle(playable, revealGenerated, shufflePrefab, shuffleSourceId, shuffleEffectCard);
 
 				if (sender is IPlayable p && c.Game.TriggerManager.HasShuffleIntoDeckTrigger)
 				{

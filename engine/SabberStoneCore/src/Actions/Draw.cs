@@ -87,6 +87,7 @@ namespace SabberStoneCore.Actions
             game.TriggerManager.OnDrawTrigger(playable);
             game.ProcessTasks();
             game.TaskQueue.EndEvent();
+            if (game.IdEntityDic.TryGetValue(playable.Id, out var current)) playable = current;
             if (!entered) DrawReplacementRules.Overdrawn(playable);
 
             if (entered && playable.Zone == controller.HandZone && playable is Spell granted
