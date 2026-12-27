@@ -287,7 +287,7 @@ namespace SabberStoneCore.Actions
             foreach (var tag in new[] { DeathContextRules.CaptureDeath, DeathContextRules.PositionAnchor })
                 if (effectDefinition[tag] != 0) definition.Tags[tag] = effectDefinition[tag];
             var actor=Enchantment.GetInstance(recipient.Controller,recipient,recipient,definition,0,0,reference);
-            actor.CapturedCard=original?.CapturedCard;
+            actor.CapturedCard=original?.CapturedCard ?? (effectDefinition.Id=="AV_143" ? effectDefinition : null);
             // A captured Herald Deathrattle (Ascendance's return) keeps the tier its resummon must restore (#192).
             if(original != null) HeraldRules.CaptureFactor(actor, original[HeraldRules.CapturedFactor]);
             actor[CapturedEffect]=1;
@@ -312,13 +312,18 @@ namespace SabberStoneCore.Actions
                     if (donor.Power?.DeathrattleTask != null) donor.Controller[(GameTag)(SuppressedDeathTagBase+incarnation)]=1;
                     continue;
                 }
+                int donorAtk = donor is Minion dm ? DamageArithmetic.Cap((long)(dm._modifiedATK ?? dm.Card.ATK) + (dm.AuraEffects?.ATK ?? 0)) : 0;
+                bool atkChanged = donor is Minion dm2 && dm2.Card.Type == CardType.MINION && donorAtk != dm2.Card.ATK;
+                bool modifiedAtk = atkChanged && (donor.Card.Id == "AV_325"
+                    || donor.AppliedEnchantments?.Any(e => e.Card.Id == "AV_317e" && e.CapturedCard?.Id == "AV_325") == true);
                 // Immutable death facts already retain stateless printed recipes; do not allocate a duplicate body.
                 bool simple=!donor.IsSilenced && donor.Power?.DeathrattleTask != null
                     && donor.AppliedEnchantments?.Any(a=>a.Power?.DeathrattleTask != null) != true
-                    && Scripts.All(tag=>donor[tag]==0) && RawEntries(donor).Length==0;
+                    && Scripts.All(tag=>donor[tag]==0) && RawEntries(donor).Length==0 && !modifiedAtk;
                 if(simple) continue;
                 var ledger=StoreCard(donor.Controller,DeathLedgerKey,donor.Card,0);
                 ledger[Value]=game.Turn; ledger[Link]=incarnation;
+                if (ledger is Minion lm && modifiedAtk) lm._modifiedATK = donorAtk;
                 GainDeathrattles(ledger,donor,"EDR_491e");
             }
         }
@@ -334,8 +339,7 @@ namespace SabberStoneCore.Actions
                     CaptureEffect(recipient,null,null,helper,death.Definition.Materialize(),death.EntityId);
         }
 
-        public static void ReplayDeathsThisGame(Controller c, IEntity source,
-            Action<Game, Controller, IPlayable, SabberStoneCore.Tasks.ISimpleTask> fire)
+        public static void ReplayDeathsThisGame(Controller c, IEntity source)
         {
             var game = c.Game;
             var ledgers = RawEntries(c, DeathLedgerKey).ToDictionary(e => e[Link]);
@@ -347,7 +351,7 @@ namespace SabberStoneCore.Actions
                     if (ledger.AppliedEnchantments != null)
                         foreach (var actor in ledger.AppliedEnchantments.ToArray())
                             if (actor.Power?.DeathrattleTask is SabberStoneCore.Tasks.ISimpleTask task)
-                                fire(game, c, actor, task);
+                                game.TaskQueue.Enqueue(in task, c, ledger, actor, triggerKeyword: (int)GameTag.DEATHRATTLE);
                 }
                 else if (c[(GameTag)(SuppressedDeathTagBase + inc)] == 0
                     && death.DefinitionKnown
@@ -355,8 +359,8 @@ namespace SabberStoneCore.Actions
                     && def.Type == CardType.MINION
                     && def.Power?.DeathrattleTask is SabberStoneCore.Tasks.ISimpleTask printed)
                 {
-                    var proxy = Entity.FromCard(c, def, new EntityData { [GameTag.CREATOR] = source.Id });
-                    fire(game, c, proxy, printed);
+                    var proxy = Entity.FromCard(c, def, new EntityData { [GameTag.CREATOR] = source.Id }, zone: c.SetasideZone);
+                    game.TaskQueue.Enqueue(in printed, c, proxy, null, triggerKeyword: (int)GameTag.DEATHRATTLE);
                 }
             }
         }

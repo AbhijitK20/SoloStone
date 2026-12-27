@@ -109,8 +109,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             stack?.Playables?.Clear();
         }
 
-        private static void ReplayXyrellaDeathrattle(Game g, Controller c, IPlayable actor, ISimpleTask task)
-            => TriggerCardDeathrattle(g, c, actor, task);
         private static void HkFrostbite(Game g, Controller c, IPlayable s, ICharacter t) => GiveEnchant(g, s, c.Opponent, "AV_259e");
         private static void HkHollowAbomination(Game g, Controller c, IPlayable s, ICharacter t)
         {
@@ -130,7 +128,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 card.Power = new Power
                 {
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
-                        PayloadRules.ReplayDeathsThisGame(c, s, ReplayXyrellaDeathrattle))
+                        PayloadRules.ReplayDeathsThisGame(c, s))
                 };
             });
             Register(register, 67049, "AV_207p", card =>

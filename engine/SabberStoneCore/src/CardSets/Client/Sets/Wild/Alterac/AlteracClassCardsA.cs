@@ -325,7 +325,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
                         Condition = SelfCondition.IsProposedDefender(CardType.MINION),
-                        SingleTask = ComplexTask.Secret(new SummonTask("AV_113t3t2", 3))
+                        SingleTask = ComplexTask.Create(
+                            new ConditionTask(EntityType.SOURCE, SelfCondition.IsNotBoardFull),
+                            new FlagTask(true, ComplexTask.Secret(new CustomTask((g, c, s, t, stack) =>
+                                new SummonTask("AV_113t3t2", Math.Min(3, c.BoardZone.FreeSpace)).Process(g, c, s, t, stack)))))
                     }
                 });
             Register(register, 75069, "AV_113t3t2");
@@ -334,11 +337,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
-                        Condition = SelfCondition.IsEventTargetIs(CardType.MINION),
+                        TriggerSource = TriggerSource.ENEMY,
+                        OwnerCondition = new SelfCondition(p => !p.Controller.BoardZone.IsFull
+                            && p.Game.CurrentEventData?.EventTarget is Minion defender && defender.Controller == p.Controller),
                         SingleTask = ComplexTask.Secret(
                             new CustomTask((g, c, s, t, stack) =>
                             {
-                                if (!(g.CurrentEventData?.EventTarget is Minion target)) return;
+                                if (c.BoardZone.IsFull) return;
+                                if (!(g.CurrentEventData?.EventTarget is Minion target)
+                                    || target.Controller != c || target.Zone != c.BoardZone || target.IsDead) return;
                                 for (int i = 0; i < 2 && !c.BoardZone.IsFull; i++)
                                 {
                                     var copy = (Minion)Generic.Copy(c, s, target, Zone.PLAY);

@@ -624,5 +624,121 @@ internal static class AlteracProof
         Check(!gx.Player1.BoardZone.Any(m => m.Card.Id == "AV_309t"), "AV_207 Xyrella skips silenced Deathrattle minion");
         Check(gx.Player1.BoardZone.Count(m => m.Card.Id == "ONY_012t") == 1,
             $"AV_207 Xyrella replays granted Spirit Mount Deathrattle (got {gx.Player1.BoardZone.Count(m => m.Card.Id == "ONY_012t")})");
+
+        // Pass 2 — 1. Copied Korrak (AV_143) exact-lethal suppression vs overkill (Mok'Nathal Lion BT_212 & Phylactery AV_317e)
+        void AssertCopiedKorrak(string label, Action<Game, Minion> grant)
+        {
+            var gExact = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            var hExact = (Minion)Entity.FromCard(gExact.Player1, Cards.FromId("CS2_182"), null, gExact.Player1.BoardZone);
+            hExact.BaseHealth = 3;
+            grant(gExact, hExact);
+            var attacker = (Minion)Entity.FromCard(gExact.Player2, Cards.FromId("CS2_182"), null, gExact.Player2.BoardZone);
+            attacker.AttackDamage = 3;
+            gExact.Process(EndTurnTask.Any(gExact.Player1));
+            hExact.TakeDamage(attacker, 3);
+            gExact.DeathProcessingAndAuraUpdate();
+            Check(!gExact.Player1.BoardZone.Any(m => m.Card.Id == "AV_143"), $"{label}: exact lethal suppresses Korrak resummon");
+
+            var gOver = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            var hOver = (Minion)Entity.FromCard(gOver.Player1, Cards.FromId("CS2_182"), null, gOver.Player1.BoardZone);
+            hOver.BaseHealth = 3;
+            grant(gOver, hOver);
+            var attackerOver = (Minion)Entity.FromCard(gOver.Player2, Cards.FromId("CS2_182"), null, gOver.Player2.BoardZone);
+            attackerOver.AttackDamage = 5;
+            gOver.Process(EndTurnTask.Any(gOver.Player1));
+            hOver.TakeDamage(attackerOver, 5);
+            gOver.DeathProcessingAndAuraUpdate();
+            Check(gOver.Player1.BoardZone.Any(m => m.Card.Id == "AV_143"), $"{label}: overkill resummons Korrak");
+        }
+        AssertCopiedKorrak("AV_317e Phylactery", (g, h) =>
+            Generic.AddEnchantmentBlock(g, Cards.FromId("AV_317e"), h, h, capturedCard: Cards.FromId("AV_143")));
+        AssertCopiedKorrak("BT_212 Mok'Nathal Lion", (g, h) =>
+        {
+            var korrak = (Minion)Entity.FromCard(g.Player1, Cards.FromId("AV_143"), null, g.Player1.BoardZone);
+            PayloadRules.GainDeathrattles(h, korrak, "BT_212e");
+            Generic.RemoveFromZone(g.Player1, korrak);
+        });
+
+        // Pass 2 — 2. Xyrella (AV_207) minion proxy + enchantment execution context across CloneExact & SaveSnapshot/LoadSnapshot
+        var xyDeck2 = Enumerable.Repeat(Cards.FromId("CS2_182"), 29).Append(Cards.FromId("AV_207")).ToList();
+        var gxp = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: xyDeck2);
+        var disciple = (Minion)Entity.FromCard(gxp.Player1, Cards.FromId("AV_325"), null, gxp.Player1.BoardZone); // 3/7 DR: deal Attack to enemy minions
+        PlayCard(gxp, gxp.Player1, "ONY_012", disciple); // +1/+1 (now 4 Attack) + granted DR (summon ONY_012t)
+        var elekk = (Minion)Entity.FromCard(gxp.Player1, Cards.FromId("SCH_714"), null, gxp.Player1.BoardZone);
+        PlayCard(gxp, gxp.Player1, "CS2_029", gxp.Player2.Hero); // Fireball stored in Educated Elekk
+        disciple.Destroy();
+        elekk.Destroy();
+        gxp.DeathProcessingAndAuraUpdate();
+        foreach (var m in gxp.Player1.BoardZone.ToArray()) m.Destroy();
+        gxp.DeathProcessingAndAuraUpdate();
+        var enemyDummy = (Minion)Entity.FromCard(gxp.Player2, Cards.FromId("CS2_182"), null, gxp.Player2.BoardZone);
+        enemyDummy.BaseHealth = 5;
+        gxp.DeathProcessingAndAuraUpdate();
+
+        void VerifyXyrellaProxy(string mode, Game gg)
+        {
+            var enemy = gg.Player2.BoardZone.Single(m => m.Card.Id == "CS2_182");
+            int fireballsBefore = gg.Player1.DeckZone.Count(c => c.Card.Id == "CS2_029");
+            PlayCard(gg, gg.Player1, "AV_207");
+            gg.DeathProcessingAndAuraUpdate();
+            Check(enemy.Health == 1, $"AV_207 ({mode}): Undying Disciple carrying ONY_012e deals 4 damage (health={enemy.Health})");
+            Check(gg.Player1.BoardZone.Count(m => m.Card.Id == "ONY_012t") == 1, $"AV_207 ({mode}): granted ONY_012e also replays");
+            Check(gg.Player1.DeckZone.Count(c => c.Card.Id == "CS2_029") == fireballsBefore + 1,
+                $"AV_207 ({mode}): Educated Elekk shuffles stored Fireball into deck");
+        }
+        VerifyXyrellaProxy("CloneExact", gxp.CloneExact());
+        VerifyXyrellaProxy("Snapshot", Game.LoadSnapshot(gxp.SaveSnapshot()));
+
+        // Pass 2 — 3. Improved Snake Trap (AV_113t3): partial board consumes secret, full board keeps secret armed
+        var gsPartial = NewGame(CardClass.HUNTER, CardClass.MAGE);
+        PlayCard(gsPartial, gsPartial.Player1, "AV_113t3");
+        for (int i = 0; i < 6; i++)
+            Entity.FromCard(gsPartial.Player1, Cards.FromId("CS2_182"), null, gsPartial.Player1.BoardZone);
+        var sDef1 = gsPartial.Player1.BoardZone.First();
+        var sAtk1 = (Minion)Entity.FromCard(gsPartial.Player2, Cards.FromId("CS2_182"), null, gsPartial.Player2.BoardZone);
+        sAtk1.IsExhausted = false; sAtk1.NumAttacksThisTurn = 0;
+        gsPartial.Process(EndTurnTask.Any(gsPartial.Player1));
+        gsPartial.Process(MinionAttackTask.Any(gsPartial.Player2, sAtk1, sDef1));
+        gsPartial.DeathProcessingAndAuraUpdate();
+        Check(gsPartial.Player1.BoardZone.Count(m => m.Card.Id == "AV_113t3t2") == 1, "AV_113t3 partial board summons 1 Snake into free slot");
+        Check(!gsPartial.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t3"), "AV_113t3 partial board consumes Secret");
+
+        var gsFull = NewGame(CardClass.HUNTER, CardClass.MAGE);
+        PlayCard(gsFull, gsFull.Player1, "AV_113t3");
+        for (int i = 0; i < 7; i++)
+            Entity.FromCard(gsFull.Player1, Cards.FromId("CS2_182"), null, gsFull.Player1.BoardZone);
+        var sDef2 = gsFull.Player1.BoardZone.First();
+        var sAtk2 = (Minion)Entity.FromCard(gsFull.Player2, Cards.FromId("CS2_182"), null, gsFull.Player2.BoardZone);
+        sAtk2.IsExhausted = false; sAtk2.NumAttacksThisTurn = 0;
+        gsFull.Process(EndTurnTask.Any(gsFull.Player1));
+        gsFull.Process(MinionAttackTask.Any(gsFull.Player2, sAtk2, sDef2));
+        gsFull.DeathProcessingAndAuraUpdate();
+        Check(gsFull.Player1.BoardZone.Count(m => m.Card.Id == "AV_113t3t2") == 0, "AV_113t3 full board summons no Snakes");
+        Check(gsFull.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t3"), "AV_113t3 full board keeps Secret armed");
+
+        // Pass 2 — 4. Improved Pack Tactics (AV_113t7): full board keeps secret armed, open board summons two 3/3 copies and consumes
+        var gptFull = NewGame(CardClass.HUNTER, CardClass.MAGE);
+        PlayCard(gptFull, gptFull.Player1, "AV_113t7");
+        for (int i = 0; i < 7; i++)
+            Entity.FromCard(gptFull.Player1, Cards.FromId("CS2_182"), null, gptFull.Player1.BoardZone);
+        var pDef1 = gptFull.Player1.BoardZone.First();
+        var pAtk1 = (Minion)Entity.FromCard(gptFull.Player2, Cards.FromId("CS2_182"), null, gptFull.Player2.BoardZone);
+        pAtk1.IsExhausted = false; pAtk1.NumAttacksThisTurn = 0;
+        gptFull.Process(EndTurnTask.Any(gptFull.Player1));
+        gptFull.Process(MinionAttackTask.Any(gptFull.Player2, pAtk1, pDef1));
+        gptFull.DeathProcessingAndAuraUpdate();
+        Check(gptFull.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t7"), "AV_113t7 full board keeps Secret armed");
+
+        var gptOpen = NewGame(CardClass.HUNTER, CardClass.MAGE);
+        PlayCard(gptOpen, gptOpen.Player1, "AV_113t7");
+        var pDef2 = (Minion)Entity.FromCard(gptOpen.Player1, Cards.FromId("CS2_182"), null, gptOpen.Player1.BoardZone);
+        var pAtk2 = (Minion)Entity.FromCard(gptOpen.Player2, Cards.FromId("CS2_182"), null, gptOpen.Player2.BoardZone);
+        pAtk2.AttackDamage = 1; pAtk2.IsExhausted = false; pAtk2.NumAttacksThisTurn = 0;
+        gptOpen.Process(EndTurnTask.Any(gptOpen.Player1));
+        gptOpen.Process(MinionAttackTask.Any(gptOpen.Player2, pAtk2, pDef2));
+        gptOpen.DeathProcessingAndAuraUpdate();
+        Check(gptOpen.Player1.BoardZone.Count(m => m.Card.Id == "CS2_182" && m.AttackDamage == 3 && m.BaseHealth == 3) == 2,
+            "AV_113t7 open board summons two 3/3 copies");
+        Check(!gptOpen.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t7"), "AV_113t7 open board consumes Secret");
     }
 }

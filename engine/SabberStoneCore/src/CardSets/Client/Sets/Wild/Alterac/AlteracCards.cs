@@ -346,14 +346,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             CastSpellFromZone(g, c, source, chosen);
         }
 
-        internal static void TriggerCardDeathrattle(Game g, Controller c, IPlayable card, ISimpleTask taskOverride = null)
+        internal static void TriggerCardDeathrattle(Game g, Controller c, IPlayable card)
         {
-            var task = taskOverride ?? card?.Card.Power?.DeathrattleTask;
+            var task = card?.Card.Power?.DeathrattleTask;
             if (card == null || task == null) return;
             int repeats = DeathrattleRules.Repeats(c, card);
-            IPlayable target = card is Enchantment ? card : null;
             for (int i = 0; i < repeats; i++)
-                task.Process(g, c, card, target);
+                task.Process(g, c, card, null);
         }
 
         internal static void SummonCompanions(Game g, Controller c, IEntity source, int count)
