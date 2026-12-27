@@ -423,7 +423,7 @@ namespace SabberStoneCore.Model.Entities
 
 			if (Actions.CombatRules.PreventsHeroDamage(hero)) return 0;
 			if (!IsImmune && Actions.CombatRules.ReplaceDamage(hero, damage)) return 0;
-			if (!IsImmune && Actions.CombatRules.RedirectHeroDamage(source, hero, damage, fatigue)) return 0;
+			if (!IsImmune && Actions.CombatRules.RedirectHeroDamage(source, hero, damage, combat, fatigue)) return 0;
 
             damage = Actions.CombatRules.CapHeroDamage(hero, damage);
 			int armor = hero?.Armor ?? 0;

@@ -243,6 +243,7 @@ public static class Simulation
             EnableCorpses = true, // matches NativeMatch.Start: Corpses are tracked in every game (owner, 2026-10-21)
             PoolFormat = SabberStoneCore.Config.GenerationFormat.Standard,
             ReplayPools = pools,
+            AllowUnrestrictedDecks = true,
             Player1Sideboards = Sideboards(first), Player2Sideboards = Sideboards(second),
 #endif
             RandomSeed = record.Seed, SkipMulligan = false, History = true, Logging = false

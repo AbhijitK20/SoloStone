@@ -2979,7 +2979,9 @@ public sealed partial class LocalProfile : IDisposable
         var collection = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var entry in profile.Collection)
         {
-            if (entry == null || !catalog.TryGetValue(entry.Id ?? "", out var card) || entry.Count < (version >= 10 ? 0 : 1)
+            SabberStoneCore.Model.Card card = null;
+            if (entry == null || (!catalog.TryGetValue(entry.Id ?? "", out card) && !(version >= 10 && LocalDecks.IsTestAdmittedWildCard(entry.Id) && (card = LocalDecks.StoredCard(entry.Id)) != null))
+                || entry.Count < (version >= 10 ? 0 : 1)
                 || (version < 10 && entry.Count > LocalEconomy.PlayableCap(card)) || collection.ContainsKey(entry.Id))
                 throw new InvalidOperationException("Invalid local collection.");
             collection.Add(entry.Id, entry.Count);

@@ -16,7 +16,7 @@ internal static class QuestOpeningProof
         var g = new Game(new GameConfig { RandomSeed = 37, StartPlayer = first, Shuffle = shuffle,
             SkipMulligan = false, History = true, Logging = false, FormatType = FormatType.FT_WILD,
             Player1HeroClass = CardClass.PALADIN, Player2HeroClass = CardClass.PALADIN,
-            Player1Deck = deck.ToList(), Player2Deck = deck.ToList() });
+            Player1Deck = deck.ToList(), Player2Deck = deck.ToList(), AllowUnrestrictedDecks = true });
         g.StartGame();
         return g;
     }

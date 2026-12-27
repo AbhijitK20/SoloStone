@@ -162,7 +162,7 @@ namespace SabberStoneCore.Actions
 
         // Aranna, Thrill Seeker (VAC_501): redirects hero damage on your turn (including Armor and Fatigue)
         // to a random enemy character.
-        internal static bool RedirectHeroDamage(IPlayable source, Hero hero, int damage, bool fatigue)
+        internal static bool RedirectHeroDamage(IPlayable source, Hero hero, int damage, bool combat, bool fatigue)
         {
             if (hero == null || damage <= 0 || RedirectHeroDamageOnOwnerTurn.IsEmpty) return false;
             var owner = hero.Controller;
@@ -178,7 +178,10 @@ namespace SabberStoneCore.Actions
             if (enemies.Count == 0) return false;
             if (enemies.Count > 1) game.OnRandomHappened(true);
             var recipient = enemies[game.Random.Next(enemies.Count)];
-            recipient.TakeDamage(source, damage, combat: false, outgoingApplied: true, fatigue: fatigue);
+            int dealt = recipient.TakeDamage(source, damage, combat: combat, outgoingApplied: true, fatigue: fatigue);
+            // Attack handles direct hits; redirected combat damage applies Freeze to the actual recipient.
+            if (combat && dealt > 0 && source is Minion freezer && freezer.Freeze)
+                game.Facts.Freeze(recipient, freezer);
             return true;
         }
 

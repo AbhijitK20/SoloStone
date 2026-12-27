@@ -198,6 +198,7 @@ internal static partial class Program
         if (args.Contains("--tombs-admission-only")) { NativeMatch.ClockFreeBot = true; TombsChapterAdmission(); FinishAdmissionSweep(); return; }
         if (args.Contains("--adventure-regression-only")) { NativeMatch.ClockFreeBot = true; AdventureRegressionNative(); FinishAdmissionSweep(); return; }
         if (args.Contains("--run-admission-only")) { NativeMatch.ClockFreeBot = true; RunTreasureAdmission(); FinishAdmissionSweep(); return; }
+        if (args.Contains("--tourists-admission-only")) { NativeMatch.ClockFreeBot = true; WildTouristsAdmission(); FinishAdmissionSweep(); return; }
         if (args.Contains("--freeze-regressions-only")) { NativeMatch.ClockFreeBot = true; FreezeRegressions(); return; }
         if (args.Contains("--choice-admission-only")) { NativeMatch.ClockFreeBot = true; ChoiceAdmission(); return; }
         if (args.Contains("--admission-only")) { NativeMatch.ClockFreeBot = true; NativeAdmissionSweep(); return; }

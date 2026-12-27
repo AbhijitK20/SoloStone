@@ -14,7 +14,7 @@ internal static class DriverTests
         var deck = deckPrefix.Concat(Enumerable.Repeat("CS2_182", 30 - deckPrefix.Length)).Select(id => Cards.FromId(id)).ToList();
         var game = new Game(new GameConfig { Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.MAGE,
             Player1Deck = deck, Player2Deck = deck.ToList(), StartPlayer = seat, Shuffle = false,
-            SkipMulligan = true, History = true, Logging = false, RandomSeed = 7 });
+            SkipMulligan = true, History = true, Logging = false, RandomSeed = 7, AllowUnrestrictedDecks = true });
         game.StartGame();
         foreach (var player in new[] { game.Player1, game.Player2 })
         {

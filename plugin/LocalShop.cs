@@ -1267,6 +1267,7 @@ public sealed partial class LocalProfile
     // cheat put hidden and Legacy Core copies in CoreGrants, and a Legend deck snapshot can name it), and must keep loading.
     internal static bool KnownLedgerCard(string id) => !LocalDecks.HiddenClassicCard(id) && KnownStoredCard(id);
     private static bool KnownStoredCard(string id) => id != null && (LedgerCardIndex.ContainsKey(id) || LocalCoreProgression.IsAvailable(id)
+        || LocalDecks.IsTestAdmittedWildCard(id) && IsCollectibleCard(id)
         || id.StartsWith("CORE_", StringComparison.OrdinalIgnoreCase) && IsCollectibleCard(id));
     // Premium receipts must keep loading after a meta change: any collectible definition is a valid sold card.
     private static bool IsCollectibleCard(string id) {

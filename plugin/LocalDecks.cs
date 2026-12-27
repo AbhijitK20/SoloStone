@@ -218,8 +218,23 @@ public static class LocalDecks
     );
     private static readonly Lazy<HashSet<string>> wildIds = new Lazy<HashSet<string>>(() =>
         new HashSet<string>(WildCards.Value.Select(c => c.Id), StringComparer.Ordinal));
+    [ThreadStatic]
+    private static HashSet<string> testAdmittedWildIds;
+    internal static IDisposable WithTestAdmittedWildCards(params string[] ids)
+    {
+        var previous = testAdmittedWildIds;
+        testAdmittedWildIds = new HashSet<string>(ids ?? Array.Empty<string>(), StringComparer.Ordinal);
+        return new TestAdmissionScope(() => testAdmittedWildIds = previous);
+    }
+    private sealed class TestAdmissionScope : IDisposable
+    {
+        private Action onDispose;
+        public TestAdmissionScope(Action onDispose) { this.onDispose = onDispose; }
+        public void Dispose() { onDispose?.Invoke(); onDispose = null; }
+    }
+    internal static bool IsTestAdmittedWildCard(string id) => id != null && testAdmittedWildIds != null && testAdmittedWildIds.Contains(id);
     internal static Lazy<EngineCard[]> WildCards => wildCards;
-    public static bool IsAdmittedWildCard(string id) => id != null && wildIds.Value.Contains(id);
+    public static bool IsAdmittedWildCard(string id) => id != null && (wildIds.Value.Contains(id) || IsTestAdmittedWildCard(id));
     // The Legacy manifest excludes quarantined cards. Admit its collectible, ledger-backed cards to Wild.
     // Every LocalCardCatalog.Current id is in LocalProfile's ledger index, so LocalProfile.KnownLedgerCard reduces
     // here to !HiddenClassicCard (see LocalShop.KnownStoredCard); spelled out so standalone projects compile too.

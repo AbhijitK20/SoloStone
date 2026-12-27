@@ -762,6 +762,49 @@ try
             ui.DraftCardIds.Split(',').OrderBy(id => id, StringComparer.Ordinal)
                 .SequenceEqual(LocalDecks.Get("paladin").CardIds.OrderBy(id => id, StringComparer.Ordinal)),
             "fresh profile reset did not restore the selected owned Paladin loaner");
+
+        // Tourist draft support in LocalCollectionUI.CanAdd and CatalogCards.
+        using (LocalDecks.WithTestAdmittedWildCards("VAC_558"))
+        {
+            store.CommitChange(next =>
+            {
+                foreach (string id in new[] { "VAC_424", "VAC_558", "WORK_063", "VAC_507", "CS2_093", "CS2_108" })
+                {
+                    var row = next.Collection.SingleOrDefault(c => c.Id == id);
+                    if (row == null) next.Collection.Add(new LocalCardCount { Id = id, Count = 1, Acquired = 1 });
+                    else { row.Count = Math.Max(row.Count, 1); row.Acquired = Math.Max(row.Acquired, 1); }
+                }
+                return true;
+            });
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            typeof(LocalCollectionUI).GetField("draftHero", flags).SetValue(ui, "HERO_08");
+            var draftList = (List<string>)typeof(LocalCollectionUI).GetField("draftCards", flags).GetValue(ui);
+            draftList.Clear();
+            draftList.Add("VAC_424"); // Mage Tourist visiting Paladin
+
+            var visitedPaladin1905 = SabberStoneCore.Model.Cards.FromId("VAC_558");
+            var secondMageTourist = SabberStoneCore.Model.Cards.FromId("WORK_063");
+            var paladinTourist = SabberStoneCore.Model.Cards.FromId("VAC_507");
+            var non1905Paladin = SabberStoneCore.Model.Cards.FromId("CS2_093");
+            var unrelatedWarrior = SabberStoneCore.Model.Cards.FromId("CS2_108");
+            var mageFireball = SabberStoneCore.Model.Cards.FromId("CS2_029");
+
+            Check(ui.CanAdd(visitedPaladin1905, 0), "LocalCollectionUI.CanAdd allows visited-class ISLAND_VACATION card with Tourist");
+            Check(!ui.CanAdd(secondMageTourist, 0), "LocalCollectionUI.CanAdd rejects a second same-class Tourist");
+            Check(!ui.CanAdd(paladinTourist, 0), "LocalCollectionUI.CanAdd rejects a visited-class Tourist");
+            Check(!ui.CanAdd(non1905Paladin, 0), "LocalCollectionUI.CanAdd rejects non-1905 visited-class card");
+            Check(!ui.CanAdd(unrelatedWarrior, 0), "LocalCollectionUI.CanAdd rejects unrelated class card");
+
+            var pool = new[] { visitedPaladin1905, secondMageTourist, paladinTourist, non1905Paladin, unrelatedWarrior, mageFireball, SabberStoneCore.Model.Cards.FromId("VAC_424") };
+            var catalog = ui.CatalogCards(pool);
+            var catalogIds = catalog.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+            Check(catalogIds.Contains("VAC_558") && catalogIds.Contains("CS2_029") && catalogIds.Contains("VAC_424"),
+                "LocalCollectionUI.CatalogCards includes visited-class 1905 card, hero cards, and current Tourist");
+            Check(!catalogIds.Contains("WORK_063") && !catalogIds.Contains("VAC_507"),
+                "LocalCollectionUI.CatalogCards excludes additional Tourists");
+            Check(!catalogIds.Contains("CS2_093") && !catalogIds.Contains("CS2_108"),
+                "LocalCollectionUI.CatalogCards excludes non-1905 visited-class and unrelated class cards");
+        }
     }
 
     Check(LocalProfile.NextStars(0, "Lost") == 0, "Bronze loss");

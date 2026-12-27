@@ -183,39 +183,75 @@ internal static class TouristsProof
         DeckbuildingRules.Validate(new[] { "VAC_413", "VAC_341", "JAIL_831" }, CardClass.HUNTER,
             new Dictionary<string, string[]> { [DeckbuildingRules.Underbelly] = new[] { beast.Id } },
             FormatType.FT_WILD, complete: false);
+
+        // Direct DeckbuildingRules.Bind checks via Game construction (constructed vs drafted/simulation exceptions).
+        Game BindGame(CardClass heroClass, string[] deckIds, bool drafted = false, bool unrestricted = false) =>
+            new Game(new GameConfig
+            {
+                RandomSeed = 99, StartPlayer = 1, Shuffle = false, SkipMulligan = true,
+                History = false, Logging = false, FormatType = FormatType.FT_WILD,
+                Player1HeroClass = heroClass, Player2HeroClass = CardClass.MAGE,
+                Player1Deck = deckIds.Select(Cards.FromId).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
+                DraftedDecks = drafted, AllowUnrestrictedDecks = unrestricted
+            });
+        // Valid Tourist + visited-class 1905 deck passes Bind.
+        _ = BindGame(CardClass.MAGE, new[] { "VAC_424", "VAC_558" }.Concat(Enumerable.Repeat("CS2_182", 28)).ToArray());
+        // Valid Warlock + Darkmarrow + 3 DK runes passes Bind.
+        _ = BindGame(CardClass.WARLOCK, new[] { "VAC_503", "VAC_426", "VAC_436" }.Concat(Enumerable.Repeat("CS2_182", 27)).ToArray());
+        // Invalid Tourist class mix (off-class Tourist / visited card without Tourist / non-1905 card) fails Bind.
+        Reject(() => BindGame(CardClass.MAGE, new[] { "VAC_558" }.Concat(Enumerable.Repeat("CS2_182", 29)).ToArray()),
+            "Bind rejects visited-class 1905 card without Tourist");
+        Reject(() => BindGame(CardClass.MAGE, new[] { "VAC_503", "VAC_427" }.Concat(Enumerable.Repeat("CS2_182", 28)).ToArray()),
+            "Bind rejects off-class Tourist");
+        Reject(() => BindGame(CardClass.MAGE, new[] { "VAC_424", "CS2_093" }.Concat(Enumerable.Repeat("CS2_182", 28)).ToArray()),
+            "Bind rejects non-1905 visited-class card");
+        // Extra Tourist fails Bind.
+        Reject(() => BindGame(CardClass.MAGE, new[] { "VAC_424", "WORK_063" }.Concat(Enumerable.Repeat("CS2_182", 28)).ToArray()),
+            "Bind rejects extra Tourist in constructed deck");
+        // Darkmarrow rune overflow (>3 runes) fails Bind.
+        Reject(() => BindGame(CardClass.WARLOCK, new[] { "VAC_503", "VAC_513", "WORK_070" }.Concat(Enumerable.Repeat("CS2_182", 27)).ToArray()),
+            "Bind rejects Warlock + Darkmarrow DK rune overflow");
+        // Drafted and explicit simulation opt-out preserve unrestricted deck construction.
+        _ = BindGame(CardClass.MAGE, new[] { "VAC_424", "WORK_063", "CS2_093" }.Concat(Enumerable.Repeat("CS2_182", 27)).ToArray(), drafted: true);
+        _ = BindGame(CardClass.MAGE, new[] { "VAC_558", "CS2_093" }.Concat(Enumerable.Repeat("CS2_182", 28)).ToArray(), unrestricted: true);
     }
 
     private static void ProfileSaveReloadChecks()
     {
-        // Only run full LocalProfile Wild save/reload assertions once Tourists are admitted (or verify via WildDraft when admitted).
+        // Only run full LocalProfile Wild save/reload assertions once Tourists are admitted.
         if (!LocalDecks.IsAdmittedWildCard("VAC_424")) return;
 
+        // Isolated test-only admitted fixtures for visited-class 1905 cards (production wave 12 stays untouched).
+        using var testAdmitted = LocalDecks.WithTestAdmittedWildCards("VAC_558", "VAC_426", "VAC_436", "VAC_513", "WORK_070");
         var temp = Directory.CreateTempSubdirectory("tourists-profile-");
         try
         {
             string path = Path.Combine(temp.FullName, "profile.xml");
             var options = new ProfileOptions { InfiniteDust = true };
-            long deckId;
-            var filler = Enumerable.Range(0, 14).SelectMany(_ => new[] { "CS2_182" }).ToArray();
+            long deckId, dkDeckId;
             var neutralPairs = new[] {
                 "CS2_179", "CS2_182", "CS2_200", "CS2_222", "CS2_120", "CS2_171", "CS2_172",
                 "CS2_173", "EX1_015", "EX1_019", "EX1_096", "EX1_066", "EX1_007", "EX1_556"
             }.SelectMany(id => new[] { id, id }).ToArray(); // 28 cards
-            var deckCards = new[] { "VAC_424", "CS2_029" }.Concat(neutralPairs).ToArray(); // 30 cards (Mage + Raylla)
-            Check(deckCards.Length == 30, "test Mage Tourist deck has 30 cards");
+            var deckCards = new[] { "VAC_424", "VAC_558" }.Concat(neutralPairs).ToArray(); // 30 cards (Mage + Raylla + admitted Paladin 1905)
+            var dkCards = new[] { "VAC_503", "VAC_426", "VAC_436" }.Concat(neutralPairs.Take(27)).ToArray(); // 30 cards (Warlock + Darkmarrow + 3 DK runes)
+            Check(deckCards.Length == 30 && dkCards.Length == 30, "test Tourist decks have 30 cards");
 
             using (var p = new LocalProfile(path, options))
             {
+                var seedCards = deckCards.Concat(dkCards).Concat(new[] { "VAC_513", "WORK_070", "WORK_063" });
                 p.CommitChange(next =>
                 {
-                    foreach (var grp in deckCards.GroupBy(id => id, StringComparer.Ordinal))
+                    foreach (var grp in seedCards.GroupBy(id => id, StringComparer.Ordinal))
                     {
                         var existing = next.Collection.SingleOrDefault(row => row.Id == grp.Key);
-                        if (existing == null) next.Collection.Add(new LocalCardCount { Id = grp.Key, Count = grp.Count(), Acquired = grp.Count() });
+                        int need = Math.Min(grp.Count(), LocalEconomy.PlayableCap(Cards.FromId(grp.Key)));
+                        if (existing == null) next.Collection.Add(new LocalCardCount { Id = grp.Key, Count = need, Acquired = need });
                         else
                         {
-                            existing.Count = Math.Max(existing.Count, grp.Count());
-                            existing.Acquired = Math.Max(existing.Acquired, grp.Count());
+                            existing.Count = Math.Max(existing.Count, need);
+                            existing.Acquired = Math.Max(existing.Acquired, need);
                         }
                     }
                     return true;
@@ -223,24 +259,39 @@ internal static class TouristsProof
                 var draft = p.CreateDraft("Raylla Wild", "HERO_08", LocalProfile.WildFormat);
                 deckId = draft.Id;
                 p.SaveDraft(deckId, "Raylla Wild", "HERO_08", deckCards, draft.SortOrder, format: LocalProfile.WildFormat);
-                Check(p.IsDeckComplete(deckId), "owned 30-card Wild Tourist deck is complete and playable");
+                Check(p.IsDeckComplete(deckId), "owned 30-card Mage + Raylla + visited Paladin 1905 deck is complete and playable");
                 // Reject adding a second Tourist (WORK_063) to the same Mage deck.
                 Reject(() => p.SaveDraft(deckId, "Two Tourists", "HERO_08", new[] { "VAC_424", "WORK_063" }, draft.SortOrder, format: LocalProfile.WildFormat),
                     "LocalProfile.SaveDraft rejects 2 Tourists in the same deck");
                 // Reject off-class Tourist (VAC_503 in Mage).
                 Reject(() => p.SaveDraft(deckId, "Wrong Tourist", "HERO_08", new[] { "VAC_503" }, draft.SortOrder, format: LocalProfile.WildFormat),
                     "LocalProfile.SaveDraft rejects off-class Tourist");
+
+                // Warlock + Summoner Darkmarrow + admitted 3-rune DK 1905 cards saves cleanly; 4-rune overflow fails.
+                var dkDraft = p.CreateDraft("Darkmarrow Wild", "HERO_07", LocalProfile.WildFormat);
+                dkDeckId = dkDraft.Id;
+                p.SaveDraft(dkDeckId, "Darkmarrow Wild", "HERO_07", dkCards, dkDraft.SortOrder, format: LocalProfile.WildFormat);
+                Check(p.IsDeckComplete(dkDeckId), "owned 30-card Warlock + Darkmarrow + 3-rune DK 1905 deck is complete and playable");
+                Reject(() => p.SaveDraft(dkDeckId, "Darkmarrow Overflow", "HERO_07", new[] { "VAC_503", "VAC_513", "WORK_070" }, dkDraft.SortOrder, format: LocalProfile.WildFormat),
+                    "LocalProfile.SaveDraft rejects Warlock + Darkmarrow DK rune overflow (>3 runes)");
+                Reject(() => p.SaveDraft(dkDeckId, "Darkmarrow Removed", "HERO_07", new[] { "VAC_426" }, dkDraft.SortOrder, format: LocalProfile.WildFormat),
+                    "LocalProfile.SaveDraft rejects admitted DK 1905 card once Darkmarrow is removed");
             }
             using (var reloaded = new LocalProfile(path, options))
             {
                 var saved = reloaded.GetDraft(deckId);
-                Check(saved != null && saved.Format == LocalProfile.WildFormat && saved.Cards.Contains("VAC_424"),
-                    "Wild Tourist deck survives save/reload");
-                Check(reloaded.IsDeckComplete(deckId), "reloaded Wild Tourist deck remains complete");
+                Check(saved != null && saved.Format == LocalProfile.WildFormat && saved.Cards.Contains("VAC_424") && saved.Cards.Contains("VAC_558"),
+                    "Wild Tourist + visited-class 1905 deck survives save/reload");
+                Check(reloaded.IsDeckComplete(deckId), "reloaded Wild Tourist + visited-class 1905 deck remains complete");
                 var built = LocalDecks.WildDraft(saved.Name, saved.Hero, saved.Cards.ToArray(), saved.Sideboards, complete: true);
-                Check(built.Build().Count == 30, "reloaded Wild Tourist deck builds cleanly");
+                Check(built.Build().Count == 30, "reloaded Wild Tourist + visited-class 1905 deck builds cleanly");
 
-                // Deck-code round-trip via DeckSerializer for Wild Tourist deck.
+                var savedDk = reloaded.GetDraft(dkDeckId);
+                Check(savedDk != null && savedDk.Cards.Contains("VAC_503") && savedDk.Cards.Contains("VAC_426") && savedDk.Cards.Contains("VAC_436"),
+                    "Warlock + Darkmarrow + 3-rune DK 1905 deck survives save/reload");
+                Check(reloaded.IsDeckComplete(dkDeckId), "reloaded Darkmarrow 3-rune deck remains complete");
+
+                // Deck-code round-trip via DeckSerializer for Mage + Raylla + admitted visited-class VAC_558 deck.
                 var deckDto = new Deck
                 {
                     HeroDbfId = Cards.FromId("HERO_08").AssetId,
@@ -250,24 +301,26 @@ internal static class TouristsProof
                 string code = DeckSerializer.Serialize(deckDto, includeComments: false);
                 var decoded = DeckSerializer.Deserialize(code);
                 var decodedIds = decoded.CardDbfIds.SelectMany(kv => Enumerable.Repeat(Cards.FromAssetId(kv.Key).Id, kv.Value)).ToArray();
-                Check(decoded.Format == FormatType.FT_WILD && decodedIds.Contains("VAC_424") && decodedIds.Length == 30,
-                    "Wild Tourist deck survives DeckSerializer deck-code round-trip");
+                Check(decoded.Format == FormatType.FT_WILD && decodedIds.Contains("VAC_424") && decodedIds.Contains("VAC_558") && decodedIds.Length == 30,
+                    "Wild Tourist + visited-class 1905 deck survives DeckSerializer deck-code round-trip");
                 Check(LocalDecks.WildDraft("RoundTrip", "HERO_08", decodedIds, null, complete: true).Build().Count == 30,
-                    "deck-code round-tripped Wild Tourist deck validates and builds");
+                    "deck-code round-tripped Wild Tourist + visited-class deck validates and builds");
 
-                // Removing the Tourist rejects keeping off-class 1905 cards and marks the incomplete deck unplayable.
-                var withoutTourist = saved.Cards.Where(id => id != "VAC_424").ToArray();
-                Reject(() => reloaded.SaveDraft(deckId, saved.Name, saved.Hero, withoutTourist.Append("VAC_558").ToArray(), saved.SortOrder, format: LocalProfile.WildFormat),
-                    "removing the Tourist while keeping an off-class 1905 card is rejected");
-                Reject(() => LocalDecks.WildDraft("Removed Tourist", "HERO_08", withoutTourist.Append("VAC_558").ToArray(), null, complete: false),
-                    "LocalDecks.WildDraft rejects off-class 1905 card once Tourist is removed");
-                reloaded.SaveDraft(deckId, saved.Name, saved.Hero, withoutTourist, saved.SortOrder, format: LocalProfile.WildFormat);
+                // Removing the Tourist while keeping the ADMITTED visited-class VAC_558 fails strictly due to missing Tourist!
+                var withoutTouristKeepingVisited = saved.Cards.Where(id => id != "VAC_424").ToArray();
+                Check(LocalDecks.IsAdmittedWildCard("VAC_558"), "VAC_558 is admitted inside test fixture scope");
+                Reject(() => reloaded.SaveDraft(deckId, saved.Name, saved.Hero, withoutTouristKeepingVisited, saved.SortOrder, format: LocalProfile.WildFormat),
+                    "removing Raylla while keeping admitted visited-class VAC_558 is rejected");
+                Reject(() => LocalDecks.WildDraft("Removed Tourist", "HERO_08", withoutTouristKeepingVisited, null, complete: false),
+                    "LocalDecks.WildDraft rejects admitted visited-class VAC_558 once Raylla is removed");
+                var withoutTouristOrVisited = saved.Cards.Where(id => id != "VAC_424" && id != "VAC_558").ToArray();
+                reloaded.SaveDraft(deckId, saved.Name, saved.Hero, withoutTouristOrVisited, saved.SortOrder, format: LocalProfile.WildFormat);
             }
             using (var afterRemoval = new LocalProfile(path, options))
             {
                 var broken = afterRemoval.GetDraft(deckId);
-                Check(broken != null && !broken.Cards.Contains("VAC_424") && broken.Cards.Count == 29,
-                    "stored Wild deck after removing its Tourist reloads cleanly");
+                Check(broken != null && !broken.Cards.Contains("VAC_424") && !broken.Cards.Contains("VAC_558") && broken.Cards.Count == 28,
+                    "stored Wild deck after removing Tourist and visited card reloads cleanly");
                 Check(!afterRemoval.IsDeckComplete(deckId) && !string.IsNullOrEmpty(afterRemoval.NotPlayableReason(deckId)),
                     "removing the Tourist cleanly marks the Wild deck incomplete/unplayable");
             }
@@ -467,6 +520,25 @@ internal static class TouristsProof
         End(g);
         Generic.DamageCharFunc(p2.Hero, p1.Hero, 3, false);
         Check(p1.Hero.Armor == 2, "Aranna does not redirect damage taken on opponent's turn");
+
+        // Freezing attacker triggers Aranna's redirect: combat attribution is preserved and the actual recipient is Frozen!
+        var gf = NewGame(122, CardClass.DEMONHUNTER, CardClass.MAGE);
+        var fp1 = gf.Player1;
+        var fp2 = gf.Player2;
+        Play(fp1, "VAC_501");
+        var waterEle = Summon(fp2, "CS2_033"); // 3/6 Freeze any character damaged by this minion
+        fp1.Hero.AttackDamage = 2;
+        int damageCountBefore = gf.HistoryFacts.Query.Damage().Count();
+        Check(gf.Process(HeroAttackTask.Any(fp1, waterEle)), "hero attacks Freezing Water Elemental");
+        Check(fp1.Hero.Damage == 0 && !fp1.Hero.IsFrozen,
+            "Aranna redirects Water Elemental's Freeze recoil away from own hero");
+        var redirectedHit = gf.HistoryFacts.Query.Damage().Skip(damageCountBefore)
+            .Single(d => d.SourceId == waterEle.Id);
+        var actualRecipient = (ICharacter)gf.IdEntityDic[redirectedHit.VictimId];
+        Check(redirectedHit.Cause == HistoryDamageCause.Combat && redirectedHit.AttackId != 0 && redirectedHit.Amount == 3,
+            "redirected recoil preserves Combat damage attribution and AttackId");
+        Check(actualRecipient.Controller == fp2 && actualRecipient.IsFrozen,
+            "actual enemy recipient of Aranna's redirected Freezing combat hit is Frozen");
     }
 
     private static void SummonerDarkmarrowCheck()
@@ -689,32 +761,58 @@ internal static class TouristsProof
         Check(p1.Choice == null && wisp.AttackDamage == 6 && wisp.Health == 7 && ogre.AttackDamage == 1 && ogre.Health == 1,
             "AI smartly swaps friendly 1/1 with enemy 6/7 via Chillin' Vol'jin");
 
-        // 2. Automated Player + NPC AI soak exercising ALL 13 Tourists across legal 1-Tourist decks with zero softlocks/NREs!
+        // 2. Automated Player + NPC AI soak exercising ALL 13 Tourists across validated class-legal 1-Tourist decks!
         string[] allTouristIds =
         {
             "VAC_336", "VAC_340", "VAC_413", "VAC_424", "VAC_437", "VAC_450", "VAC_501",
             "VAC_503", "VAC_507", "VAC_519", "VAC_957", "WORK_013", "WORK_063"
         };
-        var baseFill = new[] {
-            "CS2_182", "CS2_189", "CS2_024", "CS2_029", "CS2_023", "CS2_032", "CS2_005",
-            "EX1_096", "EX1_319", "CS2_231", "CS2_200", "CS2_172", "CS2_173", "CS2_120", "CS2_179", "CS2_118", "CS2_234"
+        var neutralFill = new[] {
+            "CS2_182", "CS2_189", "EX1_096", "CS2_222", "CS2_231", "CS2_200", "CS2_172", "CS2_173",
+            "CS2_120", "CS2_179", "CS2_118", "EX1_066", "CS2_171", "EX1_015", "EX1_019"
         };
+        var classSpells = new Dictionary<CardClass, string[]>
+        {
+            [CardClass.MAGE] = new[] { "CS2_024", "CS2_029" },
+            [CardClass.PALADIN] = new[] { "CS2_087", "CS2_092" },
+            [CardClass.PRIEST] = new[] { "CS1_130", "CS2_004" },
+            [CardClass.WARLOCK] = new[] { "EX1_302", "CS2_062" },
+            [CardClass.HUNTER] = new[] { "DS1_184", "EX1_538" },
+            [CardClass.WARRIOR] = new[] { "CS2_108", "EX1_400" },
+            [CardClass.DRUID] = new[] { "CS2_005", "CS2_008" },
+            [CardClass.ROGUE] = new[] { "CS2_072", "CS2_073" },
+            [CardClass.SHAMAN] = new[] { "EX1_238", "CS2_045" },
+            [CardClass.DEMONHUNTER] = new[] { "BT_351", "BT_491" },
+            [CardClass.DEATHKNIGHT] = new[] { "RLK_015", "RLK_024" }
+        };
+        List<Card> BuildLegalTouristDeck(string touristId, out CardClass heroClass)
+        {
+            var tourist = Cards.FromId(touristId);
+            heroClass = tourist.Class;
+            var spells = classSpells.TryGetValue(heroClass, out var s) ? s : Array.Empty<string>();
+            var ids = new[] { touristId }
+                .Concat(spells)
+                .Concat(neutralFill.SelectMany(id => new[] { id, id }))
+                .Take(30).ToArray();
+            DeckbuildingRules.Validate(ids, heroClass, null, FormatType.FT_WILD, complete: true);
+            return ids.Select(Cards.FromId).ToList();
+        }
         var soakBudget = new BotBudget(depth: 2, branch: 6, nodes: 48, milliseconds: 400);
         var played = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < allTouristIds.Length; i++)
         {
             string p1Tourist = allTouristIds[i];
             string p2Tourist = allTouristIds[(i + 1) % allTouristIds.Length];
-            var d1 = new[] { p1Tourist }.Concat(baseFill).Concat(baseFill).Take(30).Select(Cards.FromId).ToList();
-            var d2 = new[] { p2Tourist }.Concat(baseFill).Concat(baseFill).Take(30).Select(Cards.FromId).ToList();
+            var d1 = BuildLegalTouristDeck(p1Tourist, out var p1Class);
+            var d2 = BuildLegalTouristDeck(p2Tourist, out var p2Class);
             var soak = new Game(new GameConfig
             {
                 RandomSeed = 300 + i,
                 StartPlayer = 1,
                 Shuffle = true,
                 SkipMulligan = true,
-                Player1HeroClass = CardClass.PRIEST,
-                Player2HeroClass = CardClass.WARLOCK,
+                Player1HeroClass = p1Class,
+                Player2HeroClass = p2Class,
                 History = false,
                 Logging = false,
                 Player1Deck = d1,

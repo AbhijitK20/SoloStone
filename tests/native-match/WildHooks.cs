@@ -16,10 +16,14 @@ internal static partial class PoweredUpGlowTests
             var match = new NativeMatch((id, message) => {
                 if (id == 17 && message is PegasusGame.EntityChoices choices && choices.PlayerId == 1) opening = choices;
             }) { StartingPlayer = first };
-            var deck = new[] { "SW_028", "TLC_830", "SW_031", "UNG_942", "SW_322", "TLC_EVENT_400" }
-                .Concat(Enumerable.Repeat("CS2_182", 24)).Select(Cards.FromId).ToList();
-            typeof(NativeMatch).GetField("playerCards", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                .SetValue(match, deck);
+            var questIds = new[] { "SW_028", "TLC_830", "SW_031", "UNG_942", "SW_322", "TLC_EVENT_400" }
+                .Concat(Enumerable.Repeat("CS2_182", 24)).ToArray();
+            var draftedDeck = new LocalDeck("quests", "quests", "HERO_08", "Bot", "", DeckStyle.Value, Array.Empty<string>(), questIds, drafted: true);
+            var oppDrafted = new LocalDeck("opp", "opp", "HERO_08", "Bot", "", DeckStyle.Value, Array.Empty<string>(), Enumerable.Repeat("CS2_182", 30).ToArray(), drafted: true);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(NativeMatch).GetField("playerDeck", flags).SetValue(match, draftedDeck);
+            typeof(NativeMatch).GetField("opponentDeck", flags).SetValue(match, oppDrafted);
+            typeof(NativeMatch).GetField("playerCards", flags).SetValue(match, questIds.Select(Cards.FromId).ToList());
             match.Start();
             var ids = opening.Entities.Select(id => match.Game.IdEntityDic[id].Card.Id).Where(id => id != "GAME_005").ToList();
             Check(ids.Count == (first == 1 ? 3 : 4) && ids.Take(2).All(id => id == "TLC_830" || id == "UNG_942")

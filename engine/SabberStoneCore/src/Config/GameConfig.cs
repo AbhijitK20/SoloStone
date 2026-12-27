@@ -122,6 +122,9 @@ namespace SabberStoneCore.Config
 		public FormatType FormatType { get; set; } = FormatType.FT_STANDARD;
         // An Arena match uses drafted lists. Classic format and class restrictions still apply.
         public bool DraftedDecks { get; set; }
+        // Explicit opt-out for synthetic simulations/tests that intentionally mix classes outside constructed deck rules.
+        [field: NonSerialized]
+        public bool AllowUnrestrictedDecks { get; set; }
 
 
 		/// <summary>

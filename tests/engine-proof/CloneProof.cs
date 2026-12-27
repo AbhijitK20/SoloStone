@@ -419,7 +419,8 @@ internal static class CloneProof
                 History = sourceHistory, Logging = false, FormatType = FormatType.FT_WILD,
                 Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.MAGE,
                 Player1Deck = Enumerable.Range(0, 30).Select(i => Cards.FromId(cards[i % cards.Length])).ToList(),
-                Player2Deck = Enumerable.Range(0, 30).Select(i => Cards.FromId(cards[(i + 3) % cards.Length])).ToList()
+                Player2Deck = Enumerable.Range(0, 30).Select(i => Cards.FromId(cards[(i + 3) % cards.Length])).ToList(),
+                AllowUnrestrictedDecks = true
             });
             game.StartGame();
             var policy = new PolicyRandom((ulong)seed);

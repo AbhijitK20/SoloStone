@@ -89,13 +89,23 @@ namespace SabberStoneCore.Actions
                 }
             }
         }
-        internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted)
+        internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted, bool enforceConstructedClasses = true)
         {
-            Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, drafted: drafted);
-            if (format == FormatType.FT_CLASSIC &&
-                (!Cards.HeroClasses.Contains(owner.BaseClass) ||
-                 owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass))))
-                throw new InvalidOperationException("Invalid class for Classic deck.");
+            if (format == FormatType.FT_CLASSIC)
+            {
+                Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, drafted: drafted);
+                if (!Cards.HeroClasses.Contains(owner.BaseClass) ||
+                    owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass)))
+                    throw new InvalidOperationException("Invalid class for Classic deck.");
+            }
+            else if (enforceConstructedClasses && !drafted && Cards.HeroClasses.Contains(owner.BaseClass))
+            {
+                Validate(owner.DeckCards.Select(c => c.Id), owner.BaseClass, sideboards, format, complete: true, drafted: false);
+            }
+            else
+            {
+                Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, drafted: drafted);
+            }
             if (sideboards == null) return;
             foreach (var row in sideboards.OrderBy(row => row.Key, StringComparer.Ordinal))
                 foreach (string id in row.Value)

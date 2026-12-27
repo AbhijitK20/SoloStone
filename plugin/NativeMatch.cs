@@ -1040,6 +1040,7 @@ public sealed class NativeMatch
 #if ENGINE_SOURCE
                 FormatType = classic ? FormatType.FT_CLASSIC : FormatType.FT_WILD,
                 DraftedDecks = playerDeck?.Drafted == true && opponentDeck?.Drafted == true,
+                AllowUnrestrictedDecks = setup != null,
 #else
                 FormatType = FormatType.FT_WILD,
 #endif

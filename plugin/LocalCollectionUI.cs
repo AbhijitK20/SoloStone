@@ -490,12 +490,25 @@ internal sealed class LocalCollectionUI
         catch (InvalidOperationException) { return false; }
     }
 
-    private bool CanAdd(EngineCard card, int deckCount)
+    private SabberStoneCore.Enums.CardClass DraftTouristClass(EngineCard hero)
+    {
+        if (hero == null) return SabberStoneCore.Enums.CardClass.INVALID;
+        try { return LocalDecks.TouristClass(draftCards.Select(SabberStoneCore.Model.Cards.FromId), hero.Class); }
+        catch (InvalidOperationException) { return SabberStoneCore.Enums.CardClass.INVALID; }
+    }
+
+    private bool HasDraftTourist() =>
+        draftCards.Any(id => LocalDecks.IsTourist(SabberStoneCore.Model.Cards.FromId(id)));
+
+    internal bool CanAdd(EngineCard card, int deckCount)
     {
         EngineCard hero = SabberStoneCore.Model.Cards.FromId(draftHero);
+        if (hero == null || card == null) return false;
+        if (LocalDecks.IsTourist(card) && HasDraftTourist()) return false;
+        var touristClass = DraftTouristClass(hero);
         int size = card[(SabberStoneCore.Enums.GameTag)997];
         if (size <= 0) size = LocalDecks.DeckSize(draftCards);
-        return hero != null && LocalDecks.IsAllowedInDeck(card, hero.Class)
+        return LocalDecks.IsAllowedInDeck(card, hero.Class, touristClass)
             && deckCount < Owned(card.Id) && deckCount < LocalEconomy.PlayableCap(card) && draftCards.Count < size;
     }
 
@@ -506,10 +519,17 @@ internal sealed class LocalCollectionUI
         return Sort(LocalDecks.CustomCards.Where(card => collectionFilter == "All" || (hero != null && LocalDecks.IsAllowedInDeck(card, hero.Class))));
     }
 
-    private List<EngineCard> CatalogCards()
+    internal List<EngineCard> CatalogCards() => CatalogCards(LocalDecks.CustomCards);
+
+    internal List<EngineCard> CatalogCards(IEnumerable<EngineCard> sourceCards)
     {
         EngineCard hero = SabberStoneCore.Model.Cards.FromId(draftHero);
-        return Sort(LocalDecks.CustomCards.Where(card => hero != null && LocalDecks.IsAllowedInDeck(card, hero.Class)));
+        if (hero == null) return new List<EngineCard>();
+        var touristClass = DraftTouristClass(hero);
+        bool hasTourist = HasDraftTourist();
+        return Sort(sourceCards.Where(card => card != null
+            && LocalDecks.IsAllowedInDeck(card, hero.Class, touristClass)
+            && (!hasTourist || !LocalDecks.IsTourist(card) || draftCards.Contains(card.Id))));
     }
 
     private static List<EngineCard> Sort(IEnumerable<EngineCard> cards) => cards.OrderBy(card => card.Cost)

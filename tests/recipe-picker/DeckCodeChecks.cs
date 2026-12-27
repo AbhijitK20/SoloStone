@@ -317,21 +317,40 @@ internal static class DeckCodeChecks
             // Tourist Wild deck codes and Death Knight Tourist rune support (NativeDeckRunes).
             if (LocalDecks.IsAdmittedWildCard("VAC_424"))
             {
-                var touristPlan = NativeDeckCodeImport.Plan(Mage, "Raylla Wild", null,
-                    Main(("VAC_424", 1), ("WORK_063", 1), ("VAC_503", 1), (neutral[0], 2)), null, wild: true);
-                Check(touristPlan.IsWild && touristPlan.OverLimit == 1 && touristPlan.WrongClass == 1
-                    && touristPlan.Cards.SequenceEqual(new[] { "VAC_424", neutral[0], neutral[0] }),
-                    "Wild Tourist import keeps first legal Tourist, drops 2nd Mage Tourist as OverLimit and Warlock Tourist as WrongClass");
-                var savedTourist = profile.CreateDraftFromCode(touristPlan.Name, touristPlan.Hero, touristPlan.Cards, touristPlan.Sideboards, LocalProfile.WildFormat);
-                Check(savedTourist.Cards.Contains("VAC_424") && savedTourist.Format == LocalProfile.WildFormat,
-                    "imported Wild Tourist deck commits cleanly");
-                Check(NativeDeckRunes.HasRunes("HERO_07", new[] { "VAC_503" })
-                    && !NativeDeckRunes.HasRunes("HERO_07", new[] { neutral[0] }),
-                    "Warlock gains Death Knight rune slots only with Summoner Darkmarrow");
-                var dkOrder = NativeDeckRunes.Order("HERO_07", new[] { "VAC_503", "VAC_426", "VAC_436" });
-                Check(dkOrder.SequenceEqual(new[] { RuneType.RT_BLOOD, RuneType.RT_FROST, RuneType.RT_UNHOLY })
-                    && NativeDeckRunes.Compatible("HERO_07", new[] { "VAC_503", "VAC_426", "VAC_436" }, dkOrder),
-                    "NativeDeckRunes computes and validates 3-rune order for Warlock + Darkmarrow");
+                using (LocalDecks.WithTestAdmittedWildCards("VAC_558", "VAC_426", "VAC_436", "VAC_513", "WORK_070"))
+                {
+                    string touristPath = Path.Combine(root, "tourist-profile.xml");
+                    var touristPlan = NativeDeckCodeImport.Plan(Mage, "Raylla Wild", null,
+                        Main(("VAC_424", 1), ("VAC_558", 1), ("WORK_063", 1), ("VAC_503", 1), (neutral[0], 2)), null, wild: true);
+                    Check(touristPlan.IsWild && touristPlan.OverLimit == 1 && touristPlan.WrongClass == 1
+                        && touristPlan.Cards.SequenceEqual(new[] { "VAC_424", "VAC_558", neutral[0], neutral[0] }),
+                        "Wild Tourist import keeps first legal Tourist + visited-class 1905 card, drops 2nd Mage Tourist as OverLimit and Warlock Tourist as WrongClass");
+                    using (var touristProfile = new LocalProfile(touristPath))
+                    {
+                        var savedTourist = touristProfile.CreateDraftFromCode(touristPlan.Name, touristPlan.Hero, touristPlan.Cards, touristPlan.Sideboards, LocalProfile.WildFormat);
+                        Check(savedTourist.Cards.Contains("VAC_424") && savedTourist.Cards.Contains("VAC_558") && savedTourist.Format == LocalProfile.WildFormat,
+                            "imported Wild Tourist deck with visited-class 1905 card commits cleanly");
+                    }
+
+                    // Without the Tourist, the admitted visited-class 1905 card is dropped as WrongClass.
+                    var noTouristPlan = NativeDeckCodeImport.Plan(Mage, "No Tourist", null,
+                        Main(("VAC_558", 1), (neutral[0], 2)), null, wild: true);
+                    Check(noTouristPlan.WrongClass == 1 && !noTouristPlan.Cards.Contains("VAC_558"),
+                        "admitted visited-class 1905 card without Tourist is dropped as WrongClass");
+
+                    // Warlock + Summoner Darkmarrow DK rune import (3-rune fits; 4-rune overflows as OverLimit).
+                    var darkmarrowFit = NativeDeckCodeImport.Plan("HERO_07", "Darkmarrow Runes", null,
+                        Main(("VAC_503", 1), ("VAC_426", 1), ("VAC_436", 1), ("WORK_070", 1)), null, wild: true);
+                    Check(darkmarrowFit.Cards.SequenceEqual(new[] { "VAC_503", "VAC_426", "VAC_436" }) && darkmarrowFit.OverLimit == 1,
+                        "Warlock + Darkmarrow import keeps valid 3-rune DK 1905 cards and drops overflowing rune card as OverLimit");
+                    Check(NativeDeckRunes.HasRunes("HERO_07", new[] { "VAC_503" })
+                        && !NativeDeckRunes.HasRunes("HERO_07", new[] { neutral[0] }),
+                        "Warlock gains Death Knight rune slots only with Summoner Darkmarrow");
+                    var dkOrder = NativeDeckRunes.Order("HERO_07", new[] { "VAC_503", "VAC_426", "VAC_436" });
+                    Check(dkOrder.SequenceEqual(new[] { RuneType.RT_BLOOD, RuneType.RT_FROST, RuneType.RT_UNHOLY })
+                        && NativeDeckRunes.Compatible("HERO_07", new[] { "VAC_503", "VAC_426", "VAC_436" }, dkOrder),
+                        "NativeDeckRunes computes and validates 3-rune order for Warlock + Darkmarrow");
+                }
             }
 
             // Over the copy limit across printings: refused whole.
