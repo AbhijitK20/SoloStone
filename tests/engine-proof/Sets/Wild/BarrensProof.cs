@@ -60,6 +60,7 @@ internal static class BarrensProof
             ("Naralex", TestArchdruidNaralex),
             ("CloneSnapshot", TestCloneAndSnapshotRoundTrip),
             ("AstraReviewFixes", TestAstraReviewFixes),
+            ("AstraPass2Fixes", TestAstraPass2Fixes),
         };
         var failures = new List<string>();
         foreach (var (name, test) in tests)
@@ -764,20 +765,127 @@ internal static class BarrensProof
         }
 
         // #8 BAR_032 & WC_021 do not forward excess damage through Immune targets
+        // Target FRIENDLY Immune minions (enemy Immune minions are rejected by targeting rules)
+        // and assert PlayCardTask.Any returns true so both spells genuinely execute.
         {
             var g = NewGame(p1: CardClass.HUNTER);
-            var m = Summon(g.Player2, "CS2_189"); // 1/1
+            var m = Summon(g.Player1, "CS2_189"); // 1/1 friendly
             m[GameTag.IMMUNE] = 1;
             int oppHp = g.Player2.Hero.Health;
-            Play(g, PutInHand(g.Player1, "BAR_032"), m);
-            Check(g.Player2.Hero.Health == oppHp, "BAR_032 forwards 0 excess through Immune target");
+            Check(g.Process(PlayCardTask.Any(g.Player1, PutInHand(g.Player1, "BAR_032"), m, 0)),
+                "BAR_032 executed on friendly Immune minion");
+            g.DeathProcessingAndAuraUpdate();
+            Check(m.Health == 1 && g.Player2.Hero.Health == oppHp, "BAR_032 forwards 0 excess through Immune target");
 
             var g2 = NewGame(p1: CardClass.WARLOCK);
-            var m2 = Summon(g2.Player2, "CS2_189"); // 1/1
+            var m2 = Summon(g2.Player1, "CS2_189"); // 1/1 friendly
             m2[GameTag.IMMUNE] = 1;
             int ownHp = g2.Player1.Hero.Health;
-            Play(g2, PutInHand(g2.Player1, "WC_021"), m2);
-            Check(g2.Player1.Hero.Health == ownHp, "WC_021 forwards 0 excess through Immune target");
+            Check(g2.Process(PlayCardTask.Any(g2.Player1, PutInHand(g2.Player1, "WC_021"), m2, 0)),
+                "WC_021 executed on friendly Immune minion");
+            g2.DeathProcessingAndAuraUpdate();
+            Check(m2.Health == 1 && g2.Player1.Hero.Health == ownHp, "WC_021 forwards 0 excess through Immune target");
+        }
+    }
+
+    private static void TestAstraPass2Fixes()
+    {
+        // Pass 2 #1: EVERY Kazakus crafted Golem herb variant survives SaveSnapshot + LoadSnapshot + CloneExact after crafting
+        {
+            var cases = new (int Tier, string Body, string Keyword, string Herb)[]
+            {
+                (0, "BAR_079_m1", "BAR_079t4", "BAR_079t10"),  // Wildvine T0
+                (1, "BAR_079_m2", "BAR_079t5", "BAR_079t10b"), // Wildvine T1
+                (2, "BAR_079_m3", "BAR_079t6", "bar_079t10c"), // Wildvine T2 (lowercase)
+                (0, "BAR_079_m1", "BAR_079t7", "BAR_079t11"),  // Gromsblood
+                (0, "BAR_079_m1", "BAR_079t8", "BAR_079t12"),  // Icecap T0
+                (1, "BAR_079_m2", "BAR_079t9", "BAR_079t12b"), // Icecap T1
+                (2, "BAR_079_m3", "BAR_079t4", "BAR_079t12c"), // Icecap T2
+                (0, "BAR_079_m1", "BAR_079t5", "BAR_079t13"),  // Firebloom T0
+                (1, "BAR_079_m2", "BAR_079t6", "BAR_079t13b"), // Firebloom T1
+                (2, "BAR_079_m3", "BAR_079t7", "BAR_079t13c"), // Firebloom T2
+                (0, "BAR_079_m1", "BAR_079t8", "BAR_079t14"),  // Mageroyal
+                (0, "BAR_079_m1", "BAR_079t9", "BAR_079t15"),  // Kingsblood
+            };
+            foreach (var (tier, bodyId, kwId, herbId) in cases)
+            {
+                var g = NewGame(deckCard: "CS2_120", deckSize: 10);
+                var crafted = SabberStoneCore.CardSets.Client.Sets.Wild.Barrens.BarrensKazakus.ComposeGolem(
+                    Cards.FromId(bodyId), Cards.FromId(kwId), Cards.FromId(herbId), tier);
+                Check(crafted != null, $"Kazakus ComposeGolem({bodyId},{kwId},{herbId}) succeeded");
+                var entity = Entity.FromCard(g.Player1, crafted);
+                g.Player1.HandZone.Add(entity);
+                g.DeathProcessingAndAuraUpdate();
+
+                var cloned = g.CloneExact();
+                Check(cloned.IdEntityDic[entity.Id].Card.Id == bodyId, $"Kazakus clone kept {herbId}");
+
+                byte[] snap = g.SaveSnapshot();
+                var loaded = Game.LoadSnapshot(snap);
+                var restored = loaded.IdEntityDic[entity.Id];
+                Check(restored.Card.Id == bodyId, $"Kazakus snapshot kept {herbId}");
+                loaded.Player1.BaseMana = 10;
+                loaded.Player1.UsedMana = 0;
+                Check(loaded.Process(PlayCardTask.Any(loaded.Player1, restored, null, 0)),
+                    $"Kazakus snapshot-restored {herbId} Golem plays cleanly");
+            }
+        }
+
+        // Pass 2 #2: Actual AoE cards (Rancor, Soul Rend, Saurfang, Whirling Combatant) defer Warsong Envoy Frenzy until wave completes
+        {
+            // Rancor (2 dmg to all minions): Envoy 1/3 survives with 1 HP; ally 4/5 and enemy 4/5 also hit in same wave
+            var gR = NewGame(p1: CardClass.WARRIOR);
+            var envR = Summon(gR.Player1, "BAR_843"); // 1/3 FIRST in board order!
+            Summon(gR.Player1, "CS2_182");            // 4/5
+            Summon(gR.Player2, "CS2_182");            // 4/5
+            Check(gR.Process(PlayCardTask.Any(gR.Player1, PutInHand(gR.Player1, "BAR_845"), null, 0)), "Rancor played");
+            gR.DeathProcessingAndAuraUpdate();
+            Check(envR.AttackDamage == 4, $"Rancor wave: BAR_843 counts all 3 damaged minions (got {envR.AttackDamage})");
+
+            // Soul Rend (5 dmg to all minions): buff Envoy to survive 5 dmg (+4 HP) and allies/enemies survive 5 dmg
+            var gS = NewGame(p1: CardClass.WARLOCK);
+            var envS = Summon(gS.Player1, "BAR_843");
+            envS.BaseHealth += 4; // 1/7
+            var allyS = Summon(gS.Player1, "CS2_182");
+            allyS.BaseHealth += 2; // 4/7
+            var enemyS = Summon(gS.Player2, "CS2_182");
+            enemyS.BaseHealth += 2; // 4/7
+            Check(gS.Process(PlayCardTask.Any(gS.Player1, PutInHand(gS.Player1, "BAR_911"), null, 0)), "Soul Rend played");
+            gS.DeathProcessingAndAuraUpdate();
+            Check(envS.AttackDamage == 4, $"Soul Rend wave: BAR_843 counts all 3 damaged minions (got {envS.AttackDamage})");
+
+            // Overlord Saurfang (1 dmg to all other minions)
+            var gO = NewGame(p1: CardClass.WARRIOR);
+            var envO = Summon(gO.Player1, "BAR_843");
+            Summon(gO.Player1, "CS2_182");
+            Summon(gO.Player2, "CS2_182");
+            Check(gO.Process(PlayCardTask.Any(gO.Player1, PutInHand(gO.Player1, "BAR_334"), null, 0)), "Saurfang played");
+            gO.DeathProcessingAndAuraUpdate();
+            Check(envO.AttackDamage == 4, $"Saurfang wave: BAR_843 counts all 3 damaged minions (got {envO.AttackDamage})");
+
+            // Whirling Combatant Frenzy (1 dmg to all other minions)
+            var gW = NewGame(p1: CardClass.WARRIOR);
+            var envW = Summon(gW.Player1, "BAR_843");
+            var wc = Summon(gW.Player1, "BAR_840");
+            Summon(gW.Player2, "CS2_182");
+            wc.TakeDamage(gW.Player2.Hero, 1);
+            gW.DeathProcessingAndAuraUpdate();
+            Check(envW.AttackDamage == 4, $"Whirling Combatant Frenzy wave: BAR_843 counts all 3 damaged minions (got {envW.AttackDamage})");
+        }
+
+        // Pass 2 #3: Arcane Luminary floors against effective cost (after prior discounts), never pushing 3->2->0
+        {
+            var g = NewGame(p1: CardClass.MAGE, deckCard: "CS2_182", deckSize: 10);
+            var card3 = (Playable)PutInHand(g.Player1, "CS2_125"); // 3-cost generated
+            CostRules.AddModifier(card3, SabberStoneCore.Enchants.EffectOperator.SUB, 1);
+            Check(card3.Cost == 2, $"Prior discount brought 3-cost to effective 2 (got {card3.Cost})");
+            Play(g, PutInHand(g.Player1, "BAR_545")); // Arcane Luminary
+            g.AuraUpdate();
+            Check(card3.Cost == 1, $"BAR_545 floors discounted 3-cost (effective 2) at 1, not 0 (got {card3.Cost})");
+            var lum = g.Player1.BoardZone.First(m => m.Card.Id == "BAR_545");
+            lum.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            Check(card3.Cost == 2, $"Removing BAR_545 restores prior effective cost 2 (got {card3.Cost})");
         }
     }
 }

@@ -185,22 +185,36 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             return result;
         }
 
+        internal static readonly (string Key, Action<Game, Controller, IEntity, IPlayable, TaskStack> Run)[] BattlecryRecipes =
+        {
+            ("barrens/kazakus/wildvine/t0/v1", WildvineT0),
+            ("barrens/kazakus/wildvine/t1/v1", WildvineT1),
+            ("barrens/kazakus/wildvine/t2/v1", WildvineT2),
+            ("barrens/kazakus/gromsblood/v1", GromsbloodCopy),
+            ("barrens/kazakus/icecap/t0/v1", IcecapT0),
+            ("barrens/kazakus/icecap/t1/v1", IcecapT1),
+            ("barrens/kazakus/icecap/all/v1", IcecapAll),
+            ("barrens/kazakus/firebloom/t0/v1", FirebloomT0),
+            ("barrens/kazakus/firebloom/t1/v1", FirebloomT1),
+            ("barrens/kazakus/firebloom/all/v1", FirebloomAll),
+        };
+
         private static ISimpleTask BuildBattlecry(int bcIndex, int tier) => (bcIndex, tier) switch
         {
             // Wildvine: Give your other minions +1/+1, +2/+2, +4/+4
-            (0, 0) => new CustomTask(WildvineT0),
-            (0, 1) => new CustomTask(WildvineT1),
-            (0, 2) => new CustomTask(WildvineT2),
+            (0, 0) => new CustomTask(BattlecryRecipes[0].Run),
+            (0, 1) => new CustomTask(BattlecryRecipes[1].Run),
+            (0, 2) => new CustomTask(BattlecryRecipes[2].Run),
             // Gromsblood: Summon a copy of this
-            (1, _) => new CustomTask(GromsbloodCopy),
+            (1, _) => new CustomTask(BattlecryRecipes[3].Run),
             // Icecap: Freeze 1 / 2 / all random enemy minions
-            (2, 0) => new CustomTask(IcecapT0),
-            (2, 1) => new CustomTask(IcecapT1),
-            (2, 2) => new CustomTask(IcecapAll),
+            (2, 0) => new CustomTask(BattlecryRecipes[4].Run),
+            (2, 1) => new CustomTask(BattlecryRecipes[5].Run),
+            (2, 2) => new CustomTask(BattlecryRecipes[6].Run),
             // Firebloom: Deal 3 damage to 1 / 2 / all random enemy minions
-            (3, 0) => new CustomTask(FirebloomT0),
-            (3, 1) => new CustomTask(FirebloomT1),
-            (3, 2) => new CustomTask(FirebloomAll),
+            (3, 0) => new CustomTask(BattlecryRecipes[7].Run),
+            (3, 1) => new CustomTask(BattlecryRecipes[8].Run),
+            (3, 2) => new CustomTask(BattlecryRecipes[9].Run),
             // Kingsblood: Draw 1 / 2 / 4
             (5, 0) => new DrawTask(DrawCount[0]),
             (5, 1) => new DrawTask(DrawCount[1]),
@@ -239,16 +253,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         private static void FirebloomT0(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack) => FirebloomRandom(g, c, s, 1);
         private static void FirebloomT1(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack) => FirebloomRandom(g, c, s, 2);
 
-        private static void FirebloomRandom(Game g, Controller c, IEntity s, int count)
-        {
-            foreach (var m in BarrensShared.PickRandomInteractable(g, c.Opponent.BoardZone.Interactable, count))
-                Generic.DamageCharFunc((IPlayable)s, m, 3, false);
-        }
+        private static void FirebloomRandom(Game g, Controller c, IEntity s, int count) =>
+            BarrensShared.DamageWave((IPlayable)s, BarrensShared.PickRandomInteractable(g, c.Opponent.BoardZone.Interactable, count), 3, false);
 
-        private static void FirebloomAll(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
-        {
-            foreach (var m in c.Opponent.BoardZone.Interactable.ToList())
-                Generic.DamageCharFunc((IPlayable)s, m, 3, false);
-        }
+        private static void FirebloomAll(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack) =>
+            BarrensShared.DamageWave((IPlayable)s, c.Opponent.BoardZone.Interactable, 3, false);
     }
 }

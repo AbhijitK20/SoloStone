@@ -788,8 +788,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         {
             int healed = HealingRules.RestoredHealthAmountThisTurn(c);
             if (healed <= 0) return;
-            foreach (var m in c.Opponent.BoardZone.Interactable.ToList())
-                Generic.DamageCharFunc((IPlayable)s, m, healed, false);
+            BarrensShared.DamageWave((IPlayable)s, c.Opponent.BoardZone.Interactable, healed, false);
         }
 
         private static void DevoutDungeoneer(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
@@ -950,8 +949,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         private static void SoulRend(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
             var all = c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable).ToList();
-            foreach (var m in all)
-                Generic.DamageCharFunc((IPlayable)s, m, 5, true);
+            BarrensShared.DamageWave((IPlayable)s, all, 5, true);
             int killed = all.Count(m => m.Health <= 0 || m.ToBeDestroyed);
             for (int i = 0; i < killed && c.DeckZone.Count > 0; i++)
                 BurnTopCard(c, s);
@@ -1021,17 +1019,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 BarrensShared.SummonCard(g, c, s, dead[idx]);
                 dead.RemoveAt(idx);
             }
-            foreach (var m in c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable)
-                         .Where(x => x.Id != s.Id).ToList())
-                Generic.DamageCharFunc((IPlayable)s, m, 1, false);
+            BarrensShared.DamageWave((IPlayable)s,
+                c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable).Where(x => x.Id != s.Id),
+                1, false);
         }
 
-        private static void WhirlingCombatantFrenzy(Game g, Controller c, Minion me, int dealt)
-        {
-            foreach (var m in c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable)
-                         .Where(x => x.Id != me.Id).ToList())
-                Generic.DamageCharFunc(me, m, 1, false);
-        }
+        private static void WhirlingCombatantFrenzy(Game g, Controller c, Minion me, int dealt) =>
+            BarrensShared.DamageWave(me,
+                c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable).Where(x => x.Id != me.Id),
+                1, false);
 
         private static void BulkUp(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
@@ -1057,8 +1053,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         private static void Rancor(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
             var all = c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable).ToList();
-            foreach (var m in all)
-                Generic.DamageCharFunc((IPlayable)s, m, 2, true);
+            BarrensShared.DamageWave((IPlayable)s, all, 2, true);
             int killed = all.Count(m => m.Health <= 0 || m.ToBeDestroyed);
             if (killed > 0)
                 c.Hero.GainArmor((IPlayable)s, killed * 2);

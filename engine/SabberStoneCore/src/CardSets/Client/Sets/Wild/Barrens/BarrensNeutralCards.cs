@@ -319,8 +319,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         {
             int dmg = me.AttackDamage;
             if (dmg <= 0) return;
-            foreach (var m in c.Opponent.BoardZone.Interactable.ToList())
-                Generic.DamageCharFunc(me, m, dmg, false);
+            BarrensShared.DamageWave(me, c.Opponent.BoardZone.Interactable, dmg, false);
         }
 
         private static void PrimordialProtector(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)

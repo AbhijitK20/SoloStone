@@ -497,13 +497,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
 
         private static void VardenDawngrasp(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
-            foreach (var m in c.Opponent.BoardZone.Interactable.ToList())
-            {
-                if (m.IsFrozen)
-                    Generic.DamageCharFunc((IPlayable)s, m, 4, false);
-                else
-                    m.IsFrozen = true;
-            }
+            var targets = c.Opponent.BoardZone.Interactable.ToList();
+            var alreadyFrozen = targets.Where(m => m.IsFrozen).ToList();
+            foreach (var m in targets.Where(x => !x.IsFrozen))
+                m.IsFrozen = true;
+            BarrensShared.DamageWave((IPlayable)s, alreadyFrozen, 4, false);
         }
 
         private static void ShatteringBlast(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
@@ -629,8 +627,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
 
             if (count > 0)
             {
-                int printed = playable.Card.Cost;
-                int reduction = Math.Min(2 * count, Math.Max(0, printed - 1));
+                // Floor against the effective cost after removing Luminary's own modifiers,
+                // so prior discounts (e.g., 3 -> 2) cannot be pushed below 1 by Luminary.
+                int effective = playable.Cost;
+                int reduction = Math.Min(2 * count, Math.Max(0, effective - 1));
                 if (reduction > 0)
                     CostRules.AddModifier(playable, EffectOperator.SUB, reduction, int.MaxValue, ownerId);
             }

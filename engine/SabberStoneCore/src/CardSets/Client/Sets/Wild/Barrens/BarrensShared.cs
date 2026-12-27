@@ -202,6 +202,17 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             }
         }
 
+        internal static void DamageWave(IPlayable source, IEnumerable<ICharacter> targets, int amount, bool spellDmg = false)
+        {
+            var list = targets.Where(t => t != null).ToList();
+            if (list.Count == 0) return;
+            using (FrenzyRules.EnterWave())
+            {
+                for (int i = 0; i < list.Count; i++)
+                    Generic.DamageCharFunc(source, list[i], amount, spellDmg);
+            }
+        }
+
         internal static void DamageWithExcess(IPlayable source, Minion target, int baseAmount, ICharacter excessRecipient, bool spellDmg = true)
         {
             if (source == null || target == null) return;
