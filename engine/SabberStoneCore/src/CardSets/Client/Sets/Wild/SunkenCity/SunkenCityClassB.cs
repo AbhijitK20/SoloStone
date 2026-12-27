@@ -292,9 +292,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 new CustomTask((g, c, s, t, k) => GiveRandomPiranhaSwarmer(c, s))));
 
             // [TSC_635] Radiance of Azshara (3) 3/4 — Fire Spell Damage +2. Your Nature spells cost (1) less. After you cast a Frost spell, gain 3 Armor.
-            R(r, 72423, "TSC_635", card => card.Power = new Power
+            R(r, 72423, "TSC_635", card =>
             {
-                Aura = new Aura(AuraType.HAND, Effects.ReduceCost(1))
+                SpellDamageRules.DeclareMinionSchoolSpellPower(card, (int)SpellSchool.FIRE, 2);
+                card.Power = new Power
+                {
+                    Aura = new Aura(AuraType.HAND, Effects.ReduceCost(1))
                 {
                     Restless = true,
                     Condition = new SelfCondition(p => IsSchoolSpell(p, SpellSchool.NATURE))
@@ -305,6 +308,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     Condition = new SelfCondition(p => IsSchoolSpell(p, SpellSchool.FROST)),
                     SingleTask = new ArmorTask(3)
                 }
+                };
             });
             R(r, 72585, "TSC_635e", card => Enchant(card, Effects.ReduceCost(1)));
 

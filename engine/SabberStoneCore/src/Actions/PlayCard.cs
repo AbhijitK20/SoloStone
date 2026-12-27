@@ -83,6 +83,7 @@ namespace SabberStoneCore.Actions
 				// Pay Phase
 				if (!CostRules.CommitPayment(c, source, payment))
 					return false;
+                FinaleRules.CapturePlay(source, payment);
                 KindredRules.CommitCostClause(source);
 
 				bool echo = Playable.RepeatsThisTurn(source);
@@ -98,6 +99,7 @@ namespace SabberStoneCore.Actions
                 {
                     StayInHandRules.Capture(source);
                     PoweredAim.CapturePlay(source);
+                    CardSets.Client.WildEffectHooks.OnCaptureHandPlay?.Invoke(source);
                 }
                 var miniaturizeForms = playedFromHand && (source is Minion || source is Weapon)
                     ? MiniaturizeRules.FormsFor(source.Card.Id) : Array.Empty<string>();
@@ -106,6 +108,7 @@ namespace SabberStoneCore.Actions
 				if (!RemoveFromZone.Invoke(c, source))
                 {
                     OutcastRules.Clear(source);
+                    FinaleRules.FinishPlay(source);
                     return false;
                 }
 
@@ -125,6 +128,8 @@ namespace SabberStoneCore.Actions
                 CopyPlayHistory.Record(c, source);
 				using var historyPlay = game.Facts.Play(source);
                 if (playedFromHand) DiscoverRealRules.PlayCommitted(source);
+                if (playedFromHand && game.State != State.COMPLETE)
+                    CorruptRules.PlayCommitted(c, playedCost);
                 if (game.State == State.COMPLETE)
                 {
                     c.GraveyardZone.Add(source);
@@ -197,6 +202,8 @@ namespace SabberStoneCore.Actions
             OutcastRules.EndPrimary(source);
             StayInHandRules.Finish(source);
             PoweredAim.FinishPlay(source);
+            FinaleRules.FinishPlay(source);
+            CardSets.Client.WildEffectHooks.OnFinishHandPlay?.Invoke(source);
             source[RepeatRules.PlayedCost] = 0;
             var game = c.Game;
             bool history = game.History;
@@ -320,15 +327,34 @@ namespace SabberStoneCore.Actions
                 using (game.Resolution.Enter(ResolutionKind.Battlecry))
 				{
 					game.TaskQueue.StartEvent();
-					hero.ActivateTask(PowerActivation.POWER, target, chooseOne);
-					// check if [LOE_077] Brann Bronzebeard aura is active
-					if (c.ExtraBattlecry)
-					{
-						hero.ActivateTask(PowerActivation.POWER, target);
-					}
-					if (hero.HeroPower.IsPassiveHeroPower)  // Valeera, ad hoc for now; Maybe revisit here for Bosses
-						hero.HeroPower.ActivateTask();
-					game.ProcessTasks();
+                    bool shudderblock = ShudderblockRules.TryConsume(c, hero);
+                    try
+                    {
+                        if (shudderblock)
+                        {
+                            for (int i = 0; i < 3 && game.State != State.COMPLETE; i++)
+                            {
+                                hero.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                                game.ProcessTasks();
+                            }
+                        }
+                        else
+                        {
+                            hero.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                            // check if [LOE_077] Brann Bronzebeard aura is active
+                            if (c.ExtraBattlecry)
+                            {
+                                hero.ActivateTask(PowerActivation.POWER, target);
+                            }
+                        }
+                        if (hero.HeroPower.IsPassiveHeroPower)  // Valeera, ad hoc for now; Maybe revisit here for Bosses
+                            hero.HeroPower.ActivateTask();
+                        game.ProcessTasks();
+                    }
+                    finally
+                    {
+                        if (shudderblock) ShudderblockRules.Clear(c, hero.Id);
+                    }
 					game.TaskQueue.EndEvent();
 				}
 
@@ -388,13 +414,16 @@ namespace SabberStoneCore.Actions
 
         }
 
-        public static void PlayLocation(Controller controller, Game game, BoardObject location, int position, bool automatic = false)
+        public static void PlayLocation(Controller controller, Game game, BoardObject location, int position, bool automatic = false, bool preserveDurability = false)
         {
             controller.BoardZone.Add(location, position);
             // Uldir starts a fresh rune latch; a new Trigger subtype would change the frozen definition codec's type keys.
             if (location.Card.Id == "BE_780") location.Location = new LocationState { ConditionLocked = true };
-            location[GameTag.HEALTH] = location.Card.Health;
-            location[GameTag.DAMAGE] = 0;
+            if (!preserveDurability)
+            {
+                location[GameTag.HEALTH] = location.Card.Health;
+                location[GameTag.DAMAGE] = 0;
+            }
             location.IsExhausted = false;
             location[GameTag.EXHAUSTED] = 0;
             location[GameTag.LOCATION_ACTION_COOLDOWN] = 0;
@@ -543,62 +572,106 @@ namespace SabberStoneCore.Actions
 				using (game.Resolution.Enter(ResolutionKind.Battlecry))
 				{
 					game.TaskQueue.StartEvent();
-                    if (minion.Card.Id == "TLC_522")
+                    bool isOpu = minion.Card.Id == "TLC_522";
+                    bool shudderblock = (isOpu || !(minion.Combo && c.IsComboActive)) && ShudderblockRules.TryConsume(c, minion);
+                    try
                     {
-                        // Opu's Combo is an additional effect, not the legacy replacement branch.
-                        int repeats = DarkGifts.DoublesBattlecry(minion) || c.ExtraBattlecry ? 2 : 1;
-                        for (int i = 0; i < repeats && game.State != State.COMPLETE; i++)
+                        if (isOpu)
                         {
-                            minion.ActivateTask(PowerActivation.POWER, target);
-                            game.ProcessTasks();
-                            game.DeathProcessingAndAuraUpdate();
-                        }
-                        if (c.IsComboActive && game.State != State.COMPLETE)
-                        {
-                            game.Facts.ComboActivated(minion);
-                            minion.ActivateTask(PowerActivation.COMBO, target);
-                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1)
+                            // Opu's Combo is an additional effect, not the legacy replacement branch.
+                            int repeats = shudderblock ? 3 : (DarkGifts.DoublesBattlecry(minion) || c.ExtraBattlecry ? 2 : 1);
+                            for (int i = 0; i < repeats && game.State != State.COMPLETE; i++)
+                            {
+                                minion.ActivateTask(PowerActivation.POWER, target);
+                                game.ProcessTasks();
+                                game.DeathProcessingAndAuraUpdate();
+                            }
+                            if (shudderblock)
+                            {
+                                ShudderblockRules.Clear(c, minion.Id);
+                                shudderblock = false;
+                            }
+                            if (c.IsComboActive && game.State != State.COMPLETE)
+                            {
+                                game.Facts.ComboActivated(minion);
+                                bool comboTwice = ConsumeNextComboTwice(c, minion);
                                 minion.ActivateTask(PowerActivation.COMBO, target);
+                                if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)
+                                    minion.ActivateTask(PowerActivation.COMBO, target);
+                            }
                         }
-                    }
-                    else if (DarkGifts.DoublesBattlecry(minion))
-                    {
-                        // Lean dg14b: double the selected branch once, including Combo/Choose One.
-                        var activation = minion.Combo && c.IsComboActive ? PowerActivation.COMBO : PowerActivation.POWER;
-                        if(activation==PowerActivation.COMBO) game.Facts.ComboActivated(minion);
-                        minion.ActivateTask(activation, target, chooseOne);
-                        minion.ActivateTask(activation, target, chooseOne);
-                    }
-                    else
-                    {
-                        if (minion.Combo && c.IsComboActive)
+                        else if (shudderblock)
                         {
-                            game.Facts.ComboActivated(minion);
-                            minion.ActivateTask(PowerActivation.COMBO, target);
-                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1)
-                                minion.ActivateTask(PowerActivation.COMBO, target);
+                            for (int i = 0; i < 3 && game.State != State.COMPLETE; i++)
+                            {
+                                minion.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                                game.ProcessTasks();
+                            }
+                        }
+                        else if (DarkGifts.DoublesBattlecry(minion))
+                        {
+                            // Lean dg14b: double the selected branch once, including Combo/Choose One.
+                            var activation = minion.Combo && c.IsComboActive ? PowerActivation.COMBO : PowerActivation.POWER;
+                            if (activation == PowerActivation.COMBO)
+                            {
+                                game.Facts.ComboActivated(minion);
+                                ConsumeNextComboTwice(c, minion);
+                            }
+                            minion.ActivateTask(activation, target, chooseOne);
+                            minion.ActivateTask(activation, target, chooseOne);
                         }
                         else
-                            minion.ActivateTask(PowerActivation.POWER, target, chooseOne);
-
-                        // check if [LOE_077] Brann Bronzebeard aura is active
-                        if ((c.ExtraBattlecry || CardSets.Client.Sets.MugZee.DoubleBattlecry(minion)) && minion.HasBattleCry)
                         {
-                            minion.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                            if (minion.Combo && c.IsComboActive)
+                            {
+                                game.Facts.ComboActivated(minion);
+                                bool comboTwice = ConsumeNextComboTwice(c, minion);
+                                minion.ActivateTask(PowerActivation.COMBO, target);
+                                if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)
+                                    minion.ActivateTask(PowerActivation.COMBO, target);
+                            }
+                            else
+                                minion.ActivateTask(PowerActivation.POWER, target, chooseOne);
+
+                            // check if [LOE_077] Brann Bronzebeard aura is active
+                            if ((c.ExtraBattlecry || CardSets.Client.Sets.MugZee.DoubleBattlecry(minion)) && minion.HasBattleCry)
+                            {
+                                minion.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                            }
                         }
+
+                        // Clear Shudderblock before standalone Manathirst so non-Battlecry Manathirst effects resolve normally.
+                        if (shudderblock)
+                        {
+                            ShudderblockRules.Clear(c, minion.Id);
+                            shudderblock = false;
+                        }
+
+                        // Standalone Manathirst effects resolve once, after all Battlecry grants.
+                        ManathirstRules.Enqueue(minion, target);
+                        QuickdrawRules.Enqueue(minion, target);
+                        OverloadBlock(EitherSideRules.Supports(minion.Card) ? minion.Controller : c, minion, game.History);
+
+                        game.ProcessTasks();
                     }
-
-                    // Standalone Manathirst effects resolve once, after all Battlecry grants.
-                    ManathirstRules.Enqueue(minion, target);
-					OverloadBlock(EitherSideRules.Supports(minion.Card) ? minion.Controller : c, minion, game.History);
-
-					game.ProcessTasks();
+                    finally
+                    {
+                        if (shudderblock) ShudderblockRules.Clear(c, minion.Id);
+                    }
 					game.TaskQueue.EndEvent();
 				}
 
                 FinishMinionPlay(c, game, minion);
                 return true;
             }
+
+        internal static bool ConsumeNextComboTwice(Controller c, IPlayable source)
+        {
+            if (source is not Minion || c[(GameTag)35115] <= 0) return false;
+            c[(GameTag)35115] = c[(GameTag)35115] - 1;
+            CardSets.Client.WildEffectHooks.OnConsumeNextComboTwice?.Invoke(c);
+            return true;
+        }
 
         private static void FinishMinionPlay(Controller c, Game game, Minion minion, bool summoned = true)
         {
@@ -841,11 +914,30 @@ namespace SabberStoneCore.Actions
 					// A Combo weapon (Perdition's Blade) replaces its Battlecry when Combo is active, as spells and minions do.
 					var activation = weapon.Combo && c.IsComboActive ? PowerActivation.COMBO : PowerActivation.POWER;
 					if (activation == PowerActivation.COMBO) game.Facts.ComboActivated(weapon);
-					weapon.ActivateTask(activation, target, chooseOne);
-					// An extra Battlecry repeats the base power only; the Combo replacement is never doubled.
-					if (activation == PowerActivation.POWER && c.ExtraBattlecry && weapon.Card[GameTag.BATTLECRY] == 1)
-						weapon.ActivateTask(PowerActivation.POWER, target, chooseOne);
-					game.ProcessTasks();
+                    bool shudderblock = activation == PowerActivation.POWER && ShudderblockRules.TryConsume(c, weapon);
+                    try
+                    {
+                        if (shudderblock)
+                        {
+                            for (int i = 0; i < 3 && game.State != State.COMPLETE; i++)
+                            {
+                                weapon.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                                game.ProcessTasks();
+                            }
+                        }
+                        else
+                        {
+                            weapon.ActivateTask(activation, target, chooseOne);
+                            // An extra Battlecry repeats the base power only; the Combo replacement is never doubled.
+                            if (activation == PowerActivation.POWER && c.ExtraBattlecry && weapon.Card[GameTag.BATTLECRY] == 1)
+                                weapon.ActivateTask(PowerActivation.POWER, target, chooseOne);
+                            game.ProcessTasks();
+                        }
+                    }
+                    finally
+                    {
+                        if (shudderblock) ShudderblockRules.Clear(c, weapon.Id);
+                    }
 					game.TaskQueue.EndEvent();
 				}
 

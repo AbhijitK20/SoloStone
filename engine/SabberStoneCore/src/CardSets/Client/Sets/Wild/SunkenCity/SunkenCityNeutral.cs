@@ -252,16 +252,20 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     }
                 }),
                 activation: TriggerActivation.HAND));
-            R(r, 73803, "TSC_641tae", card => Triggered(card, TriggerType.AFTER_CAST, TriggerSource.FRIENDLY,
-                new CustomTask((g, c, s, t, k) =>
-                {
-                    if (!(s is Enchantment ench) || !(ench.Target is IPlayable ring)) return;
-                    if (ring.Zone != c.HandZone) { ench.Remove(); return; }
-                    var sp = (g.CurrentEventData?.EventSource ?? t) as Spell;
-                    if (sp == null || sp.Id == ring.Id) return;
-                    var replaced = Generic.ChangeEntityBlock(c, ring, sp.Card, true);
-                    if (replaced != null) Effects.SetCost(1).ApplyTo(replaced);
-                })));
+            R(r, 73803, "TSC_641tae", card =>
+            {
+                Generic.DeclareShiftPreservedHandEnchantment(card);
+                Triggered(card, TriggerType.AFTER_CAST, TriggerSource.FRIENDLY,
+                    new CustomTask((g, c, s, t, k) =>
+                    {
+                        if (!(s is Enchantment ench) || !(ench.Target is IPlayable ring)) return;
+                        if (ring.Zone != c.HandZone) { ench.Remove(); return; }
+                        var sp = (g.CurrentEventData?.EventSource ?? t) as Spell;
+                        if (sp == null || sp.Id == ring.Id) return;
+                        var replaced = Generic.ChangeEntityBlock(c, ring, sp.Card, true);
+                        if (replaced != null) Effects.SetCost(1).ApplyTo(replaced);
+                    }));
+            });
             R(r, 73734, "TSC_641tb", card => Power(card, new CustomTask((g, c, s, t, k) =>
             {
                 var given = Give(c, s, Pick(g, ColossalPool(g, c, s)));
