@@ -13,11 +13,11 @@ internal static class DarkmoonFaireProof
 
     internal static void Run()
     {
-        Check(WildCatalog.CurrentPoolVersion >= 12 && WildCatalog.Waves.Count >= 12
-            && FairPackRules.CurrentWildPoolVersion >= 12, "Wave 12 is available in Wild packs");
-        var additions = WildCatalog.IdsAtVersion(12).Except(WildCatalog.IdsAtVersion(11)).ToArray();
+        Check(WildCatalog.CurrentPoolVersion >= 16 && WildCatalog.Waves.Count >= 16
+            && FairPackRules.CurrentWildPoolVersion >= 16, "Wave 16 is available in Wild packs");
+        var additions = WildCatalog.IdsAtVersion(16).Except(WildCatalog.IdsAtVersion(15)).ToArray();
         Check(additions.Length == 169 && additions.All(id => (int)Cards.FromId(id).Set == 1466),
-            "Wave 12 adds only the 169 new Darkmoon Faire and Races cards");
+            "Wave 16 adds only the 169 new Darkmoon Faire and Races cards");
         AllForms();
         DarkmoonInteractionProof.Run();
         var quotes = NewGame(CardClass.ROGUE);
