@@ -24,7 +24,7 @@ internal static class NativeReportUI
     private static Completion completed;
     private static DiscordCompletion discordCompleted;
     private static RevealCompletion revealCompleted;
-    private static bool dialogOpen, exporting, exportDryRun, exportOpensBrowser, discordOpened, pendingRevealWine;
+    private static bool dialogOpen, exporting, exportDryRun, exportOpensBrowser, discordOpened, pathCopied, pendingRevealWine;
     private static float pendingRevealAt = -1f, activeStartedAt = -1f;
     private static string pendingRevealPath, pendingRevealReportId, busyReportId;
     private static AlertPopup busyPopup;
@@ -155,6 +155,7 @@ internal static class NativeReportUI
         reportId = NativeReportText.ReportId(DateTime.UtcNow, matchId);
         result = null; error = displayPath = revealMode = discordUrl = null;
         discordOpened = false;
+        pathCopied = false;
         bool wine = !MacHost.IsMacOS && Wine.IsWine;
         dialogOpen = dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
             m_id = NativeReportText.PopupId,
@@ -388,6 +389,8 @@ internal static class NativeReportUI
             }
             bool wine = !MacHost.IsMacOS && Wine.IsWine;
             displayPath = wine ? (ResolveWineUnixPath(result.ZipPath) ?? result.ZipPath) : result.ZipPath;
+            // Copy once before launching Discord/file manager so a late write never overwrites what the user copies after switching windows.
+            pathCopied = !exportDryRun && CanCopyDisplayPath(displayPath, wine) && TryCopyPath(displayPath);
             // Open Discord first so Explorer/Finder reveals the zip on top of it.
             // Always honor dry-run before platform-specific reveal/clipboard handling.
             if (!StartDiscordLaunch(done.ReportId, result.ZipPath, wine, exportDryRun))
@@ -695,16 +698,14 @@ internal static class NativeReportUI
     {
         ClearActiveReport(reportId);
         string resolved = path ?? displayPath ?? result?.ZipPath ?? "";
-        bool copied = CanCopyDisplayPath(resolved, wine) && TryCopyPath(resolved);
-        ShowResultPopup(NativeReportText.ExportedReady(resolved, MacHost.IsMacOS, wine, copied), NativeReportText.ReadyHeader);
+        ShowResultPopup(NativeReportText.ExportedReady(resolved, MacHost.IsMacOS, wine, pathCopied), NativeReportText.ReadyHeader);
     }
     private static void FallbackCopyPath(string path = null, bool wine = false)
     {
         ClearActiveReport(reportId);
         revealMode = "copy-path";
         string resolved = path ?? displayPath ?? result?.ZipPath ?? "";
-        bool copied = CanCopyDisplayPath(resolved, wine) && TryCopyPath(resolved);
-        ShowResultPopup(NativeReportText.ExportedFallback(resolved, copied), NativeReportText.ReadyHeader);
+        ShowResultPopup(NativeReportText.ExportedFallback(resolved, pathCopied), NativeReportText.ReadyHeader);
     }
     private static string PlayerLogPath(string profile, string product)
     {
