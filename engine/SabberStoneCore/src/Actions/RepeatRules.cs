@@ -36,11 +36,12 @@ namespace SabberStoneCore.Actions
         public static bool IsResolvingHeroPower(Controller owner) => owner[HeroPowerResolving] > 0;
 
         public const GameTag DoublesHeroPowerTag = (GameTag)32132;
+        private static bool IsTime064(Card card) => card != null && card.IsSameCardAs(Cards.FromId("TIME_064"));
 
-        public static bool DoublesHeroPower(Controller owner) => owner.BoardZone.AnyInteractable(m => (m.Card.Id == "TIME_064" || m.Card[DoublesHeroPowerTag] > 0)
+        public static bool DoublesHeroPower(Controller owner) => owner.BoardZone.AnyInteractable(m => (IsTime064(m.Card) || m.Card[DoublesHeroPowerTag] > 0)
             && !m.IsSilenced && !m.ToBeDestroyed);
 
-        public static bool DoublesEndEffect(IPlayable source) => source.Controller.BoardZone.AnyInteractable(m => m.Card.Id == "TIME_064"
+        public static bool DoublesEndEffect(IPlayable source) => source.Controller.BoardZone.AnyInteractable(m => IsTime064(m.Card)
             && !m.IsSilenced && !m.ToBeDestroyed)
             && (!(source is HeroPower power) || !power.IsPassiveHeroPower && !ImbueRules.IsPassivePower(power.Card));
 
