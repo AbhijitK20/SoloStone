@@ -147,6 +147,9 @@ namespace SabberStoneCore.Model
 
 		public void SetRandomSeed(long seed) => Random.SetSeed(seed);
 
+		/// <summary>Random numbers drawn since the last seeding.</summary>
+		public long RandomDraws => Random.DrawCount;
+
 		///// <summary>
 		///// Gets or sets the list of splitted (and fully resolved) games, derived from this game.
 		///// The values hold the derived game instances and split meta information.
@@ -1304,7 +1307,12 @@ namespace SabberStoneCore.Model
 		/// decision (PendingStart == 2) is answered.
 		/// </summary>
 		public void FinishMainStartTriggers()
-        {
+		{
+            if (!Actions.StartOfTurnDecisionRules.Run(CurrentPlayer))
+            {
+                if (Resolution.HasSuspendedEffect) this[Objectives.ObjectiveState.PendingStart] = 2;
+                return;
+            }
             if (Actions.LichKingGuessRules.OpenNext(CurrentPlayer))
             {
                 this[Objectives.ObjectiveState.PendingStart] = 2;

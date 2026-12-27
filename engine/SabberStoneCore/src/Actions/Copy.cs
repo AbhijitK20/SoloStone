@@ -58,6 +58,7 @@ namespace SabberStoneCore.Actions
                     tags.Remove(GameTag.ZONE_POSITION);
                     RunDeckRules.StripSlot(tags);
                     tags.Remove(OutcastRules.PlayedFromEdgeTag);
+                    tags.Remove(QuickdrawRules.PrimaryTag);
                     tags[GameTag.EXHAUSTED] = 0;
                     tags[GameTag.ATTACKABLE_BY_RUSH] = 0;
                 }
