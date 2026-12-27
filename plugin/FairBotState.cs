@@ -1084,7 +1084,7 @@ public sealed class FairBotState
         // The player can see Malevolent Strike's current price. Derive the root discount
         // from the visible quote before finalizing unknown deck origins so inferred origins
         // reconcile with the visible price and removing the last deck card drops the discount to 0.
-        var malevolentStrikes = new List<(Playable Held, int RootDiscount)>();
+        var malevolentStrikes = new List<(Playable Held, int Price, int RootDiscount)>();
         if (!exact)
             for (int i = 0; i < copyChooser.HandZone.Count; i++)
             {
@@ -1103,7 +1103,7 @@ public sealed class FairBotState
                     if (quoted <= price) break;
                     rootDiscount++;
                 }
-                malevolentStrikes.Add(((Playable)held, rootDiscount));
+                malevolentStrikes.Add(((Playable)held, price, rootDiscount));
             }
         if (malevolentStrikes.Count != 0)
         {
@@ -1127,14 +1127,24 @@ public sealed class FairBotState
         {
             int baselineNonOriginal = copyChooser.DeckZone.Count(x =>
                 !copy.HistoryFacts.Query.StartedInDeck(x.Id, copyChooser.Id));
-            foreach (var (held, rootDiscount) in malevolentStrikes)
+            foreach (var (held, price, rootDiscount) in malevolentStrikes)
+            {
+                int anchoredDiscount = rootDiscount;
+                if (baselineNonOriginal > rootDiscount)
+                {
+                    new SabberStoneCore.Auras.AdaptiveCostEffect(_ => baselineNonOriginal).Activate(held);
+                    int quoted = held.Cost;
+                    held.OngoingEffect?.Remove();
+                    if (quoted == price) anchoredDiscount = baselineNonOriginal;
+                }
                 new SabberStoneCore.Auras.AdaptiveCostEffect(p =>
                 {
                     int currentNonOriginal = p.Controller.DeckZone.Count(x =>
                         !p.Game.HistoryFacts.Query.StartedInDeck(x.Id, p.Controller.Id));
                     return Math.Min(p.Controller.DeckZone.Count,
-                        Math.Max(0, rootDiscount + (currentNonOriginal - baselineNonOriginal)));
+                        Math.Max(0, anchoredDiscount + (currentNonOriginal - baselineNonOriginal)));
                 }).Activate(held);
+            }
         }
         // Masking removed the holder's attachments; restore only the public minions, after every id is final.
         if (publicHand != null)
@@ -1549,6 +1559,25 @@ public sealed class FairBotState
         foreach (var frame in assembleFrames)
             foreach (var field in assembleBodyFields)
                 if (ids.TryGetValue((int)field.GetValue(frame), out int mapped)) field.SetValue(frame, mapped);
+        {
+            var remappedKeys = new HashSet<int>(ids.Keys);
+            var droppedIds = new HashSet<int>(privateIds.Where(id => !remappedKeys.Contains(id)));
+            foreach (var marker in game.IdEntityDic.Values.OfType<Enchantment>()
+                .Where(e => e.Card.Id == "DMF_249e" || e.Card.Id == "DMF_229e2"))
+            {
+                if (marker.NativeTags.TryGetValue(SabberStoneCore.Actions.PayloadRules.Link, out int linkId) && linkId > 0)
+                {
+                    if (ids.TryGetValue(linkId, out int mappedLink)) marker.NativeTags[SabberStoneCore.Actions.PayloadRules.Link] = mappedLink;
+                    else if (droppedIds.Contains(linkId)) marker.NativeTags[SabberStoneCore.Actions.PayloadRules.Link] = -1;
+                }
+                if (marker.Card.Id == "DMF_249e"
+                    && marker.NativeTags.TryGetValue(SabberStoneCore.Actions.PayloadRules.Value, out int secondId) && secondId > 0)
+                {
+                    if (ids.TryGetValue(secondId, out int mappedSecond)) marker.NativeTags[SabberStoneCore.Actions.PayloadRules.Value] = mappedSecond;
+                    else if (droppedIds.Contains(secondId)) marker.NativeTags[SabberStoneCore.Actions.PayloadRules.Value] = -1;
+                }
+            }
+        }
         if (compactVisible)
         {
             var remappedIds = new HashSet<int>(ids.Keys);
@@ -1570,19 +1599,6 @@ public sealed class FairBotState
                     {
                         if (ids.TryGetValue(refId, out int mappedRef)) entity.NativeTags[GameTag.TAG_SCRIPT_DATA_NUM_1] = mappedRef;
                         else if (dropped.Contains(refId)) entity.NativeTags.Remove(GameTag.TAG_SCRIPT_DATA_NUM_1);
-                    }
-                    if (playable.Card.Id == "DMF_249e" || playable.Card.Id == "DMF_229e2")
-                    {
-                        if (entity.NativeTags.TryGetValue(SabberStoneCore.Actions.PayloadRules.Link, out int linkId))
-                        {
-                            if (ids.TryGetValue(linkId, out int mappedLink)) entity.NativeTags[SabberStoneCore.Actions.PayloadRules.Link] = mappedLink;
-                            else if (dropped.Contains(linkId)) entity.NativeTags.Remove(SabberStoneCore.Actions.PayloadRules.Link);
-                        }
-                        if (playable.Card.Id == "DMF_249e" && entity.NativeTags.TryGetValue(SabberStoneCore.Actions.PayloadRules.Value, out int secondId))
-                        {
-                            if (ids.TryGetValue(secondId, out int mappedSecond)) entity.NativeTags[SabberStoneCore.Actions.PayloadRules.Value] = mappedSecond;
-                            else if (dropped.Contains(secondId)) entity.NativeTags.Remove(SabberStoneCore.Actions.PayloadRules.Value);
-                        }
                     }
                     if (playable is Enchantment ench)
                     {

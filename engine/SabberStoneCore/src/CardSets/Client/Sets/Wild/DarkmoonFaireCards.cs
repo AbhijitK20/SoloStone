@@ -345,12 +345,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Trigger = new Trigger(TriggerType.DRAW)
                 {
                     TriggerSource = TriggerSource.ENEMY,
-                    Condition = new SelfCondition(draw => draw.Controller.NumCardsDrawnThisTurn == 2 &&
-                        draw.Zone == draw.Controller.HandZone),
+                    Condition = new SelfCondition(draw => draw.Controller.NumCardsDrawnThisTurn == 2
+                        && draw.Game.IdEntityDic.TryGetValue(draw.Id, out var live)
+                        && live.Zone == draw.Controller.HandZone),
                     SingleTask = ComplexTask.Secret(new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (t?.Zone == c.Opponent.HandZone)
-                            Generic.ChangeEntityBlock(c.Opponent, t, Cards.FromId("DMF_065t"), true);
+                        if (t != null && g.IdEntityDic.TryGetValue(t.Id, out var live)
+                            && live.Zone == c.Opponent.HandZone)
+                            Generic.ChangeEntityBlock(c.Opponent, live, Cards.FromId("DMF_065t"), true);
                     }))
                 }
             });
@@ -413,11 +415,21 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 if (count == 0) return;
                 var group = Enchantment.GetInstance(c, (IPlayable)s, c, Cards.FromId("DMF_224e"), count);
                 group.Power.Trigger.Activate(group);
-                for (int i = 0; i < count; i++)
+                int spawned = 0;
+                for (int i = 0; i < count && !c.BoardZone.IsFull; i++)
                 {
                     var token = (Minion)Entity.FromCard(c, Cards.FromId("BT_036t"), new EntityData
                         { [GameTag.CREATOR] = group.Id, [GameTag.DISPLAYED_CREATOR] = s.Id });
                     Generic.SummonBlock(g, token, -1, s);
+                    spawned++;
+                }
+                int alive = c.BoardZone.Count(m => m[GameTag.CREATOR] == group.Id);
+                group[GameTag.TAG_SCRIPT_DATA_NUM_1] = alive;
+                if (alive == 0)
+                {
+                    var creator = group.Creator;
+                    group.Remove();
+                    if (spawned > 0) new SummonTask("BT_036t", 7).Process(g, c, creator, null, stack);
                 }
             }), configure: Slots);
             Register(61145, "DMF_224e", configure: card =>

@@ -1370,13 +1370,17 @@ internal static class DarkmoonFaireProof
             string pickedId = g.IdEntityDic[p.Choice.Choices[0]].Card.Id;
             PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
             var pickedEntity = p.HandZone.Last(x => x.Card.Id == pickedId);
+            int pickedEntityId = pickedEntity.Id;
+            p.HandZone.Remove(pickedEntity);
             Generic.ShuffleIntoDeck(p, p.Hero, pickedEntity);
+            Check(!p.HandZone.Any(x => x.Id == pickedEntityId), "Discovered spell removed from hand before Spellburst");
             var chooserView = FairBotState.Create(g, p.PlayerId, 23, DeckStyle.Control);
             var cvg = chooserView.FingerprintGame;
             int cvHand = cvg.Player1.HandZone.Count;
             Play(cvg, AddToHand(cvg.Player1, "GAME_005"));
-            Check(cvg.Player1.HandZone.Count == cvHand + 1 && cvg.Player1.HandZone.Any(x => x.Card.Id == pickedId),
-                "Keywarden Ivory chooser's FairBotState retains reward after discovered spell returns to deck");
+            Check(cvg.Player1.HandZone.Count == cvHand + 1
+                && cvg.Player1.HandZone.Any(x => x.Id != pickedEntityId && x.Card.Id == pickedId),
+                "Keywarden Ivory chooser's FairBotState creates distinct reward copy after spell returns to deck");
             var oppView = FairBotState.Create(g, o.PlayerId, 23, DeckStyle.Control);
             var ovg = oppView.FingerprintGame;
             var hiddenPayload = ovg.Player1.SetasideZone.Concat(ovg.Player2.SetasideZone)
@@ -1407,6 +1411,106 @@ internal static class DarkmoonFaireProof
             Check(ownMarkers.Length == 2
                 && ownMarkers.All(e => e[SabberStoneCore.Actions.PayloadRules.Link] != 0),
                 "Owner FairBotState keeps Acrobatics and Stiltstepper draw links");
+        }
+
+        // Codex round-5 #1: Expendable Performers (DMF_224) + Khadgar (DAL_575) does not throw ZoneException and tracks actual wave-1 tokens.
+        {
+            var g = NewGame(CardClass.DEMONHUNTER);
+            var p = g.Player1;
+            Summon(p, "DAL_575"); // Khadgar
+            Play(g, AddToHand(p, "DMF_224"));
+            Check(p.BoardZone.Count == 7, $"Expendable Performers + Khadgar fills board without throwing (got {p.BoardZone.Count})");
+            var group = p.AppliedEnchantments.Single(e => e.Card.Id == "DMF_224e");
+            var wave1 = p.BoardZone.Where(m => m[GameTag.CREATOR] == group.Id).ToArray();
+            Check(wave1.Length == 6 && group[GameTag.TAG_SCRIPT_DATA_NUM_1] == 6,
+                $"Wave-1 tracker matches all 6 live tokens including Khadgar copies (got {wave1.Length} tokens, counter {group[GameTag.TAG_SCRIPT_DATA_NUM_1]})");
+            foreach (var tok in wave1) tok.TakeDamage(p.Hero, 10);
+            g.DeathProcessingAndAuraUpdate();
+            Check(p.BoardZone.Count(m => m.Card.Id == "BT_036t") == 6,
+                "Killing all 6 wave-1 tokens with Khadgar triggers the second wave");
+        }
+
+        // Codex round-5 #2: Transmogrifier (DRG_092) + Shenanigans (YOP_017) resolve against live entity in hand.
+        {
+            var g = NewGame(CardClass.ROGUE, seed: 7);
+            var p = g.Player1;
+            var o = g.Player2;
+            Summon(p, "DRG_092"); // Transmogrifier
+            Core2026Proof.End(g);
+            Play(g, AddToHand(o, "YOP_017")); // Shenanigans
+            Core2026Proof.End(g); // Draw #1
+            var spell = Entity.FromCard(p, Cards.FromId("CS2_029"), zone: p.DeckZone);
+            int drawId = spell.Id;
+            var drawn = Generic.Draw(p, spell);
+            var live = g.IdEntityDic[drawId];
+            Check(drawn.Id == live.Id && drawn.Card.Id == live.Card.Id && p.HandZone.Contains(live),
+                "Transmogrifier + Shenanigans leave hand and entity registry consistent");
+        }
+
+        // Codex round-5 #3: Living Seed (BAR_536) does not discount a Shenanigans Banana (DMF_065t).
+        {
+            var g = NewGame(CardClass.DRUID);
+            var p = g.Player1;
+            var o = g.Player2;
+            foreach (var old in p.DeckZone.ToArray()) p.DeckZone.Remove(old);
+            Entity.FromCard(p, Cards.FromId("CS2_120"), zone: p.DeckZone); // Beast
+            Entity.FromCard(p, Cards.FromId("CS2_120"), zone: p.DeckZone);
+            Core2026Proof.End(g);
+            Play(g, AddToHand(o, "YOP_017")); // Shenanigans
+            Core2026Proof.End(g); // Turn-start draw #1
+            while (p.DeckZone.Count < 1) Entity.FromCard(p, Cards.FromId("CS2_120"), zone: p.DeckZone);
+            Play(g, AddToHand(p, "BAR_536")); // Living Seed (Rank 1)
+            var banana = p.HandZone.Single(x => x.Card.Id == "DMF_065t");
+            Check(o.SecretZone.Count == 0 && (banana.AppliedEnchantments == null || banana.AppliedEnchantments.All(e => !e.Card.Id.StartsWith("BAR_536"))),
+                "Living Seed does not discount a Shenanigans Banana");
+        }
+
+        // Codex round-5 #4: Malevolent Strike (DMF_518) preserves surplus discount at zero cost (6 -> 5 -> 4 => 0 -> 0 -> 1).
+        {
+            var g = NewGame(CardClass.ROGUE);
+            var p = g.Player1;
+            foreach (var old in p.DeckZone.ToArray()) p.DeckZone.Remove(old);
+            for (int i = 0; i < 6; i++)
+                Entity.FromCard(p, Cards.FromId("GAME_005"), zone: p.DeckZone);
+            var strike = AddToHand(p, "DMF_518");
+            g.DeathProcessingAndAuraUpdate();
+            Check(strike.Cost == 0, $"Strike with 6 non-original deck cards costs 0 (got {strike.Cost})");
+            var masked = FairBotState.Create(g, p.PlayerId, 99, DeckStyle.Control);
+            var mg = masked.FingerprintGame;
+            var ms = mg.Player1.HandZone.Single(x => x.Card.Id == "DMF_518");
+            Check(ms.Cost == 0, $"Masked Strike at 6 non-original cards costs 0 (got {ms.Cost})");
+            Generic.Draw(mg.Player1);
+            mg.DeathProcessingAndAuraUpdate();
+            Check(mg.Player1.DeckZone.Count == 5 && ms.Cost == 0,
+                $"Masked Strike at 5 non-original cards stays 0 (got {ms.Cost})");
+            Generic.Draw(mg.Player1);
+            mg.DeathProcessingAndAuraUpdate();
+            Check(mg.Player1.DeckZone.Count == 4 && ms.Cost == 1,
+                $"Masked Strike at 4 non-original cards rises to 1 (got {ms.Cost})");
+        }
+
+        // Codex round-5 #5: Acrobatics (DMF_249e) remaps tracked card returned to deck in !exact FairBotState.
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, seed: 13);
+            var p = g.Player1;
+            Play(g, AddToHand(p, "DMF_249")); // Draws 2 cards
+            var first = p.HandZone[0];
+            var second = p.HandZone[1];
+            int oldFirstId = first.Id;
+            p.HandZone.Remove(first);
+            p.DeckZone.Add(first);
+            var ownView = FairBotState.Create(g, p.PlayerId, 31, DeckStyle.Control);
+            var pvg = ownView.FingerprintGame;
+            var marker = pvg.Player1.AppliedEnchantments.Single(e => e.Card.Id == "DMF_249e");
+            int link = marker[SabberStoneCore.Actions.PayloadRules.Link];
+            int val = marker[SabberStoneCore.Actions.PayloadRules.Value];
+            int other = link == second.Id ? val : link;
+            Check(other > 0 && pvg.Player1.DeckZone.Any(d => d.Id == other),
+                $"Acrobatics marker remaps returned-to-deck card ID in !exact FairBotState (old={oldFirstId}, other={other}, second={second.Id}, link={link}, val={val})");
+            int beforePlay = pvg.Player1.HandZone.Count;
+            Play(pvg, pvg.Player1.HandZone.Single(x => x.Id == second.Id));
+            Check(pvg.Player1.HandZone.Count == beforePlay - 1,
+                "Playing only the remaining hand card does not falsely trigger Acrobatics");
         }
     }
 }
