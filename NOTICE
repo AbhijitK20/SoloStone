@@ -248,6 +248,28 @@ inside engine/ are licensed under AGPL-3.0.
 
 
 
+United in Stormwind and Deadmines card scripts in engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Stormwind/
+reference card-rule behavior from OpenHS Server and ChronoClash.
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834, specifically:
+               HsServer/StormwindCardsGenHs.cs
+               HsServer/QuestlinesCardsGenHs.cs
+               HsServer/CoreRotationsCardsGenHs.cs
+               HsServer/CurrentCoreCardsGen.cs
+               HsServer/WildPoolCardsGen.cs
+
+  Project:     ChronoClash (AGPL-3.0-or-later with LICENSE-ADDITIONAL-PERMISSION.md)
+  Taken from:  commit 461a3e62fc7313a93ee8e4473415864e7073bdec (2026-12-24), specifically:
+               Client/Sets/REMIX_KIT/RemixEighthOdds.cs
+               Client/Sets/STORMWIND/RemixStormwindDeeds.cs
+
+SoloStone contributors implemented all United in Stormwind and Deadmines card modules natively on SoloStone's
+QuestRules, TradeRules, DormantRules, SigilRules, RepeatRules, CombatRules, SpellDamageRules, PlayLockRules,
+and DecisionBattlecryTask/DecisionSpellTask infrastructure. Files inside engine/ are licensed under AGPL-3.0.
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in

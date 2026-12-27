@@ -49,6 +49,24 @@ namespace SabberStoneCore.Actions
             return total;
         }
 
+        private static readonly System.Collections.Generic.Dictionary<int, (int School, int Bonus)> SchoolBonuses =
+            new System.Collections.Generic.Dictionary<int, (int School, int Bonus)>();
+
+        public static void DeclareSchoolSpellPower(Card playerEnchantment, int spellSchool, int bonus) =>
+            SchoolBonuses[playerEnchantment.AssetId] = (spellSchool, bonus);
+
+        private static int SchoolBonus(Spell spell)
+        {
+            if (SchoolBonuses.Count == 0 || spell?.Controller?.AppliedEnchantments == null) return 0;
+            int school = spell.Card[GameTag.SPELL_SCHOOL];
+            if (school <= 0) return 0;
+            int total = 0;
+            foreach (var e in spell.Controller.AppliedEnchantments)
+                if (SchoolBonuses.TryGetValue(e.Card.AssetId, out var entry) && entry.School == school)
+                    total += entry.Bonus;
+            return total;
+        }
+
         public static int Bonus(IPlayable source)
         {
             if (source is Spell spell)
@@ -56,8 +74,10 @@ namespace SabberStoneCore.Actions
                 int school = spell.Card[GameTag.SPELL_SCHOOL];
                 int schoolBonus = school > 0
                     ? DamageArithmetic.Add(
-                        CardSets.Client.WildEffectHooks.SchoolSpellPower?.Invoke(source.Controller, school) ?? 0,
-                        MinionSchoolSpellPower(source.Controller, school))
+                        DamageArithmetic.Add(
+                            CardSets.Client.WildEffectHooks.SchoolSpellPower?.Invoke(source.Controller, school) ?? 0,
+                            MinionSchoolSpellPower(source.Controller, school)),
+                        SchoolBonus(spell))
                     : 0;
                 int basePower = DamageArithmetic.Add(DamageArithmetic.Add(source.Controller.CurrentSpellPower, schoolBonus), source[GameTag.SPELLPOWER]);
                 return DamageArithmetic.Double(basePower, (spell.ReceveivesDoubleSpellDamage ? 1 : 0) + CountSpellDamageDoublers(source.Controller));

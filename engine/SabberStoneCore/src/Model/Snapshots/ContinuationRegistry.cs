@@ -61,6 +61,9 @@ namespace SabberStoneCore.Model.Snapshots
             Action<Game, Controller, IEntity, IPlayable, TaskStack> taughtCast = Actions.TaughtSpellRules.LegacyCast;
             _keys.Add(taughtCast, taughtCastKey);
             _definitions.Add(taughtCastKey, taughtCast);
+            const string tradeDiscoverKey = "action/trade-discover/v1";
+            _keys.Add(Actions.TradeRules.DiscoverDrawContinuation, tradeDiscoverKey);
+            _definitions.Add(tradeDiscoverKey, Actions.TradeRules.DiscoverDrawContinuation);
             // Bus entries persist their ordinal beside these recipes; callback targets are graph
             // references, so restored subscription owners and trigger/aura owners stay identical.
             Handler<TriggerManager.TriggerHandler>("trigger/process/v1", typeof(Trigger), "Process");

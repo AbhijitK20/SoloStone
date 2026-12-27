@@ -434,6 +434,20 @@ namespace SabberStoneCore.Model.Entities
 			if (Actions.CombatRules.PreventsHeroDamage(hero)) return 0;
 			if (!IsImmune && Actions.CombatRules.ReplaceDamage(hero, damage)) return 0;
 			if (!IsImmune && Actions.CombatRules.RedirectHeroDamage(hero, source, damage, fatigue)) return 0;
+            if (hero != null && damage > 0 && !IsImmune
+                && hero[Actions.CombatRules.HeroDamageRedirectGuard] == 0
+                && Actions.CombatRules.HasHeroDamageRedirect(hero))
+            {
+                hero[Actions.CombatRules.HeroDamageRedirectGuard] = 1;
+                try
+                {
+                    hero.Controller.Opponent.Hero.TakeDamage(source, damage, combat, outgoingApplied: true, waveArtificers, fatigue);
+                }
+                finally { hero.NativeTags.Remove(Actions.CombatRules.HeroDamageRedirectGuard); }
+                return 0;
+            }
+            if (hero != null && damage > 0 && !IsImmune)
+                damage = Actions.DamageArithmetic.Add(damage, Actions.CombatRules.ExtraHeroDamage(hero));
 
             damage = Actions.CombatRules.CapHeroDamage(hero, damage);
 			int armor = hero?.Armor ?? 0;
@@ -553,6 +567,7 @@ namespace SabberStoneCore.Model.Entities
 
             using var reactionHistory = _history ? game.PowerHistory.DamageReaction() : null;
             Actions.SwapRules.DamageResolved(this, dealt);
+            if (hero != null && dealt > 0) Actions.QuestRules.HeroDamageTaken(hero, dealt);
             Actions.NativeTailRules.DamageResolved(this, dealt);
             Actions.StatDamageRules.Resolved(source, dealt);
 
