@@ -18,6 +18,8 @@ namespace SabberStoneCore.CardSets.Client
     {
         /// <summary>True while the controller's spells hit Poisonous (Professor Slate, SCH_539).</summary>
         internal static Func<Controller, bool> PoisonousSpells;
+        /// <summary>Called at the end of cleanup/aura passes for Wild hand-reactive effects (e.g. Fortunes, Sandwich).</summary>
+        internal static Action<Game> OnAuraUpdate;
     }
 
     /// <summary>
@@ -112,6 +114,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
+            Sets.Wild.Paradise.ParadiseModules.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
     }

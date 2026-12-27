@@ -380,6 +380,11 @@ namespace SabberStoneCore.Model.Entities
                 || source is Weapon weaponSource && weaponSource.Card.Id == "BE_000";
 			var minion = this as Minion;
             if (!fatigue && !outgoingApplied) damage = Actions.CombatRules.Outgoing(source, damage);
+            if (!fatigue && !outgoingApplied && minion != null)
+            {
+                int minionFactor = Actions.CombatRules.MinionDamageMultiplier(source);
+                if (minionFactor > 1) damage = (int)Math.Min(int.MaxValue, (long)damage * minionFactor);
+            }
             // Mo'arg Artificer (BT_733): minions take double damage from spells; heroes and every
             // non-spell source keep the printed amount.
             if (source is Spell && minion != null)
@@ -423,6 +428,7 @@ namespace SabberStoneCore.Model.Entities
 
 			if (Actions.CombatRules.PreventsHeroDamage(hero)) return 0;
 			if (!IsImmune && Actions.CombatRules.ReplaceDamage(hero, damage)) return 0;
+			if (!IsImmune && Actions.CombatRules.RedirectHeroDamage(hero, source, damage, fatigue)) return 0;
 
             damage = Actions.CombatRules.CapHeroDamage(hero, damage);
 			int armor = hero?.Armor ?? 0;

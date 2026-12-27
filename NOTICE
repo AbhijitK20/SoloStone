@@ -88,6 +88,24 @@ KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers fr
                engine/SabberStoneCore/src/Actions/KeptCostTransform.cs
                engine/SabberStoneCore/src/Actions/SecretRules.cs
 
+Perils in Paradise + The Traveling Travel Agency (ISLAND_VACATION, set 1905) Wild card scripts in
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Paradise/ adapt engine-only card rule references from
+OpenHS Server.
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834547dacf083204319e119675be99b1d7cb (2026-12-24), specifically:
+               Server/src/HsServer.Rules/src/Actions/Paradise.cs
+               Server/src/HsServer.Rules/src/Actions/WildWest.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/IslandCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/IslandCardsGenHs2.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/IslandCardsGenHs3.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/IslandCardsGenHs4.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/IslandCardsGenHs5.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/CorpseCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/WildPoolCardsGen.cs
+
 SoloStone contributors adapted these helpers to native SoloStone APIs (PoweredUp.IsMet, Generic.AddHandPhaseAt,
 Generic.ChangeEntityBlock, and non-serialized Game.FiringSecrets). Files inside engine/ are licensed under AGPL-3.0.
 

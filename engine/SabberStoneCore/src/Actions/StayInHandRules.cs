@@ -19,11 +19,22 @@ namespace SabberStoneCore.Actions
         public static bool IsInternalTag(GameTag tag) => tag == Left;
 
         private static readonly List<Card> Staying = new List<Card>();
+        private static readonly Dictionary<int, int> NextCards = new Dictionary<int, int>();
+
         public static void Declare(Card card)
         {
             if (card == null) throw new ArgumentNullException(nameof(card));
             // Card identity settles only after all cards load; compare with IsSameCardAs at play time.
             Staying.Add(card);
+        }
+
+        /// <summary>Declares a multi-charge chain (e.g. Drinks): playing <paramref name="card"/> from hand
+        /// returns a fresh copy of <paramref name="nextCard"/> into the exact vacated slot.</summary>
+        public static void DeclareNext(Card card, Card nextCard)
+        {
+            if (card == null) throw new ArgumentNullException(nameof(card));
+            if (nextCard == null) throw new ArgumentNullException(nameof(nextCard));
+            NextCards[card.AssetId] = nextCard.AssetId;
         }
 
         internal static IDisposable DeclareScopedForTest(Card card)
@@ -42,6 +53,7 @@ namespace SabberStoneCore.Actions
 
         private static bool Stays(Card card)
         {
+            if (NextCards.ContainsKey(card.AssetId)) return true;
             foreach (var staying in Staying)
                 if (card.IsSameCardAs(staying)) return true;
             return false;
@@ -56,7 +68,7 @@ namespace SabberStoneCore.Actions
                 | ((played.ZonePosition + 1) & SlotMask);
         }
 
-        /// <summary>Returns a fresh copy into the vacated hand slot if the played card left the hand.</summary>
+        /// <summary>Returns a fresh copy (or declared next charge) into the vacated hand slot if the played card left the hand.</summary>
         public static IPlayable Return(Controller c, IPlayable played)
         {
             if (c == null || played == null) return null;
@@ -68,7 +80,9 @@ namespace SabberStoneCore.Actions
             var tags = new EntityData { [GameTag.DISPLAYED_CREATOR] = played.Id };
             bool ghostly = (left & WasGhostly) != 0;
             if (ghostly) tags[GameTag.GHOSTLY] = 1;
-            var card = Entity.FromCard(c, played.Card, tags);
+            var nextCard = NextCards.TryGetValue(played.Card.AssetId, out int nextDbf)
+                ? Cards.FromAssetId(nextDbf) : played.Card;
+            var card = Entity.FromCard(c, nextCard, tags);
             if (!Generic.AddHandPhaseAt(c, card, slot)) return null;
             if (ghostly) c.Game.GhostlyCards.Add(card.Id);
             if ((left & WasTemporary) != 0) TemporaryRules.Make(card);

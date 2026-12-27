@@ -414,7 +414,7 @@ namespace SabberStoneCore.Actions
 				// remove durability from weapon if hero attack
 				if (hero?.Weapon != null)
 					SabberStoneCore.CardSets.Client.Adventures.TombsOfTerror.TombsRules.RecordWeaponAttack(hero.Controller);
-				if (hero?.Weapon != null && !hero.Weapon.IsImmune)
+				if (hero?.Weapon != null && !hero.Weapon.IsImmune && !CombatRules.WeaponKeepsDurability(hero.Weapon))
 				{
 					//hero.Weapon.Durability -= hero.Weapon.Durability > 0 ? 1 : 0;
 					hero.Weapon.Damage += 1;
