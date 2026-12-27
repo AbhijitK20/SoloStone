@@ -1084,7 +1084,8 @@ internal static class FestivalProof
 
             var g3 = NewGame(CardClass.SHAMAN, CardClass.MAGE);
             Check(Play(g3.Player1, Hand(g3.Player1, "ETC_370")), "ETC_370 plays");
-            Check(g3.Player1.BoardZone.CountInteractable() == 4, "ETC_370 summoned 4 minions");
+            // Check BoardZone.Count rather than CountInteractable: random 3-6 cost rolls can summon a Dormant minion.
+            Check(g3.Player1.BoardZone.Count == 4, "ETC_370 summoned 4 minions");
 
             var g4 = NewGame(CardClass.SHAMAN, CardClass.MAGE);
             Check(Play(g4.Player1, Hand(g4.Player1, "ETC_371")), "ETC_371 Inzah plays");
