@@ -8038,7 +8038,7 @@ public sealed class NativeMatch
     // and the guess was right when it was chosen. Without that row the spell never ends: the choice stays (clientChoiceId,
     // mustWaitForChoices) and the power queue stays stalled (#115, lane 1 2026-11-15). The row may only exist in the ANSWER's history:
     // earlier it would give the correct card away.
-    private static readonly HashSet<string> GuessChoiceSources = new HashSet<string>(StringComparer.Ordinal) { "TIME_041", "UNG_035", "CORE_UNG_035" };
+    private static readonly HashSet<string> GuessChoiceSources = new HashSet<string>(StringComparer.Ordinal) { "TIME_041", "UNG_035", "CORE_UNG_035", "REV_022" };
     private (int Source, int Target)? guessResult;
 
     // Offers are client ids; toEngine maps one to its engine entity; picks are engine ids. With no correct offer (the enemy hand was

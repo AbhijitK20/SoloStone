@@ -35,22 +35,27 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             fakes.Insert(g.Random.Next(fakes.Count + 1), real);
             var entry = PayloadRules.StoreCard(c, MurlocClueKey, real, 0);
             entry[PayloadRules.Value] = clueIndex;
-            k.Number1 = real.AssetId;
             return fakes.ToArray();
+        }
+
+        private static void PrepareHolmesClue(IEntity source, IPlayable offer)
+        {
+            DiscoverRealRules.PrepareDiscover(source, offer);
+            var latest = PayloadRules.Entries(source.Controller, MurlocClueKey)
+                .OrderBy(e => e[PayloadRules.Value]).LastOrDefault();
+            if (latest != null && offer.Card.IsSameCardAs(latest.Card))
+                offer[DiscoverRealRules.CorrectAnswer] = 1;
         }
 
         private static bool CheckHolmesAnswer(Controller c, TaskStack k)
         {
             var chosen = k.Playables?.LastOrDefault();
-            var expected = k.Number1 > 0 ? Cards.FromAssetId(k.Number1) : null;
-            if (chosen == null || expected == null || !chosen.Card.IsSameCardAs(expected))
+            if (chosen == null || chosen[DiscoverRealRules.CorrectAnswer] != 1)
             {
                 k.Flag = false;
-                k.Number1 = 0;
                 foreach (var e in PayloadRules.Entries(c, MurlocClueKey)) PayloadRules.Remove(e);
                 return false;
             }
-            k.Number1 = 0;
             return true;
         }
 
@@ -219,7 +224,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         var real = Pick(g, valid);
                         if (real == null) { k.Flag = false; return Array.Empty<Card>(); }
                         return BuildHolmesClue(g, c, s, k, 1, real, valid);
-                    }, DiscoverRealRules.PrepareDiscover),
+                    }, PrepareHolmesClue),
                     new CustomTask((g, c, s, t, k) => { if (k.Flag) CheckHolmesAnswer(c, k); }),
                     // Clue 2: Card in opponent's current hand
                     new DiscoverThenContinueTask((g, c, s, k) =>
@@ -229,7 +234,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         var real = Pick(g, handCards);
                         if (real == null) { k.Flag = false; foreach (var e in PayloadRules.Entries(c, MurlocClueKey)) PayloadRules.Remove(e); return Array.Empty<Card>(); }
                         return BuildHolmesClue(g, c, s, k, 2, real, handCards);
-                    }, DiscoverRealRules.PrepareDiscover),
+                    }, PrepareHolmesClue),
                     new CustomTask((g, c, s, t, k) => { if (k.Flag) CheckHolmesAnswer(c, k); }),
                     // Clue 3: Card in opponent's deck
                     new DiscoverThenContinueTask((g, c, s, k) =>
@@ -239,7 +244,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         var real = Pick(g, deckCards);
                         if (real == null) { k.Flag = false; foreach (var e in PayloadRules.Entries(c, MurlocClueKey)) PayloadRules.Remove(e); return Array.Empty<Card>(); }
                         return BuildHolmesClue(g, c, s, k, 3, real, deckCards);
-                    }, DiscoverRealRules.PrepareDiscover),
+                    }, PrepareHolmesClue),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         if (!k.Flag || !CheckHolmesAnswer(c, k)) return;

@@ -1063,8 +1063,10 @@ internal static class NathriaProof
             {
                 Check(g.Player1.Choice != null, $"REV_022 clue {clue + 1} is open");
                 string expected = clue < 2 ? "CS2_182" : "CS2_200";
-                int pickId = g.Player1.Choice.Choices.First(id => g.IdEntityDic[id].Card.Id == expected);
-                PickChoice(g, g.Player1, pickId);
+                var marked = g.Player1.Choice.Choices.Where(id => g.IdEntityDic[id][DiscoverRealRules.CorrectAnswer] == 1).ToArray();
+                Check(marked.Length == 1 && g.IdEntityDic[marked[0]].Card.Id == expected,
+                    $"REV_022 clue {clue + 1} marks exactly the real answer with DiscoverRealRules.CorrectAnswer");
+                PickChoice(g, g.Player1, marked[0]);
             }
             Check(g.Player1.HandZone.Count == 3 && g.Player1.HandZone.All(PayloadRules.CopiedFromOpponent),
                 "REV_022 awards copies of all 3 clues when solved");
