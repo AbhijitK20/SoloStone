@@ -1281,6 +1281,7 @@ namespace SabberStoneCore.Model
 		/// </summary>
 		public void MainStartTriggers()
 		{
+            Actions.FestivalHandRules.RemixStartingHands(this);
             if (!Actions.ObjectiveRules.Start(CurrentPlayer)) return;
 			Actions.HandTimelineRules.ControllerStart(CurrentPlayer);
 			//CurrentPlayer.TurnStart = true;
@@ -1510,6 +1511,8 @@ namespace SabberStoneCore.Model
 				CurrentPlayer.Hero.Weapon.IsExhausted = true;
 			CurrentPlayer.SecretZone.ForEach(p => p.IsExhausted = false);
 
+			Actions.FestivalHandRules.SwapRemixedInHand(CurrentPlayer);
+
 			if (History)
 				PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
 
@@ -1527,6 +1530,7 @@ namespace SabberStoneCore.Model
 
 			// Ordered segments take precedence over the legacy alternating/extra-turn fallback.
             var previous = CurrentPlayer;
+            Actions.FestivalHandRules.SwapHarmonicInHand(previous);
             var scheduled = TurnQueueRules.Take(this,out long turnOperation);
             if (scheduled != null)
             {
