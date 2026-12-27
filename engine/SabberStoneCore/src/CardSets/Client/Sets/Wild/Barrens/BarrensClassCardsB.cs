@@ -949,8 +949,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         private static void SoulRend(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
             var all = c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable).ToList();
-            BarrensShared.DamageWave((IPlayable)s, all, 5, true);
-            int killed = all.Count(m => m.Health <= 0 || m.ToBeDestroyed);
+            int killed = BarrensShared.DamageWaveCountKilled((IPlayable)s, all, 5, true);
             for (int i = 0; i < killed && c.DeckZone.Count > 0; i++)
                 BurnTopCard(c, s);
         }
@@ -1053,8 +1052,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         private static void Rancor(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
             var all = c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable).ToList();
-            BarrensShared.DamageWave((IPlayable)s, all, 2, true);
-            int killed = all.Count(m => m.Health <= 0 || m.ToBeDestroyed);
+            int killed = BarrensShared.DamageWaveCountKilled((IPlayable)s, all, 2, true);
             if (killed > 0)
                 c.Hero.GainArmor((IPlayable)s, killed * 2);
         }

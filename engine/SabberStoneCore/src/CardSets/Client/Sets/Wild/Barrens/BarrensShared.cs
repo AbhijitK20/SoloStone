@@ -202,14 +202,22 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             }
         }
 
-        internal static void DamageWave(IPlayable source, IEnumerable<ICharacter> targets, int amount, bool spellDmg = false)
+        internal static void DamageWave(IPlayable source, IEnumerable<ICharacter> targets, int amount, bool spellDmg = false) =>
+            DamageWaveCountKilled(source, targets, amount, spellDmg);
+
+        /// <summary>
+        /// Deals simultaneous damage inside a Frenzy wave and captures the lethal count
+        /// BEFORE exiting the wave (so deferred Frenzy kills do not inflate the count).
+        /// </summary>
+        internal static int DamageWaveCountKilled(IPlayable source, IEnumerable<ICharacter> targets, int amount, bool spellDmg = false)
         {
             var list = targets.Where(t => t != null).ToList();
-            if (list.Count == 0) return;
+            if (list.Count == 0) return 0;
             using (FrenzyRules.EnterWave())
             {
                 for (int i = 0; i < list.Count; i++)
                     Generic.DamageCharFunc(source, list[i], amount, spellDmg);
+                return list.Count(t => t is Minion m ? (m.Health <= 0 || m.ToBeDestroyed) : t.IsDead);
             }
         }
 

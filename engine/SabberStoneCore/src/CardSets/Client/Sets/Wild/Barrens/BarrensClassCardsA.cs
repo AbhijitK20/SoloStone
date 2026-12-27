@@ -291,7 +291,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             // [BAR_545] Arcane Luminary (4/3) — Cards that didn't start in your deck cost (2) less (but not less than 1).
             Reg(63060, "BAR_545", card => card.Power = new Power
             {
-                Aura = new GeneratedCostFloorAura()
+                Aura = new Aura(AuraType.HAND, Cost.Effect(EffectOperator.SUB_TO_ONE, 2))
+                {
+                    Condition = new SelfCondition(p => p.Game.HistoryFacts.Query.KnownOrigin(p.Id, p.Controller.Id) == false)
+                }
             });
             Reg(63061, "BAR_545e", card => BarrensShared.ConfigureEnchant(card, Effects.ReduceCost(2)));
 
@@ -519,126 +522,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 BarrensShared.SummonId(g, c, s, "BAR_888t");
                 BarrensShared.SummonId(g, c, s, "BAR_888t");
             }
-        }
-    }
-
-    /// <summary>
-    /// Arcane Luminary (BAR_545): hand aura reducing cards that did not start in the owner's deck
-    /// by (2), floored at (1) (printed 0 stays 0). Appended to SnapshotSchema.Extensions.
-    /// </summary>
-    internal sealed class GeneratedCostFloorAura : Aura
-    {
-        public GeneratedCostFloorAura() : base(AuraType.HAND) { }
-
-        private GeneratedCostFloorAura(GeneratedCostFloorAura prototype, IPlayable owner) : base(prototype, owner) { }
-
-        public override void Activate(IPlayable owner, bool cloning = false)
-        {
-            var instance = new GeneratedCostFloorAura(this, owner);
-            owner.OngoingEffect = instance;
-            owner.Controller.HandZone.Auras.Add(instance);
-            owner.Game.Auras.Add(instance);
-            if (!cloning)
-                instance.AuraUpdateInstructionsQueue.Enqueue(new AuraUpdateInstruction(Instruction.AddAll), 1);
-        }
-
-        public override void Update()
-        {
-            bool addAllProcessed = false;
-            while (AuraUpdateInstructionsQueue.Count > 0)
-            {
-                var inst = AuraUpdateInstructionsQueue.Dequeue();
-                switch (inst.Instruction)
-                {
-                    case Instruction.RemoveAll:
-                        RemoveAll();
-                        return;
-                    case Instruction.AddAll:
-                        addAllProcessed = true;
-                        AddAll();
-                        break;
-                    case Instruction.Add:
-                        if (addAllProcessed) break;
-                        ApplyCard(inst.Src);
-                        break;
-                    case Instruction.Remove:
-                        if (AppliedEntityIdCollection.Remove(inst.Src.Id))
-                            RefreshCard(inst.Src, Game);
-                        break;
-                }
-            }
-        }
-
-        private void AddAll()
-        {
-            Owner.Controller.HandZone.ForEach(ApplyCard);
-        }
-
-        private void RemoveAll()
-        {
-            Game.Auras.Remove(this);
-            AppliedEntityIdCollection.ForEach(Game, (id, game) =>
-            {
-                if (game.IdEntityDic.TryGetValue(id, out IPlayable entity))
-                    RefreshCard(entity, game, Owner.Id);
-            });
-            AppliedEntityIdCollection.Clear();
-        }
-
-        private void ApplyCard(IPlayable entity)
-        {
-            if (!(entity is Playable playable)) return;
-            if (Game.HistoryFacts.Query.KnownOrigin(playable.Id, playable.Controller.Id) != false) return;
-            if (!AppliedEntityIdCollection.Contains(playable.Id))
-                AppliedEntityIdCollection.Add(playable.Id);
-            RefreshCard(playable, Game);
-        }
-
-        private static void RefreshCard(IPlayable entity, Game game, int removedProvider = 0)
-        {
-            if (!(entity is Playable playable)) return;
-            if (playable._costOverlay != null)
-            {
-                var toRemove = playable._costOverlay.Modifiers
-                    .Where(mod => (removedProvider != 0 && mod.EnchantmentId == removedProvider) ||
-                        game.IdEntityDic.TryGetValue(mod.EnchantmentId, out IPlayable e) &&
-                        e.Card.Power?.Aura is GeneratedCostFloorAura)
-                    .Select(mod => mod.Handle)
-                    .ToArray();
-                foreach (long handle in toRemove)
-                    CostRules.RemoveApplication(playable, handle);
-            }
-
-            if (playable.Zone != playable.Controller.HandZone) return;
-            if (game.HistoryFacts.Query.KnownOrigin(playable.Id, playable.Controller.Id) != false) return;
-
-            int count = 0;
-            int ownerId = 0;
-            for (int i = 0; i < game.Auras.Count; i++)
-            {
-                if (game.Auras[i] is GeneratedCostFloorAura aura && aura.On
-                    && aura.Owner.Controller == playable.Controller
-                    && aura.AppliedEntityIdCollection.Contains(playable.Id))
-                {
-                    count++;
-                    if (ownerId == 0) ownerId = aura.Owner.Id;
-                }
-            }
-
-            if (count > 0)
-            {
-                // Floor against the effective cost after removing Luminary's own modifiers,
-                // so prior discounts (e.g., 3 -> 2) cannot be pushed below 1 by Luminary.
-                int effective = playable.Cost;
-                int reduction = Math.Min(2 * count, Math.Max(0, effective - 1));
-                if (reduction > 0)
-                    CostRules.AddModifier(playable, EffectOperator.SUB, reduction, int.MaxValue, ownerId);
-            }
-        }
-
-        public override void Clone(IPlayable clone)
-        {
-            Activate(clone, true);
         }
     }
 }

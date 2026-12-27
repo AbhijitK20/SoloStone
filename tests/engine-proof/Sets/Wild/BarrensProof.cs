@@ -887,5 +887,44 @@ internal static class BarrensProof
             g.DeathProcessingAndAuraUpdate();
             Check(card3.Cost == 2, $"Removing BAR_545 restores prior effective cost 2 (got {card3.Cost})");
         }
+
+        // Pass 3 #1: Arcane Luminary + Scabbs temporary discount expiry (4 -> 2 (Scabbs) -> 1 (Luminary) -> 2 (Scabbs expires))
+        {
+            var g = NewGame(p1: CardClass.ROGUE, deckCard: "CS2_120", deckSize: 10);
+            var gen4 = PutInHand(g.Player1, "CS2_182"); // 4-cost generated
+            Play(g, PutInHand(g.Player1, "GAME_005")); // activate Combo
+            Play(g, PutInHand(g.Player1, "BAR_552")); // Scabbs Cutterbutter: next 2 cards this turn cost (2) less
+            g.AuraUpdate();
+            Check(gen4.Cost == 2, $"Scabbs discounts generated 4-cost to 2 (got {gen4.Cost})");
+            Play(g, PutInHand(g.Player1, "BAR_545")); // Arcane Luminary (also consumes 1 of Scabbs' 2 charges)
+            g.AuraUpdate();
+            Check(gen4.Cost == 1, $"Luminary + Scabbs floors generated 4-cost at 1 (got {gen4.Cost})");
+            g.Process(EndTurnTask.Any(g.Player1)); // Scabbs temporary aura expires!
+            g.DeathProcessingAndAuraUpdate();
+            Check(gen4.Cost == 2, $"After Scabbs expires, Luminary leaves generated 4-cost at 2 (got {gen4.Cost})");
+        }
+
+        // Pass 3 #2: Rancor and Soul Rend capture kill counts BEFORE deferred Whirling Combatant Frenzy kills survivors
+        {
+            // Rancor (2 dmg): Whirling Combatant (3/6 -> 3/4, Frenzy deals 1 to all other) + 1/3 minion (3 -> 1, then dies to Frenzy!)
+            var gR = NewGame(p1: CardClass.WARRIOR);
+            Summon(gR.Player1, "BAR_840"); // 3/6 Frenzy survives 2-dmg Rancor at 4 HP
+            var survivorR = Summon(gR.Player2, "BAR_020");
+            survivorR.BaseHealth = 3; // 5/3 survives 2-dmg Rancor at 1 HP, killed by Combatant's Frenzy 1 dmg!
+            Check(gR.Process(PlayCardTask.Any(gR.Player1, PutInHand(gR.Player1, "BAR_845"), null, 0)), "Rancor played");
+            gR.DeathProcessingAndAuraUpdate();
+            Check(survivorR.IsDead || survivorR.Zone != gR.Player2.BoardZone, "Combatant Frenzy finished off 1-HP survivor after Rancor");
+            Check(gR.Player1.Hero.Armor == 0, $"Rancor grants 0 Armor for deferred Frenzy kill (got {gR.Player1.Hero.Armor})");
+
+            // Soul Rend (5 dmg): Whirling Combatant (3/6 -> 3/1, Frenzy deals 1 to all other) + 5/6 minion (6 -> 1, then dies to Frenzy!)
+            var gS = NewGame(p1: CardClass.WARLOCK, deckSize: 10);
+            int deckBefore = gS.Player1.DeckZone.Count;
+            Summon(gS.Player1, "BAR_840"); // 3/6 survives 5-dmg Soul Rend at 1 HP
+            var survivorS = Summon(gS.Player2, "BAR_020"); // 5/6 survives 5-dmg Soul Rend at 1 HP, killed by Combatant's Frenzy 1 dmg!
+            Check(gS.Process(PlayCardTask.Any(gS.Player1, PutInHand(gS.Player1, "BAR_911"), null, 0)), "Soul Rend played");
+            gS.DeathProcessingAndAuraUpdate();
+            Check(survivorS.IsDead || survivorS.Zone != gS.Player2.BoardZone, "Combatant Frenzy finished off 1-HP survivor after Soul Rend");
+            Check(gS.Player1.DeckZone.Count == deckBefore, $"Soul Rend burns 0 cards for deferred Frenzy kill (before={deckBefore}, after={gS.Player1.DeckZone.Count})");
+        }
     }
 }
