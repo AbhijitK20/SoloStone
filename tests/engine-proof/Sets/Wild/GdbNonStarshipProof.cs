@@ -1611,5 +1611,43 @@ internal static class GdbNonStarshipProof
             Check(!lines.Any(l => l.Contains(" BURN ") && l.Contains("hand-full")),
                 "P2-6: MatchEventLog did not misreport OffboardDestroy as full-hand BURN");
         }
+
+        // P3: Flik Skyshiv (DRG_037), Soul Fragment destroy (SCH_343), and Steamcleaner (CORE_REV_946) all record OffboardDestroy and discount Ceaseless Expanse
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.WARRIOR, p1Deck: new[] { "CS2_182" }, p2Deck: new[] { "CS2_189" });
+            ClearHand(g.Player1);
+            ClearHand(g.Player2);
+            var ceaseless = PutHand(g.Player1, "GDB_142");
+            var boardArcher = PutBoard(g.Player2, "CS2_189");
+            PutHand(g.Player2, "CS2_189"); // hand copy + deck copy -> 2 offboard destroys + 1 board death + 1 play = 4 discount
+            int costBeforeFlik = ceaseless.Cost;
+            Play(g, PutHand(g.Player1, "DRG_037"), boardArcher);
+            g.AuraUpdate();
+            Check(g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy) == 2,
+                "P3-1: Flik Skyshiv recorded 2 OffboardDestroy facts (hand + deck copy)");
+            Check(ceaseless.Cost == costBeforeFlik - 4, $"P3-1: Ceaseless discounted by Flik hand/deck destroys (expected {costBeforeFlik - 4}, got {ceaseless.Cost})");
+
+            // Soul Fragment destroy (SCH_700 shuffles 2 Soul Fragments; SCH_343 destroys 1)
+            Play(g, PutHand(g.Player1, "SCH_700"));
+            int costBeforeFrag = ceaseless.Cost;
+            Play(g, PutHand(g.Player1, "SCH_343")); // +1 play + 1 offboard destroy = 2 discount
+            g.AuraUpdate();
+            Check(g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy) == 3,
+                "P3-2: DestroySoulFragment recorded OffboardDestroy");
+            Check(ceaseless.Cost == costBeforeFrag - 2, $"P3-2: Ceaseless discounted by Soul Fragment destroy (expected {costBeforeFrag - 2}, got {ceaseless.Cost})");
+
+            // Steamcleaner (CORE_REV_946) destroys the remaining generated Soul Fragment (plus p1's non-initial CS2_182 from SetDeck)
+            int beforeSteamCount = g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy);
+            int expectedSteamDestroyed = g.Player1.DeckZone.Count(e => g.HistoryFacts.Origin(e.Id, g.Player1.Id) == false)
+                + g.Player2.DeckZone.Count(e => g.HistoryFacts.Origin(e.Id, g.Player2.Id) == false);
+            Check(expectedSteamDestroyed >= 1, "P3-3: At least 1 generated deck card ready for Steamcleaner");
+            int costBeforeSteam = ceaseless.Cost;
+            Play(g, PutHand(g.Player1, "CORE_REV_946"));
+            g.AuraUpdate();
+            Check(g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy) == beforeSteamCount + expectedSteamDestroyed,
+                "P3-3: Steamcleaner recorded OffboardDestroy for all generated deck cards");
+            Check(ceaseless.Cost == costBeforeSteam - (1 + expectedSteamDestroyed),
+                $"P3-3: Ceaseless discounted by Steamcleaner destroy (expected {costBeforeSteam - (1 + expectedSteamDestroyed)}, got {ceaseless.Cost})");
+        }
     }
 }
