@@ -361,9 +361,10 @@ internal static class NativeAdventureShell
         if (header == null) return;
         string heroName = GuestHeroName(start);
         if (string.IsNullOrEmpty(heroName)) return;
-        int space = heroName.IndexOf(' ');
-        string shortName = space > 0 ? heroName.Substring(0, space) : heroName;
-        AccessTools.PropertySetter(header.GetType(), "Text")?.Invoke(header, new object[] { "Bosses Defeated\nas " + shortName });
+        string displayName = def.Client.SkipHeroSelect && heroName.IndexOf(' ') is int space && space > 0
+            ? heroName.Substring(0, space)
+            : heroName;
+        AccessTools.PropertySetter(header.GetType(), "Text")?.Invoke(header, new object[] { "Bosses Defeated\nas " + displayName });
     }
 
     // Runtime portrait fallback when an event boss card's portrait asset ref did not resolve in the installed client

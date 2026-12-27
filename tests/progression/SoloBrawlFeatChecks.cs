@@ -157,7 +157,7 @@ internal static class SoloBrawlFeatChecks
                         seed.Settle(match.Id, "Won", 12, false);
                     }
                     var data = LocalProfile.ReadFile(brcPath);
-                    data.Version = 31;
+                    data.Version = 32;
                     var receipt = data.Matches.Single();
                     // Keep the valid bonus roll and substitute the historical Ragnaros drop.
                     data.OwnedCardBacks.Remove(receipt.BonusCardBackId);
@@ -186,11 +186,11 @@ internal static class SoloBrawlFeatChecks
                         "35-minute Rafaam clear grants Blackrock Crash, Rafaam, 60-min, and 40-min feats");
                 }
                 var saved = LocalProfile.ReadFile(brcPath);
-                Check(saved.Version == 32 && saved.Runs.Single(r => r.Definition == brcDef.Id).CardBacks.Contains(19) == !alreadyOwned,
+                Check(saved.Version == 33 && saved.Runs.Single(r => r.Definition == brcDef.Id).CardBacks.Contains(19) == !alreadyOwned,
                     "Only a newly earned Ragnaros back belongs to the run");
                 if (alreadyOwned)
-                    Check(saved.Matches.Single().BonusCardBackId == 19 && File.Exists(brcPath + ".v31.bak"),
-                        "V31 upgrade preserves the bonus receipt and creates a backup");
+                    Check(saved.Matches.Single().BonusCardBackId == 19 && File.Exists(brcPath + ".v32.bak"),
+                        "V32 upgrade preserves the bonus receipt and creates a backup");
             }
         }
         finally { LocalProfile.RunClock = savedClock; }
