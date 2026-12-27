@@ -1041,7 +1041,7 @@ public sealed class NativeMatch
 #if ENGINE_SOURCE
                 FormatType = classic ? FormatType.FT_CLASSIC : FormatType.FT_WILD,
                 DraftedDecks = playerDeck?.Drafted == true && opponentDeck?.Drafted == true,
-                EnforceConstructedClasses = setup == null,
+                EnforceConstructedClasses = setup == null && playerDeck != null,
                 AllowUnrestrictedPlayer2Deck = setup == null && DebugScenario?.NpcSkin != null && botHero.Class != ordinaryBotHero.Class,
 #else
                 FormatType = FormatType.FT_WILD,
