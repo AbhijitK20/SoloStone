@@ -126,7 +126,7 @@ internal static partial class NativeUIProbe
         string[] ids = entries.Select(card => card.Id).ToArray();
         string hero = NativeBaseHero(working);
         if (working.FormatType != FormatType.FT_CLASSIC) ValidateNativeDeckCards(ids);
-        if (!NativeDeckRunes.Compatible(hero, ids, working.GetRuneOrder()))
+        if (!NativeDeckRunes.CanNormalize(hero, ids, working.GetRuneOrder()))
             throw new InvalidOperationException("Native runes do not cover the deck cards.");
         var persisted = profile.GetDraft(working.ID)
             ?? throw new InvalidOperationException("Unknown local deck: " + working.ID);
@@ -471,7 +471,7 @@ internal static partial class NativeUIProbe
         && (first.GetRuneOrder().SequenceEqual(second.GetRuneOrder())
             || (NativeDeckRunes.HasRunes(NativeBaseHero(first), first.GetCardsWithCardID())
                 || NativeDeckRunes.HasRunes(NativeBaseHero(second), second.GetCardsWithCardID()))
-                && NativeDeckRunes.Compatible(NativeBaseHero(first), first.GetCardsWithCardID(), first.GetRuneOrder()))
+                && NativeDeckRunes.CanNormalize(NativeBaseHero(first), first.GetCardsWithCardID(), first.GetRuneOrder()))
         && first.CreatedFromShareableDeck == null && second.CreatedFromShareableDeck == null
         && SupportedSideboards(first) && SupportedSideboards(second);
 

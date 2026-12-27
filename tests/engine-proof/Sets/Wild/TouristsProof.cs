@@ -481,6 +481,20 @@ internal static class TouristsProof
         g.DeathProcessingAndAuraUpdate();
         Check(p1.BoardZone.Count == 1 && p1.BoardZone[0].Id == summoned.Id,
             "Carefree Cookie does not trigger on its own death");
+
+        // Regression (caught live 2026-12-27): when an ENEMY minion attacks and kills a friendly minion,
+        // CurrentEventData.EventSource is the enemy attacker; Cookie must inspect trigger target `t` (the dead minion).
+        var g2 = NewGame(118, CardClass.SHAMAN, CardClass.MAGE);
+        var p1b = g2.Player1;
+        var p2b = g2.Player2;
+        var cookie2 = (Minion)Play(p1b, "VAC_450");
+        var victim = Summon(p1b, "WORK_013"); // 3-cost 3/3
+        var attacker = Summon(p2b, "CS2_182"); // 4-cost 4/5
+        End(g2);
+        Check(g2.Process(MinionAttackTask.Any(p2b, attacker, victim)), "enemy Yeti attacks and kills Turbulus");
+        Check(p1b.BoardZone.Count == 2, "Carefree Cookie summons when an enemy minion attacks and kills a friendly minion");
+        var replacement = p1b.BoardZone.Single(m => m.Id != cookie2.Id);
+        Check(replacement.Card.Cost == 4, "Carefree Cookie summons a 4-Cost minion for a 3-Cost minion killed by an enemy attack");
     }
 
     private static void ArannaCheck()

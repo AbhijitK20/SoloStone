@@ -26,11 +26,27 @@ internal static class NativeDeckRunes
             .Take(3).ToArray();
     }
 
+    internal static bool ValidOrder(IEnumerable<RuneType> order)
+    {
+        if (order == null) return false;
+        RuneType[] actual = order.ToArray();
+        return actual.Length == 3 && actual.All(rune => rune == RuneType.RT_NONE || rune == RuneType.RT_BLOOD
+            || rune == RuneType.RT_FROST || rune == RuneType.RT_UNHOLY);
+    }
+
+    internal static bool CanNormalize(string hero, IEnumerable<string> ids, IEnumerable<RuneType> order)
+    {
+        RuneType[] actual = order?.ToArray();
+        if (!ValidOrder(actual)) return false;
+        var list = ids?.ToArray() ?? Array.Empty<string>();
+        RuneType[] required = Order(hero, list);
+        return HasRunes(hero, list) || actual.SequenceEqual(required);
+    }
+
     internal static bool Compatible(string hero, IEnumerable<string> ids, IEnumerable<RuneType> order)
     {
         RuneType[] actual = order.ToArray();
-        if (actual.Length != 3 || actual.Any(rune => rune != RuneType.RT_NONE && rune != RuneType.RT_BLOOD
-            && rune != RuneType.RT_FROST && rune != RuneType.RT_UNHOLY)) return false;
+        if (!ValidOrder(actual)) return false;
         var list = ids?.ToArray() ?? Array.Empty<string>();
         RuneType[] required = Order(hero, list);
         return HasRunes(hero, list) ? new[] { RuneType.RT_BLOOD, RuneType.RT_FROST, RuneType.RT_UNHOLY }

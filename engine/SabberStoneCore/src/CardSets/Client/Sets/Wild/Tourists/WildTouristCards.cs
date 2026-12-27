@@ -133,7 +133,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Tourists
                 SingleTask = new CustomTask((g, c, s, t, stack) =>
                 {
                     if (!(s is Minion self) || self.Zone != c.BoardZone || self.IsDead || self.ToBeDestroyed) return;
-                    var dead = g.CurrentEventData?.EventSource as Minion ?? t as Minion;
+                    var dead = t as Minion ?? g.CurrentEventData?.EventSource as Minion;
                     if (dead == null || dead.Id == self.Id || dead.Controller != c || c.BoardZone.IsFull) return;
                     int targetCost = dead.Card.Cost + 1;
                     var pool = Cards.RandomPool(g, PoolDestination.Summon, s, c).All
@@ -165,7 +165,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Tourists
                     TriggerSource = TriggerSource.FRIENDLY,
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        var played = g.CurrentEventData?.EventSource as Minion ?? t as Minion;
+                        var played = t as Minion ?? g.CurrentEventData?.EventSource as Minion;
                         if (played == null || played.Id == s.Id || !played.HasDeathrattle) return;
                         if (played.Zone == c.BoardZone && !played.IsDead && !played.ToBeDestroyed)
                             played.Destroy();
