@@ -58,6 +58,7 @@ namespace SabberStoneCore.Actions
                     tags.Remove(GameTag.ZONE_POSITION);
                     RunDeckRules.StripSlot(tags);
                     tags.Remove(OutcastRules.PlayedFromEdgeTag);
+                    tags.Remove(QuickdrawRules.PrimaryTag);
                     tags[GameTag.EXHAUSTED] = 0;
                     tags[GameTag.ATTACKABLE_BY_RUSH] = 0;
                 }
@@ -216,6 +217,7 @@ namespace SabberStoneCore.Actions
                 OldGodRules.CopyState(source,copiedEntity);
                 TitanRules.CopyState(source as Minion,copiedEntity as Minion);
             }
+            StarshipRules.CopyState(source as Minion, copiedEntity as Minion, copyEnchantments);
             ObjectiveRules.CopyComposition(source, copiedEntity);
             if (copyEnchantments) PayloadRules.CopyState(source, copiedEntity, targetZone == Zone.HAND);
             else if ((sourceZone == Zone.GRAVEYARD || resummonHeraldFactor > 0) && targetZone == Zone.PLAY)
