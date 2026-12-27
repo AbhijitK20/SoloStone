@@ -372,7 +372,7 @@ namespace SabberStoneCore.Actions
             else if (rejected == RejectedOfferAction.Destroy)
                 foreach (var other in others) if (other.Zone == deck)
                 {
-                    if (!DrawReplacementRules.DestroyOffboard(other)) other.Controller.GraveyardZone.Add(deck.Remove(other));
+                    DrawReplacementRules.DestroyOffboardCard(other, source);
                 }
             RetainMap(source, choice, selected, delivered);
             if (completedDiscover && action != DiscoverEntityAction.Draw && action != DiscoverEntityAction.CopyToHand)

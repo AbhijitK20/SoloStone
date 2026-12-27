@@ -40,6 +40,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             {
                 PowerTask = new CustomTask((g, c, s, t, stack) =>
                 {
+                    EnsureKiljaedenPortal(c.Opponent);
                     if (c.Opponent.DeckZone.IsEmpty) return;
                     var drawn = Generic.DrawFrom(c, c.Opponent);
                     if (drawn != null && drawn.Zone == c.HandZone)
@@ -48,21 +49,36 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             });
             Reg(114405, "GDB_129e", card => card.Power = new Power
             {
-                Trigger = new Trigger(TriggerType.TURN_END)
-                {
-                    SingleTask = new CustomTask((g, c, s, t, stack) =>
+                Trigger = new MultiTrigger(
+                    new Trigger(TriggerType.PLAY_CARD)
                     {
-                        if (!(s is Enchantment e)) return;
-                        int cardId = e[GameTag.TAG_SCRIPT_DATA_NUM_1];
-                        e.Remove();
-                        if (cardId <= 0 || !g.IdEntityDic.TryGetValue(cardId, out var held) || held.Zone != c.HandZone) return;
-                        var owner = c.Opponent;
-                        c.HandZone.Remove(held);
-                        SwapRules.TransferController(held, owner);
-                        if (!owner.DeckZone.IsFull) owner.DeckZone.Add(held, 0);
-                        else owner.GraveyardZone.Add(held);
+                        TriggerSource = TriggerSource.FRIENDLY,
+                        SingleTask = new CustomTask((g, c, s, t, stack) =>
+                        {
+                            if (!(s is Enchantment e)) return;
+                            IPlayable played = t ?? g.CurrentEventData?.EventSource as IPlayable;
+                            if (played != null && played.Id == e[GameTag.TAG_SCRIPT_DATA_NUM_1])
+                            {
+                                e[GameTag.TAG_SCRIPT_DATA_NUM_1] = 0;
+                                e.Remove();
+                            }
+                        })
+                    },
+                    new Trigger(TriggerType.TURN_END)
+                    {
+                        SingleTask = new CustomTask((g, c, s, t, stack) =>
+                        {
+                            if (!(s is Enchantment e)) return;
+                            int cardId = e[GameTag.TAG_SCRIPT_DATA_NUM_1];
+                            e.Remove();
+                            if (cardId <= 0 || !g.IdEntityDic.TryGetValue(cardId, out var held) || held.Zone != c.HandZone) return;
+                            var owner = c.Opponent;
+                            c.HandZone.Remove(held);
+                            SwapRules.TransferController(held, owner);
+                            if (!owner.DeckZone.IsFull) owner.DeckZone.Add(held, 0);
+                            else owner.GraveyardZone.Add(held);
+                        })
                     })
-                }
             });
 
             // [GDB_131] Velen, Leader of the Exiled (7, 7/7) — Taunt. Deathrattle: Trigger the Battlecries and Deathrattles of all other Draenei you played this game.

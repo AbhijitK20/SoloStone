@@ -58,6 +58,7 @@ internal static class GdbNonStarshipProof
         TestNeutralAndNextDraeneiCards();
         TestCloneAndSnapshotRoundTrip();
         TestAstraReviewRegressions();
+        TestAstraPass2Regressions();
 
         var missing = ExpectedCollectibleIds.Where(id => !Verified.Contains(id)).ToArray();
         Check(missing.Length == 0, "Every collectible GDB card must be verified: missing " + string.Join(",", missing));
@@ -1457,6 +1458,158 @@ internal static class GdbNonStarshipProof
             {
                 g.TriggerManager.Events.Unsubscribe<SabberStoneCore.Model.Events.HealIntentEvent>(noopListener);
             }
+        }
+    }
+
+    private static void TestAstraPass2Regressions()
+    {
+        // P2-1: Hataaru (GDB_136) repeat Discover uses registered definition continuation (snapshot round-trip + Velen replay)
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR, seed: 2026);
+            ClearHand(g.Player1);
+            var hataaru = PutHand(g.Player1, "GDB_136");
+            Play(g, hataaru);
+            PickFirstChoice(g, g.Player1);
+            var firstSpell = g.Player1.HandZone.OfType<Spell>().First();
+            IPlayable spellTarget = firstSpell.Card.PlayRequirements != null && firstSpell.Card.PlayRequirements.ContainsKey(PlayReq.REQ_MINION_TARGET)
+                ? (IPlayable)PutBoard(g.Player2, "CS2_182")
+                : firstSpell.Card.PlayRequirements != null && (firstSpell.Card.PlayRequirements.ContainsKey(PlayReq.REQ_TARGET_TO_PLAY) || firstSpell.Card.PlayRequirements.ContainsKey(PlayReq.REQ_TARGET_IF_AVAILABLE))
+                    ? (IPlayable)g.Player2.Hero
+                    : null;
+            Play(g, firstSpell, spellTarget);
+            while (g.Player1.Choice != null && g.Player1.Choice.SourceId != hataaru.Id)
+                PickFirstChoice(g, g.Player1);
+            Check(g.Player1.Choice != null && g.Player1.Choice.SourceId == hataaru.Id && g.Player1.Choice.Choices.Count > 0,
+                "P2-1: Hataaru repeat Discover opened");
+            byte[] snap = g.SaveSnapshot();
+            var restored = Game.LoadSnapshot(snap);
+            Check(restored.Player1.Choice != null && restored.Player1.Choice.SourceId == hataaru.Id && restored.Player1.Choice.Choices.Count > 0,
+                "P2-1: Restored snapshot kept Hataaru repeat Discover open");
+            PickFirstChoice(restored, restored.Player1);
+            Check(restored.Player1.HandZone.OfType<Spell>().Any(p => p.Cost == Math.Max(0, p.Card.Cost - 1)),
+                "P2-1: Restored repeat Discover delivered discounted spell");
+            Check(restored.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "GDB_136e") == true,
+                "P2-1: Restored repeat Discover re-armed GDB_136e");
+
+            // Also verify Velen replay of Hataaru -> play spell -> snapshot during repeat Discover -> restore & pick
+            g = NewGame(CardClass.MAGE, CardClass.WARRIOR, seed: 2026);
+            ClearHand(g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_136"));
+            PickFirstChoice(g, g.Player1);
+            ClearHand(g.Player1);
+            var velen = PutBoard(g.Player1, "GDB_131");
+            velen.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            var velenSpell = g.Player1.HandZone.OfType<Spell>().First();
+            IPlayable vTarget = velenSpell.Card.PlayRequirements != null && velenSpell.Card.PlayRequirements.ContainsKey(PlayReq.REQ_MINION_TARGET)
+                ? (IPlayable)PutBoard(g.Player2, "CS2_182")
+                : velenSpell.Card.PlayRequirements != null && (velenSpell.Card.PlayRequirements.ContainsKey(PlayReq.REQ_TARGET_TO_PLAY) || velenSpell.Card.PlayRequirements.ContainsKey(PlayReq.REQ_TARGET_IF_AVAILABLE))
+                    ? (IPlayable)g.Player2.Hero
+                    : null;
+            Play(g, velenSpell, vTarget);
+            while (g.Player1.Choice != null && g.Player1.Choice.SourceId != velen.Id)
+                PickFirstChoice(g, g.Player1);
+            Check(g.Player1.Choice != null && g.Player1.Choice.SourceId == velen.Id,
+                "P2-1: Velen-replayed Hataaru repeat Discover opened");
+            var restoredVelen = Game.LoadSnapshot(g.SaveSnapshot());
+            PickFirstChoice(restoredVelen, restoredVelen.Player1);
+            Check(restoredVelen.Player1.HandZone.OfType<Spell>().Any(p => p.Cost == Math.Max(0, p.Card.Cost - 1)),
+                "P2-1: Velen-replayed Hataaru repeat Discover survived snapshot & delivered discounted spell");
+            Check(restoredVelen.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "GDB_136e") == true,
+                "P2-1: Velen-replayed Hataaru repeat Discover re-armed GDB_136e");
+        }
+
+        // P2-2: Existing off-board destruction paths (Warmaster Blackhorn / MoveToGraveYard destroy) record OffboardDestroy and discount Ceaseless Expanse
+        {
+            var g = NewGame(CardClass.WARRIOR, CardClass.MAGE,
+                p1Deck: new[] { "CS2_172", "CS2_172", "CS2_182" }, // two 2-cost Bloodfen Raptors + one 4-cost Yeti
+                p2Deck: new[] { "CS2_172", "CS2_182" });
+            ClearHand(g.Player1);
+            var ceaseless = PutHand(g.Player1, "GDB_142");
+            int costBefore = ceaseless.Cost;
+            Play(g, PutHand(g.Player1, Cards.FromAssetId(122635).Id)); // Warmaster Blackhorn destroys all <=2-cost deck cards (3 cards)
+            g.AuraUpdate();
+            int offboard = g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy);
+            Check(offboard == 3, $"P2-2: Warmaster Blackhorn recorded 3 OffboardDestroy facts (got {offboard})");
+            Check(ceaseless.Cost == costBefore - 4, $"P2-2: Ceaseless discounted by 1 play + 3 deck destroys (expected {costBefore - 4}, got {ceaseless.Cost})");
+
+            // Also verify MoveToGraveYard(destroy: true) on deck (e.g. Gnomeferatu / Azari path)
+            int costBeforeMtg = ceaseless.Cost;
+            var mtg = new SabberStoneCore.Tasks.SimpleTasks.MoveToGraveYard(SabberStoneCore.Tasks.SimpleTasks.EntityType.OP_DECK, destroy: true);
+            mtg.Process(g, g.Player1, g.Player1.Hero, null);
+            g.AuraUpdate();
+            Check(g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy) == 4,
+                "P2-2: MoveToGraveYard(destroy: true) recorded OffboardDestroy");
+            Check(ceaseless.Cost == costBeforeMtg - 1, "P2-2: Ceaseless discounted by MoveToGraveYard off-board deck destroy");
+        }
+
+        // P2-3: HandZone.Reorder runs RefreshHandAuras and DrainCardState so adjacent Shatter halves combine after Eldritch Being reorder
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            ClearHand(g.Player1);
+            var leftHalf = PutHand(g.Player1, "CATA_489t");
+            var filler = PutHand(g.Player1, "CS2_182");
+            var rightHalf = PutHand(g.Player1, "CATA_489t2");
+            Check(g.Player1.HandZone.Count == 3 && !g.Player1.HandZone.Any(p => p.Card.Id == "CATA_489"),
+                "P2-3: Non-adjacent Shatter halves stay uncombined");
+            g.Player1.HandZone.Reorder(new[] { leftHalf, rightHalf, filler });
+            Check(g.Player1.HandZone.Any(p => p.Card.Id == "CATA_489"),
+                "P2-3: HandZone.Reorder stabilized hand and combined adjacent Shatter halves");
+        }
+
+        // P2-4: Doommaiden (GDB_129) does NOT return a stolen minion that was played and bounced back to hand the same turn
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.WARRIOR, p2Deck: new[] { "CS2_182" });
+            ClearHand(g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_129"));
+            var stolen = g.Player1.HandZone.OfType<Minion>().First(m => m.Card.Id == "CS2_182");
+            Play(g, stolen);
+            Check(g.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "GDB_129e") != true,
+                "P2-4: Playing stolen card consumed GDB_129e marker");
+            Play(g, PutHand(g.Player1, "EX1_144"), stolen); // Shadowstep bounces stolen Yeti back into P1's hand!
+            Check(stolen.Zone == g.Player1.HandZone, "P2-4: Stolen Yeti bounced back to P1 hand");
+            g.Process(EndTurnTask.Any(g.Player1));
+            Check(stolen.Zone == g.Player1.HandZone && g.Player2.DeckZone.IsEmpty,
+                "P2-4: Played-and-bounced stolen minion stays in P1 hand at end of turn");
+        }
+
+        // P2-5: Doommaiden (GDB_129) & Generic.DrawFrom refill opponent's empty Kil'jaeden portal before checking emptiness
+        {
+            var g = NewGame(CardClass.PRIEST, CardClass.WARLOCK, p2Deck: new[] { "CS2_182" });
+            g.Process(EndTurnTask.Any(g.Player1)); // P2's turn
+            ClearHand(g.Player2);
+            Play(g, PutHand(g.Player2, "GDB_145")); // P2 opens Kil'jaeden portal
+            foreach (var p in g.Player2.DeckZone.ToArray())
+                DrawReplacementRules.DestroyOffboardCard(p); // Wipe P2's deck empty
+            Check(g.Player2.DeckZone.IsEmpty, "P2-5: P2 deck wiped empty");
+            g.Process(EndTurnTask.Any(g.Player2)); // P1's turn
+            ClearHand(g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_129")); // Doommaiden draws from P2's refilled Kil'jaeden portal!
+            Check(g.Player1.HandZone.Any(p => p.Card.IsRace(Race.DEMON)),
+                "P2-5: Doommaiden refilled opponent's empty Kil'jaeden portal and drew a Demon");
+            Check(g.Player1.Hero.Fatigue == 0, "P2-5: Doommaiden took 0 Fatigue");
+
+            // Also verify direct Generic.DrawFrom refills empty opposing Kil'jaeden portal
+            foreach (var p in g.Player2.DeckZone.ToArray())
+                DrawReplacementRules.DestroyOffboardCard(p);
+            Check(g.Player2.DeckZone.IsEmpty, "P2-5: P2 deck wiped empty again");
+            var direct = Generic.DrawFrom(g.Player1, g.Player2);
+            Check(direct != null && direct.Card.IsRace(Race.DEMON) && g.Player1.Hero.Fatigue == 0,
+                "P2-5: Generic.DrawFrom refilled opposing Kil'jaeden portal before emptiness check");
+        }
+
+        // P2-6: MatchEventLog logs OffboardDestroy deck destructions as MILL, NOT full-hand BURN
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR, p1Deck: new[] { "CS2_182", "CS2_182", "CS2_182" });
+            var lines = new List<string>();
+            var log = new MatchEventLog("gdb-p2", lines.Add);
+            log.Observe(g, g.PowerHistory.Full);
+            ClearHand(g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_302")); // destroys 3 Yetis from deck (OffboardDestroy)
+            log.Observe(g, g.PowerHistory.Full);
+            Check(lines.Any(l => l.Contains(" MILL ")), "P2-6: MatchEventLog logged OffboardDestroy deck cards as MILL");
+            Check(!lines.Any(l => l.Contains(" BURN ") && l.Contains("hand-full")),
+                "P2-6: MatchEventLog did not misreport OffboardDestroy as full-hand BURN");
         }
     }
 }

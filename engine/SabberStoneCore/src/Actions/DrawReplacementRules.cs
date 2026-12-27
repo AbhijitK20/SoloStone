@@ -106,10 +106,11 @@ namespace SabberStoneCore.Actions
             finally { card.Game.TaskQueue.EndEvent(); }
         }
 
-        internal static bool DestroyOffboard(IPlayable card)
+        internal static bool DestroyOffboard(IPlayable card, IEntity source = null)
         {
             if (card.Card.Id != "JAIL_398" || card.Zone != card.Controller.HandZone && card.Zone != card.Controller.DeckZone)
                 return false;
+            card.Game.Facts.CardDestroyedOffboard(card, source);
             card.Controller.GraveyardZone.Add(card.Zone.Remove(card));
             OffboardDeathrattle(card);
             return true;
@@ -119,9 +120,9 @@ namespace SabberStoneCore.Actions
         {
             if (card == null || card.Zone != card.Controller.HandZone && card.Zone != card.Controller.DeckZone)
                 return;
+            if (DestroyOffboard(card, source)) return;
             card.Game.Facts.CardDestroyedOffboard(card, source);
-            if (!DestroyOffboard(card))
-                card.Controller.GraveyardZone.Add(card.Zone.Remove(card));
+            card.Controller.GraveyardZone.Add(card.Zone.Remove(card));
         }
     }
 }

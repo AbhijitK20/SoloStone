@@ -304,7 +304,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             // [GDB_136] Exarch Hataaru (5, 5/5) — Battlecry: Discover a spell and reduce its Cost by (1). If you play it this turn, repeat this effect.
             var hataaruAfterPick = new CustomTask((g, c, s, t, stack) =>
             {
-                var chosen = stack.Playables?.LastOrDefault();
+                var chosen = stack?.Playables?.LastOrDefault() ?? t;
                 if (chosen == null) return;
                 if (chosen.Zone == c.SetasideZone) Generic.AddHandPhase(c, c.SetasideZone.Remove(chosen));
                 if (chosen is Playable p && chosen.Zone == c.HandZone)
@@ -322,6 +322,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             });
             Reg(114355, "GDB_136e", card => card.Power = new Power
             {
+                PowerTask = hataaruAfterPick,
                 Enchant = new Enchant(Array.Empty<IEffect>()) { IsOneTurnEffect = true },
                 Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
                 {
@@ -334,20 +335,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                         mark.Remove();
                         var offers = OfflineCardPools.SampleDistinct(g, ClassOrNeutralSpell, c.HeroClass, 111893, PoolDestination.Hand, controller: c);
                         if (offers.Length == 0) return;
-                        Generic.CreateChoiceCards.Invoke(c, mark.Creator ?? (IEntity)c.Hero, null, ChoiceType.GENERAL, ChoiceAction.STACK, offers,
-                            new CustomTask((g2, c2, s2, pick, st2) =>
-                            {
-                                if (pick == null) return;
-                                if (pick.Zone == c2.SetasideZone) Generic.AddHandPhase(c2, c2.SetasideZone.Remove(pick));
-                                if (pick is Playable p2 && pick.Zone == c2.HandZone)
-                                {
-                                    CostRules.AddModifier(p2, EffectOperator.SUB, 1);
-                                    GdbSharedRules.GiveEnchant(g2, s2, c2, "GDB_136e", pick.Id);
-                                }
-                            }));
+                        Generic.CreateChoiceCards.Invoke(c, mark.Creator ?? (IEntity)c.Hero, null, ChoiceType.GENERAL, ChoiceAction.STACK, offers, hataaruAfterPick);
                         if (c.Choice != null)
+                        {
+                            g.Facts.MarkDiscover(c.Choice);
                             foreach (int id in c.Choice.Choices)
                                 DiscoverRealRules.PrepareDiscover(mark.Creator ?? (IEntity)c.Hero, g.IdEntityDic[id]);
+                        }
                     })
                 }
             });

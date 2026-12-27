@@ -55,6 +55,8 @@ namespace SabberStoneCore.Model.Zones
                 _entities[i] = ordered[i];
                 _entities[i].ZonePosition = i;
             }
+            CostRules.RefreshHandAuras(Game);
+            DrainCardState();
         }
 
         public int Capacity => Controller[GameTag.MAXHANDSIZE] > 0 ? Controller[GameTag.MAXHANDSIZE] : Controller.MaxHandSize;

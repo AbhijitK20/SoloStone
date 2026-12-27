@@ -192,7 +192,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                 var tmp = cards[i]; cards[i] = cards[j]; cards[j] = tmp;
             }
             c.HandZone.Reorder(cards);
-            CheckStarCollisions(c);
         }
 
         internal static IPlayable DrawMatching(Controller c, Func<IPlayable, bool> predicate)
