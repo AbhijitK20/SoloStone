@@ -23,7 +23,6 @@ namespace SabberStoneCore.Actions
             PowerTarget = (GameTag)32114, PowerTargetDefinition = (GameTag)32115, PowerChoice = (GameTag)32116,
             PowerOptions = (GameTag)32117, PowerTargetWitness = (GameTag)32118;
         private const int BothOptions = 1, ComboActivation = 2;
-        private const int SingleCharge = 1, PermanentCharge = 2;
 
         // Counts the Hero Power effects being resolved for a player; present only while one resolves (never left in the state).
         private const GameTag HeroPowerResolving = (GameTag)32122;
@@ -36,10 +35,14 @@ namespace SabberStoneCore.Actions
         /// <summary>True while a Hero Power of <paramref name="owner"/> resolves its effect (not its Inspire): cards drawn now are "drawn from your Hero Power".</summary>
         public static bool IsResolvingHeroPower(Controller owner) => owner[HeroPowerResolving] > 0;
 
-        public static bool DoublesHeroPower(Controller owner) => owner.BoardZone.Any(m => m.Card.Id == "TIME_064"
-            && !m.IsSilenced && !m.IsDormant && !m.ToBeDestroyed);
+        public const GameTag DoublesHeroPowerTag = (GameTag)32132;
+        private static bool IsTime064(Card card) => card != null && card.IsSameCardAs(Cards.FromId("TIME_064"));
 
-        public static bool DoublesEndEffect(IPlayable source) => DoublesHeroPower(source.Controller)
+        public static bool DoublesHeroPower(Controller owner) => owner.BoardZone.AnyInteractable(m => (IsTime064(m.Card) || m.Card[DoublesHeroPowerTag] > 0)
+            && !m.IsSilenced && !m.ToBeDestroyed);
+
+        public static bool DoublesEndEffect(IPlayable source) => source.Controller.BoardZone.AnyInteractable(m => IsTime064(m.Card)
+            && !m.IsSilenced && !m.ToBeDestroyed)
             && (!(source is HeroPower power) || !power.IsPassiveHeroPower && !ImbueRules.IsPassivePower(power.Card));
 
         internal static readonly Tasks.SimpleTasks.CustomTask EndEffectBoundary = new Tasks.SimpleTasks.CustomTask(
@@ -99,15 +102,24 @@ namespace SabberStoneCore.Actions
             !m.IsSilenced && !m.IsDormant && !m.ToBeDestroyed && Sources.TryGetValue(m.Card.AssetId,out var declared) && declared == kind);
 
         private static readonly Dictionary<int, int> OverloadPowerCasts = new Dictionary<int, int>();
+        private static readonly CardDefinitionSet AllSpellsTwiceEnchantments = new CardDefinitionSet();
         internal static void DeclareOverloadPower(Card heroPower, int extraCasts = 1)
         {
             if (extraCasts < 1) throw new System.ArgumentOutOfRangeException(nameof(extraCasts));
             OverloadPowerCasts.Add(heroPower.AssetId, extraCasts);
         }
 
+        public static void DeclareAllSpellsTwice(Card playerEnchantment) =>
+            AllSpellsTwiceEnchantments.Add(playerEnchantment);
+
         public static int QualifiedSource(IPlayable card, int cost)
         {
             if (!(card is Spell)) return 0;
+            if (!AllSpellsTwiceEnchantments.IsEmpty && card.Controller.AppliedEnchantments != null)
+            {
+                var allTwice = card.Controller.AppliedEnchantments.FirstOrDefault(e => AllSpellsTwiceEnchantments.Includes(e.Card));
+                if (allTwice != null) return allTwice.Id;
+            }
             if (OverloadPowerCasts.Count != 0 && card.Card.HasOverload && card.Controller.Hero?.HeroPower is HeroPower power
                 && OverloadPowerCasts.ContainsKey(power.Card.AssetId)) return power.Id;
             bool other = card.Card.Class != CardClass.NEUTRAL && !CardClassRules.IsAllowedInDeck(card.Card,card.Controller.HeroClass);
@@ -129,14 +141,7 @@ namespace SabberStoneCore.Actions
         {
             var entry = Enchantment.GetInstance(controller, source, controller, Cards.FromId(enchantment), count);
             entry[SchoolMask] = schools;
-            entry[Charge] = SingleCharge;
-        }
-
-        public static void GrantPermanent(Controller controller, IPlayable source, string enchantment)
-        {
-            if (controller.AppliedEnchantments?.Any(e => e.Card.Id == enchantment && e[Charge] == PermanentCharge) == true) return;
-            var entry = Enchantment.GetInstance(controller, source, controller, Cards.FromId(enchantment));
-            entry[Charge] = PermanentCharge;
+            entry[Charge] = 1;
         }
 
         public static void Mark(IPlayable spell, IPlayable source, string enchantment)
@@ -180,7 +185,6 @@ namespace SabberStoneCore.Actions
                     if (schools != 0 && (school <= 0 || (schools & (1 << school)) == 0)) continue;
                     if (spell[Remaining] == 0) spell[Remaining] = 1;
                     spell[Origin] = entry.Id;
-                    if (entry[Charge] == PermanentCharge) continue;
                     if (schools != 0)
                     {
                         entry[SchoolMask] = schools & ~(1 << school);

@@ -16,9 +16,9 @@ using SabberStoneCore.Triggers;
 namespace SabberStoneCore.CardSets.Client.Sets.Wild
 {
     /// <summary>
-    /// Prebuilt-deck legendaries (BOT_914 Whizbang the Wonderful, DAL_800 Zayle, Shadow Cloak, TOY_700 Splendiferous Whizbang),
-    /// all 11 Splendiferous Whizbang Experimental Start-of-Game deck banners and tokens (TOY_700t*), and Command the Elements
-    /// (SW_031 questline) for Quest Accepted! (TOY_700t14).
+    /// Prebuilt-deck legendaries (BOT_914 Whizbang the Wonderful, DAL_800 Zayle, Shadow Cloak, TOY_700 Splendiferous Whizbang)
+    /// and all 11 Splendiferous Whizbang Experimental Start-of-Game deck banners and tokens (TOY_700t*).
+    /// Command the Elements (SW_031 questline) for Quest Accepted! (TOY_700t14) is registered by StormwindQuestlines.
     /// Registered via WildModules so they never enter StandardSets or legacy random pools.
     /// </summary>
     internal static class WhizbangZayleCards
@@ -208,9 +208,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 };
             });
 
-            // Command the Elements (SW_031 questline) for TOY_700t14.
-            RegisterCommandTheElements(register);
-
             // Register prebuilt sources and all 34 curated recipe decks into WhizbangRules.
             RegisterCuratedDecks();
         }
@@ -373,85 +370,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             card.Implemented = true;
             card.ExcludeFromLegacyRandomPools = true;
             card.Power = new Power();
-        }
-
-        private static void RegisterCommandTheElements(Action<int, string, Action<Card>> register)
-        {
-            // Stage 1: SW_031 — Play 3 cards with Overload. Reward: Unlock your Overloaded Mana Crystals, advance to SW_031t.
-            register(64322, "SW_031", card =>
-            {
-                card.Implemented = true;
-                card.ExcludeFromLegacyRandomPools = true;
-                QuestDefinition.Register(new QuestDefinition(64322, 3, QuestRewardKind.CardToHand, "SW_031t"));
-                QuestRules.RegisterCustomReward(64322, spell =>
-                {
-                    var c = spell.Controller;
-                    c.OverloadLocked = 0;
-                    c.OverloadOwed = 0;
-                    InstallNextQuestlineStage(c, spell, "SW_031t");
-                });
-                card.Power = new Power { Trigger = OverloadPlayTrigger() };
-            });
-
-            // Stage 2: SW_031t (Stir the Stones) — Play 3 cards with Overload. Reward: Summon a 3/3 Elemental with Taunt, advance to SW_031t2.
-            register(64323, "SW_031t", card =>
-            {
-                card.Implemented = true;
-                card.ExcludeFromLegacyRandomPools = true;
-                QuestDefinition.Register(new QuestDefinition(64323, 3, QuestRewardKind.CardToHand, "SW_031t2"));
-                QuestRules.RegisterCustomReward(64323, spell =>
-                {
-                    var c = spell.Controller;
-                    DragonsModules.SummonMinion(spell.Game, c, spell, "SW_031t8");
-                    InstallNextQuestlineStage(c, spell, "SW_031t2");
-                });
-                card.Power = new Power { Trigger = OverloadPlayTrigger() };
-            });
-
-            // Stage 3: SW_031t2 (Tame the Flames) — Play 2 cards with Overload. Reward: Stormcaller Bru'kan (SW_031t7).
-            register(64324, "SW_031t2", card =>
-            {
-                card.Implemented = true;
-                card.ExcludeFromLegacyRandomPools = true;
-                QuestDefinition.Register(new QuestDefinition(64324, 2, QuestRewardKind.CardToHand, "SW_031t7"));
-                card.Power = new Power { Trigger = OverloadPlayTrigger() };
-            });
-
-            // SW_031t8 (Living Earth): 3/3 Elemental with Taunt.
-            register(68136, "SW_031t8", Plain);
-
-            // SW_031t7 (Stormcaller Bru'kan): Battlecry: For the rest of the game, your spells cast twice.
-            register(67752, "SW_031t7", card =>
-            {
-                card.Implemented = true;
-                card.ExcludeFromLegacyRandomPools = true;
-                card.Power = new Power
-                {
-                    PowerTask = new CustomTask((g, c, s, t, k) => RepeatRules.GrantPermanent(c, s as IPlayable, "SW_031t7e"))
-                };
-            });
-
-            // SW_031t7e (Stormcaller): Your spells cast twice (handled by RepeatRules.Capture to preserve target and Choose One mode).
-            register(70170, "SW_031t7e", Plain);
-        }
-
-        private static Trigger OverloadPlayTrigger() => new Trigger(TriggerType.AFTER_PLAY_CARD)
-        {
-            TriggerSource = TriggerSource.FRIENDLY,
-            Condition = SelfCondition.IsOverloadCard,
-            SingleTask = new CustomTask((g, c, s, t, k) => QuestRules.Advance((Spell)s))
-        };
-
-        private static void InstallNextQuestlineStage(Controller controller, Spell completedStage, string nextId)
-        {
-            if (controller.SecretZone.IsFull) return;
-            var next = (Spell)Entity.FromCard(controller, Cards.FromId(nextId), new EntityData
-            {
-                [GameTag.ZONE] = (int)Zone.SETASIDE,
-                [GameTag.DISPLAYED_CREATOR] = completedStage.Id
-            });
-            if (!QuestRules.ForceInstall(next))
-                controller.SetasideZone.Add(next);
         }
 
         private static int UpcomingTurnMana(Controller controller)
