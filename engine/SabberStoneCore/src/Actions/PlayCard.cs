@@ -477,6 +477,15 @@ namespace SabberStoneCore.Actions
 					OnPlayTrigger.Invoke(game, minion);
 				}
 
+                if (SecretRules.IsCounteredMinion(minion))
+                {
+                    SecretRules.ClearCounteredMinion(minion);
+                    OutcastRules.Clear(minion);
+                    if (minion.Zone == c.BoardZone) c.BoardZone.Remove(minion);
+                    c.SetasideZone.Add(minion);
+                    return true;
+                }
+
                 if (magneticHost != null)
                 {
                     using (game.Resolution.Enter(ResolutionKind.Battlecry))

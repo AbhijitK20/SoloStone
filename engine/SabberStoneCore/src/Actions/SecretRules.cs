@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -11,11 +13,33 @@ namespace SabberStoneCore.Actions
     /// </summary>
     public static class SecretRules
     {
+        private const GameTag CounteredMinionTag = (GameTag)33202;
+
+        public static bool IsInternalTag(GameTag tag) => tag == CounteredMinionTag;
+
         public static bool Controls(Controller me) => me != null && me.SecretZone.Count > 0;
 
         public static bool ControlsSecret(IPlayable card) => Controls(card?.Controller);
 
         public static void GlowsWithSecret(Card card) => card.PoweredUpWhen(ControlsSecret);
+
+        /// <summary>True while either player controls an active Tight-Lipped Witness (MAW_032): Secrets can't be revealed.</summary>
+        internal static bool Suppressed(Game game) => game != null && (HasWitness(game.Player1) || HasWitness(game.Player2));
+
+        private static bool HasWitness(Controller c) => c?.BoardZone.Interactable.Any(m =>
+            !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && m.Card.Id == "MAW_032") == true;
+
+        public static void CounterMinion(Minion minion)
+        {
+            if (minion != null) minion[CounteredMinionTag] = 1;
+        }
+
+        internal static bool IsCounteredMinion(Minion minion) => minion != null && minion[CounteredMinionTag] != 0;
+
+        internal static void ClearCounteredMinion(Minion minion)
+        {
+            if (minion != null && minion[CounteredMinionTag] != 0) minion[CounteredMinionTag] = 0;
+        }
 
         internal static bool Firing(IEntity secret) => secret?.Game?.FiringSecrets?.Contains(secret.Id) == true;
 
