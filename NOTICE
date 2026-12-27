@@ -78,6 +78,28 @@ plugin that drive it) adapts work from OpenHS Server, a Hearthstone server proje
 SoloStone contributors adapted the encounter scripts and run data to SoloStone's offline rules engine, run saves
 and encounter handling; the adaptations are licensed like the rest of our own files (see section 1).
 
+The Great Dark Beyond (SPACE, set 1935) Starship engine mechanics and card scripts in
+engine/SabberStoneCore/src/Actions/StarshipRules.cs,
+engine/SabberStoneCore/src/Tasks/PlayerTasks/LaunchStarshipTask.cs, and
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/StarshipsCards.cs were written natively for SoloStone
+with reference to OpenHS Server:
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834, specifically:
+               Server/src/HsServer.Rules/src/Actions/Starship.cs
+               Server/src/HsServer.Rules/src/Tasks/PlayerTasks/StarshipLaunchTask.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs2.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs3.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs4.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/SpaceCardsGenHs5.cs
+
+SoloStone contributors implemented Starship piece storage via uncapped PayloadRules, immutable launch history
+via StarshipLaunchedFact, native SpellburstRules integration, DecisionBattlecryTask protocols, and fresh
+plugin wiring. Files inside engine/ are licensed under AGPL-3.0.
+
 Wild expansion foundation helpers in engine/SabberStoneCore/src/Actions/ (PoweredAim.cs, StayInHandRules.cs,
 KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers from ChronoClash.
 

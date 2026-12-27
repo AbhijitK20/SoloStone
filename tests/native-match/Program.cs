@@ -97,6 +97,7 @@ internal static partial class Program
             return;
         }
         if (args.Contains("--coop-seat-only")) { CoopSeatTransport(); NativeAdmissionControls(); CosmeticsMatchTests.Run(); return; }
+        if (args.Contains("--starships-native-only")) { NativeMatch.ClockFreeBot = true; StarshipsNativeHistory(); return; }
         if (args.Contains("--monster-hunt-macos-only")) { ForefatherGuessCosts(); DogWhistleReadiesNextTurn(); return; }
         if (args.Contains("--outland-fx-only")) { NativeMatch.ClockFreeBot = true; OutlandFxHistory(); return; }
         if (args.Contains("--legacy-cthun-ritual-only")) { NativeMatch.ClockFreeBot = true; LegacyCthunRitualHistory(); return; }
@@ -276,6 +277,7 @@ internal static partial class Program
         if (args.Contains("--npc-presentation-only")) { NpcPresentationTests.Run(); NpcWorldIntegrationTests.Run(); return; }
         if (args.Contains("--npc-world-only")) { NpcWorldIntegrationTests.Run(); return; }
         CoopSeatTransport();
+        StarshipsNativeHistory();
         DiscoverRealNative();
         if (args.Contains("--discover-real-only")) return;
         if (args.Contains("--cast-twice-only")) { CastTwiceMarkHistory(); return; }

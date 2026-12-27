@@ -751,7 +751,12 @@ public sealed class FairBotState
         // C'Thun's set-aside proxy (RitualTask) carries the buffs from rituals both players saw played; masked, the next ritual
         // found no ongoing effect on it and the search copy failed.
         foreach (var player in new[] { copy.Player1, copy.Player2 })
+        {
             if (player.SeenCthun && copy.IdEntityDic.ContainsKey(player.ProxyCthun)) visibleOffboard.Add(player.ProxyCthun);
+            var launchActor = SabberStoneCore.Actions.StarshipRules.LaunchActor(
+                SabberStoneCore.Actions.StarshipRules.BuildingStarship(player));
+            if (launchActor != null) visibleOffboard.Add(launchActor.Id);
+        }
         // Nellie's chooser knows its selected crew; a later controller does not inherit that knowledge.
         var knownCrew = new HashSet<int>();
         var crew = copyChooser.SetasideZone.Where(c => c[SabberStoneCore.Actions.PayloadRules.Key] == 74894).ToArray();
@@ -792,6 +797,18 @@ public sealed class FairBotState
             return new[] { game.Player1, game.Player2 }.Any(p => p.AppliedEnchantments?.Any(e => e.Card.Id == "RLK_919e"
                 && e[GameTag.TAG_SCRIPT_DATA_NUM_2] == payloadKey) == true);
         }
+        bool IsKnownStarshipPayload(EngineGame game, IPlayable entity)
+        {
+            if (!SabberStoneCore.Actions.PayloadRules.IsStored(entity)
+                || entity[SabberStoneCore.Actions.PayloadRules.Key] != SabberStoneCore.Actions.StarshipRules.PiecePayloadKey
+                || (entity[SabberStoneCore.Actions.PayloadRules.Policy] & (int)SabberStoneCore.Actions.PayloadPolicy.ShowAll) == 0)
+                return false;
+            if (!game.IdEntityDic.TryGetValue(entity[SabberStoneCore.Actions.PayloadRules.Owner], out var host))
+                return false;
+            var zone = host.Zone?.Type;
+            return zone == EngineZone.PLAY || zone == EngineZone.GRAVEYARD
+                || (zone == EngineZone.HAND && host.Controller.PlayerId == owner);
+        }
         bool canonicalize = !exact;
         foreach (var actor in copy.IdEntityDic.Values.Where(c => !(c is Enchantment)
             && (c.Zone?.Type == EngineZone.SETASIDE || c[GameTag.ZONE] == (int)EngineZone.REMOVEDFROMGAME)))
@@ -799,6 +816,7 @@ public sealed class FairBotState
             bool stored = SabberStoneCore.Actions.PayloadRules.IsStored(actor);
             int key = actor[SabberStoneCore.Actions.PayloadRules.Key];
             bool publicAnachronos = IsPublicAnachronosPayload(copy, actor);
+            bool knownStarshipPiece = IsKnownStarshipPayload(copy, actor);
             if (stored && (key == TombsPhaseKey || key == TombsPhaseCardKey))
             {
                 // Install binds phases to the boss controller. Recheck ownership when a reply flips the chooser.
@@ -811,7 +829,7 @@ public sealed class FairBotState
             }
             else if (!exact && !offered.Contains(actor.Id) && !knownCrew.Contains(actor.Id)
                 && !displayedPayloads.Contains(actor.Id) && !knownSouls.Contains(actor.Id)
-                && !publicAnachronos
+                && !publicAnachronos && !knownStarshipPiece
                 && !SabberStoneCore.Actions.WeaponBorrowRules.IsPublicBorrowedWeapon(actor)
                 && (stored || !visibleOffboard.Contains(actor.Id))) privateActors.Add(actor.Id);
         }
@@ -902,6 +920,7 @@ public sealed class FairBotState
                 foreach (var card in copy.IdEntityDic.Values.Where(c => c.Controller == player && !(c is Enchantment)
                     && (c.Zone?.Type == EngineZone.SETASIDE || c[GameTag.ZONE] == (int)EngineZone.REMOVEDFROMGAME)
                     && !IsPublicAnachronosPayload(copy, c)
+                    && !IsKnownStarshipPayload(copy, c)
                     && !SabberStoneCore.Actions.WeaponBorrowRules.IsPublicBorrowedWeapon(c)
                     && (SabberStoneCore.Actions.CardStateBoundary.HasPrivateAttachments(c)
                         || c[SabberStoneCore.Actions.Generic.PrivateDecisionOfferTag] == player.PlayerId)).ToArray()) Mask(copy, player, card);

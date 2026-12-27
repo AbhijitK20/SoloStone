@@ -163,6 +163,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
             Sets.Wild.StarcraftNonStarshipCards.Apply(register);
+            Sets.Wild.StarshipsCards.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
     }
