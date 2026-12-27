@@ -1720,9 +1720,24 @@ namespace SabberStoneCore.Model
 				_rebornMinions.Add(minion);
 		}
 
-		private void ResolveReborns()
+		private (Minion[] Reborns, Dictionary<int, DarkGifts.Rebirth> DarkGifts) TakePendingReborns()
 		{
-			foreach (Minion source in _rebornMinions)
+			if (_rebornMinions.Count == 0)
+			{
+				DarkGiftRebirths.Clear();
+				return (Array.Empty<Minion>(), null);
+			}
+			var pending = _rebornMinions.ToArray();
+			_rebornMinions.Clear();
+			var darkGifts = DarkGiftRebirths.Count == 0 ? null : new Dictionary<int, DarkGifts.Rebirth>(DarkGiftRebirths);
+			DarkGiftRebirths.Clear();
+			return (pending, darkGifts);
+		}
+
+		private void ResolveReborns(Minion[] pending, Dictionary<int, DarkGifts.Rebirth> darkGifts)
+		{
+			if (pending.Length == 0) return;
+			foreach (Minion source in pending)
 			{
 				Controller controller = source.Controller;
 				if (controller.BoardZone.IsFull)
@@ -1741,15 +1756,13 @@ namespace SabberStoneCore.Model
 					if (death != null) HeraldRules.PreserveTier(death, minion);
 					else HeraldRules.PreserveTier(source, minion);
 				}
-				if (DarkGiftRebirths.TryGetValue(source.Id, out var gifts))
+				if (darkGifts != null && darkGifts.TryGetValue(source.Id, out var gifts))
                     DarkGifts.RestoreRebirth(minion, gifts, source);
                 else minion.Damage = Math.Max(0, minion.BaseHealth - 1);
 				int position = Math.Min(source.LastBoardPosition, controller.BoardZone.SlotCount);
 				using (Facts.Rebirth(source,minion)) Generic.SummonBlock.Invoke(this, minion, position, source);
 				CardSets.Client.WildEffectHooks.OnRebornSummoned?.Invoke(minion);
 			}
-			_rebornMinions.Clear();
-            DarkGiftRebirths.Clear();
 		}
 
 		/// <summary>
@@ -1867,6 +1880,8 @@ namespace SabberStoneCore.Model
 						|| aura.Owner == Player1.Hero.Weapon || aura.Owner == Player2.Hero.Weapon).ToArray()
 					: Array.Empty<IAura>();
 				CreateDeaths();
+				// Detach this Death Phase's Reborn and Dark Gift state before Deathrattles can run nested cleanups.
+				var (pendingReborns, pendingDarkGifts) = TakePendingReborns();
 				// Flush only owners that left play; live auras keep their normal update timing.
 				var removedAuras = playAuras.Where(aura => (aura.Owner is Weapon
 					? aura.Owner != aura.Owner.Controller.Hero.Weapon
@@ -1882,7 +1897,7 @@ namespace SabberStoneCore.Model
                     // The shared death-resolution phase always finishes one Deathrattle's queued work before the next
                     // sibling, whichever board clear created the deaths (Poison Seeds and Twisting Nether alike).
                     DrainTasks(true); // Death Resolution Phase
-				ResolveReborns();
+				ResolveReborns(pendingReborns, pendingDarkGifts);
 				// The Death Phase ends: its Deathrattle and Reborn summons resolve before the next Death Creation Step.
 				if (SummonedMinions.Count != 0)
 				{

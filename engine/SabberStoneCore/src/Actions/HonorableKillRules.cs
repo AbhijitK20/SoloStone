@@ -18,11 +18,22 @@ namespace SabberStoneCore.Actions
 
         private static readonly ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>> Effects =
             new ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>> ExactLethalEffects =
+            new ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>>(StringComparer.Ordinal);
 
         public static void Register(Card card, Action<Game, Controller, IPlayable, ICharacter> effect)
         {
             if (card == null) throw new ArgumentNullException(nameof(card));
             Register(card.Id, effect);
+        }
+
+        public static void RegisterExactLethal(Card card, Action<Game, Controller, IPlayable, ICharacter> effect)
+        {
+            if (card == null) throw new ArgumentNullException(nameof(card));
+            if (effect == null) throw new ArgumentNullException(nameof(effect));
+            if (effect.Target != null)
+                throw new ArgumentException("Exact lethal effects must be pure static methods.", nameof(effect));
+            ExactLethalEffects[card.Id] = effect;
         }
 
         public static void Register(string cardId, Action<Game, Controller, IPlayable, ICharacter> effect)
@@ -74,8 +85,12 @@ namespace SabberStoneCore.Actions
 
             if (keywordSource == null || keywordSource.Controller != game.CurrentPlayer) return;
             if (keywordSource is Minion m && m.IsSilenced) return;
-            if (keywordSource[HonorableKillTag] != 1) return;
-            if (!Effects.TryGetValue(keywordSource.Card.Id, out var effect)) return;
+            Action<Game, Controller, IPlayable, ICharacter> effect = null;
+            if (keywordSource[HonorableKillTag] == 1)
+                Effects.TryGetValue(keywordSource.Card.Id, out effect);
+            if (effect == null)
+                ExactLethalEffects.TryGetValue(keywordSource.Card.Id, out effect);
+            if (effect == null) return;
 
             var controller = keywordSource.Controller;
             bool opened = game.History && game.PowerHistory?.Enabled == true;

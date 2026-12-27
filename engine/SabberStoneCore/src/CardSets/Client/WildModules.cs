@@ -187,6 +187,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.StarcraftNonStarshipCards.Apply(register);
             Sets.Wild.StarshipsCards.Apply(register);
             Sets.Wild.GreatDarkBeyond.GdbCards.Apply(register);
+            Sets.Wild.WhizbangModules.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
     }

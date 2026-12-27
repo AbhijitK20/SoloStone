@@ -118,6 +118,23 @@ SoloStone contributors implemented these cards natively on SoloStone's engine AP
 OfflineCardPools, CostRules, DormantRules, AuraSpellRules, SpellburstRules, DecisionBattlecryTask, DecisionSpellTask,
 and PayloadRules). Files inside engine/ are licensed under AGPL-3.0.
 
+Whizbang's Workshop and Dr. Boom's Incredible Inventions card scripts in
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Whizbang/ reference OpenHS Server card logic.
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834547dacf083204319e119675be99b1d7cb (2026-11-21), specifically:
+               Server/src/HsServer.Rules/src/CardSets/HsServer/WhizbangCardsGenHs.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/WhizbangCardsGenHs2.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/WhizbangCardsGenHs3.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/WhizbangCardsGenHs4.cs
+               Server/src/HsServer.Rules/src/CardSets/HsServer/CorpseCardsGenHs.cs
+
+SoloStone contributors adapted these card scripts to native SoloStone APIs (BoardZone.Interactable,
+MiniaturizeRules, ShudderblockRules, DecisionBattlecryTask, DecisionSpellTask, AuraSpellRules, DormantRules,
+TemporaryRules, PayloadRules, LocationRules, and HistoryFacts). Files inside engine/ are licensed under AGPL-3.0.
+
 Wild expansion foundation helpers in engine/SabberStoneCore/src/Actions/ (PoweredAim.cs, StayInHandRules.cs,
 KeptCostTransform.cs, SecretRules.cs) adapt small SoloStone-idiomatic helpers from ChronoClash.
 

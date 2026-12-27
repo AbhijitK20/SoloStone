@@ -7,6 +7,7 @@ namespace SabberStoneCore.Actions
     public static class SpellDamageRules
     {
         internal const GameTag DoubleSpellDamageToMinions = (GameTag)31372;
+        internal const GameTag DoubleSpellDamageBonus = (GameTag)31377;
 
         // Mo'arg Artificer (BT_733): all minions take double damage from spells — one doubling per
         // interactable Mo'arg Artificer on either board, after the Spell Damage bonus and before
@@ -19,6 +20,12 @@ namespace SabberStoneCore.Actions
         private static bool IsMoargArtificer(Minion minion) =>
             !minion.IsDead && !minion.IsSilenced && minion.Card[DoubleSpellDamageToMinions] != 0;
 
+        internal static int CountSpellDamageDoublers(Controller owner) =>
+            owner == null ? 0 : owner.BoardZone.CountInteractable(IsSpellDamageDoubler);
+
+        private static bool IsSpellDamageDoubler(Minion minion) =>
+            !minion.IsDead && !minion.IsSilenced && minion.Card[DoubleSpellDamageBonus] != 0;
+
         public static bool PreventsHealing(ICharacter target) => target is Hero
             && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false);
 
@@ -30,7 +37,7 @@ namespace SabberStoneCore.Actions
                     ? CardSets.Client.WildEffectHooks.SchoolSpellPower(source.Controller, spell.Card[GameTag.SPELL_SCHOOL])
                     : 0;
                 int basePower = DamageArithmetic.Add(DamageArithmetic.Add(source.Controller.CurrentSpellPower, schoolBonus), source[GameTag.SPELLPOWER]);
-                return DamageArithmetic.Double(basePower, spell.ReceveivesDoubleSpellDamage ? 1 : 0);
+                return DamageArithmetic.Double(basePower, (spell.ReceveivesDoubleSpellDamage ? 1 : 0) + CountSpellDamageDoublers(source.Controller));
             }
             return source.Controller.CurrentSpellPower;
         }

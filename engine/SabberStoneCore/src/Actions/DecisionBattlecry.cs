@@ -24,6 +24,7 @@ namespace SabberStoneCore.Actions
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
             || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
+            || SabberStoneCore.Actions.ShudderblockRules.IsInternalTag(tag)
             || TitansAnomalyRules.IsInternalTag(tag) || tag == WeaponBorrowRules.BindingState || tag == StartOfTurnDecisionRules.LastTickTurnTag || tag == QuickdrawRules.PrimaryTag || InfinityRules.IsInternalTag(tag) || tag == ImbueRules.UndeadPlayedTurn || RepeatRules.IsInternalTag(tag) || TurnQueueRules.IsInternalTag(tag) || AutoPlayRules.IsInternalTag(tag);
         internal static bool IsDecisionRecipe(Controller c) => HasDecisionPlay(c) || HasDecisionSpell(c) || c[AutomaticDecisionTag] != 0 || LocationRules.HasPending(c);
         internal static bool HasDecisionPlay(Controller controller) => controller[DecisionSource] != 0;
@@ -36,8 +37,9 @@ namespace SabberStoneCore.Actions
             c[DecisionDefinition] = source.Card.AssetId;
             PayloadRules.CaptureGeneratedDecision(c, source.Card);
             bool comboTwice = source.Combo && c.IsComboActive && ConsumeNextComboTwice(c, source);
-            c[DecisionRemaining] = ((c.ExtraBattlecry || CardSets.Client.Sets.MugZee.DoubleBattlecry(source)) && (source is not Minion m || m.HasBattleCry) || DarkGifts.DoublesBattlecry(source)
-                || source.Combo && c.IsComboActive && (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)) ? 2 : 1;
+            bool shudderblock = !(source.Combo && c.IsComboActive) && ShudderblockRules.TryConsume(c, source);
+            c[DecisionRemaining] = shudderblock ? 3 : (((c.ExtraBattlecry || CardSets.Client.Sets.MugZee.DoubleBattlecry(source)) && (source is not Minion m || m.HasBattleCry) || DarkGifts.DoublesBattlecry(source)
+                || source.Combo && c.IsComboActive && (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)) ? 2 : 1);
             OverloadBlock(c, source, c.Game.History);
             RunDecisionBattlecries(c, task);
             if (!c.Game.Resolution.HasSuspendedEffect)
@@ -123,7 +125,7 @@ namespace SabberStoneCore.Actions
             {
                 if (!HasDecisionPlay(c)) continue;
                 if (!game.Resolution.HasSuspendedEffect || DarkGifts.RecipeSource(game, c.Choice?.SourceId ?? 0) != c[DecisionSource] ||
-                    !game.IdEntityDic.ContainsKey(c[DecisionSource]) || c[DecisionRemaining] < 0 || c[DecisionRemaining] > 1 ||
+                    !game.IdEntityDic.ContainsKey(c[DecisionSource]) || c[DecisionRemaining] < 0 || c[DecisionRemaining] > 2 ||
                     !(PayloadRules.DecisionDefinition(c, c[DecisionDefinition])?.Power?.PowerTask is DecisionBattlecryTask recipe) ||
                     game.Resolution.EffectFrames.First().RecipeKey != recipe.Recipe.RecipeKey)
                     throw new System.Runtime.Serialization.SerializationException("Invalid decision battlecry continuation.");
@@ -134,12 +136,16 @@ namespace SabberStoneCore.Actions
         internal static void ClearDecisionPlay(params Controller[] controllers)
         {
             foreach (var c in controllers)
+            {
+                ShudderblockRules.ClearAll(c);
                 c[DecisionSource] = c[DecisionTarget] = c[DecisionRemaining] = c[DecisionDefinition] = c[DecisionEcho] = c[AutomaticDecisionTag] = c[MiniaturizeRules.PendingFormsTag] = 0;
+            }
         }
 
         internal static void CancelDecisionPlay(Controller c)
         {
             if (!HasDecisionPlay(c)) return;
+            ShudderblockRules.Clear(c, c[DecisionSource]);
             OutcastRules.Clear(c.Game.IdEntityDic[c[DecisionSource]]);
             PayloadRules.ClearGeneratedDecision(c);
             c[DecisionSource] = c[DecisionTarget] = c[DecisionRemaining] = c[DecisionDefinition] = c[DecisionEcho] = c[MiniaturizeRules.PendingFormsTag] = 0;
