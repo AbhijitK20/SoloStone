@@ -36,7 +36,7 @@ internal static class FreeLegacyProof
     internal static void Run()
     {
         AllImplementedAndExcludedFromPacks();
-        ProfileOwnership();
+        ProfileWildLegalityCraftingAndPersistence();
         PsychicConjurer();
         PowerInfusion();
         BasicPriestCards();
@@ -76,19 +76,105 @@ internal static class FreeLegacyProof
         Check(Cards.FromId("EX1_194").AssetId == 60067, "EX1_194 dbfId == 60067");
     }
 
-    private static void ProfileOwnership()
+    private static void ProfileWildLegalityCraftingAndPersistence()
     {
         string dir = Path.Combine(Path.GetTempPath(), "solostone-free-legacy-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
         {
             string path = Path.Combine(dir, "profile.xml");
-            using var profile = new LocalProfile(path);
-            var owned = profile.Collection;
-            foreach (string id in NewlyOwnedIds)
+            var craftable = new HashSet<string>(LocalCrafting.CraftableCardIds, StringComparer.Ordinal);
+
+            long dhDeckId;
+            long priestDeckId;
+            using (var profile = new LocalProfile(path))
             {
-                Check(owned.TryGetValue(id, out int count) && count == 2,
-                    "fresh LocalProfile must own 2 copies of Basic/Legacy card " + id + " (got " + (owned.TryGetValue(id, out int c) ? c : 0) + ")");
+                var owned = profile.Collection;
+                foreach (string id in NewlyOwnedIds)
+                {
+                    Check(owned.TryGetValue(id, out int count) && count == 2,
+                        "fresh LocalProfile must own 2 copies of Basic/Legacy card " + id + " (got " + (owned.TryGetValue(id, out int c) ? c : 0) + ")");
+                    Check(LocalDecks.IsFreeLegacyCard(id) && LocalDecks.IsWildCollectionCard(id) && LocalDecks.IsLegalWildCard(id),
+                        id + " must be legal for Wild play");
+                    Check(!LocalCardCatalog.IsStandardId(id),
+                        id + " must NOT become Standard-legal");
+                    Check(LocalProfile.KnownLedgerCard(id),
+                        id + " must be in the ledger card catalog for VisibleDrafts");
+                    Check(LocalCrafting.GetIneligibility(id) == CraftIneligibility.FreeCard
+                        && !LocalCrafting.TryGetPrice(id, out _, out _)
+                        && !craftable.Contains(id),
+                        id + " must be uncraftable and nondisencantable (CraftIneligibility.FreeCard)");
+                }
+                Check(LocalCrafting.GetIneligibility("DS1_184") == CraftIneligibility.FreeCard,
+                    "DS1_184 (legacy RARE) must explicitly refuse craft/disenchant as FreeCard");
+                Check(!LocalDecks.IsLegalWildCard("VAN_CS2_029"),
+                    "Classic VAN_ printings stay excluded from Wild legality");
+
+                // Save a complete 30-card Wild Demon Hunter deck containing all 10 BT_* cards + 5 Level-1 Core neutrals (2 each).
+                var dhCards = new[] {
+                    "BT_035", "BT_036", "BT_142", "BT_235", "BT_323",
+                    "BT_352", "BT_495", "BT_512", "BT_740", "BT_921",
+                    "CORE_CS2_188", "CORE_ULD_191", "CORE_CS2_189", "CORE_UNG_809", "CORE_UNG_205"
+                }.SelectMany(id => new[] { id, id }).ToArray();
+                var dhDraft = profile.CreateDraft("L01 Wild DH", "HERO_10");
+                dhDeckId = dhDraft.Id;
+                profile.SaveDraft(dhDeckId, dhDraft.Name, dhDraft.Hero, dhCards, dhDraft.SortOrder, format: LocalProfile.WildFormat);
+                Check(profile.IsDeckComplete(dhDeckId), "Wild DH deck with all 10 BT_* cards is complete before reload");
+
+                // Save a complete 30-card Wild Priest deck containing EX1_193, EX1_194, CS2_235, CS2_236, EX1_192 + 10 Level-1 Core cards (2 each).
+                var priestCards = new[] {
+                    "EX1_193", "EX1_194", "CS2_235", "CS2_236", "EX1_192",
+                    "CORE_RLK_814", "CORE_AT_055", "CORE_CS1_130", "CORE_CS2_004", "CORE_ICC_210",
+                    "CORE_BAR_311", "CORE_CS1_112", "CORE_SW_442", "CORE_CS2_188", "CORE_ULD_191"
+                }.SelectMany(id => new[] { id, id }).ToArray();
+                var priestDraft = profile.CreateDraft("L01 Wild Priest", "HERO_09");
+                priestDeckId = priestDraft.Id;
+                profile.SaveDraft(priestDeckId, priestDraft.Name, priestDraft.Hero, priestCards, priestDraft.SortOrder, format: LocalProfile.WildFormat);
+                Check(profile.IsDeckComplete(priestDeckId), "Wild Priest deck with EX1_193/EX1_194/CS2_235/CS2_236/EX1_192 is complete before reload");
+
+                // Verify DS1_184 and every single newly owned ID passes WildDraft admission for its own hero.
+                foreach (string id in NewlyOwnedIds)
+                {
+                    Card card = Cards.FromId(id);
+                    string hero = card.Class switch {
+                        CardClass.DRUID => "HERO_06",
+                        CardClass.HUNTER => "HERO_05",
+                        CardClass.MAGE => "HERO_08",
+                        CardClass.PALADIN => "HERO_04",
+                        CardClass.PRIEST => "HERO_09",
+                        CardClass.ROGUE => "HERO_03",
+                        CardClass.SHAMAN => "HERO_02",
+                        CardClass.WARLOCK => "HERO_07",
+                        CardClass.WARRIOR => "HERO_01",
+                        CardClass.DEMONHUNTER => "HERO_10",
+                        _ => "HERO_08"
+                    };
+                    var single = LocalDecks.WildDraft("Single " + id, hero, new[] { id, id }, null, complete: false);
+                    Check(single.CardIds.Count == 2, "WildDraft admits " + id);
+                }
+
+                // Save a Wild Hunter deck containing DS1_184 (legacy RARE) to verify reload visibility too.
+                var hunterDraft = profile.CreateDraft("L01 Wild Hunter", "HERO_05");
+                profile.SaveDraft(hunterDraft.Id, hunterDraft.Name, hunterDraft.Hero, new[] { "DS1_184", "DS1_184" }, hunterDraft.SortOrder, format: LocalProfile.WildFormat);
+            }
+
+            // Reload from disk: verify VisibleDeckSummaries, IsDeckComplete, and PlayableDeck!
+            using (var reloaded = new LocalProfile(path))
+            {
+                var visibleIds = new HashSet<long>(reloaded.VisibleDeckSummaries().Select(d => d.Id));
+                Check(visibleIds.Contains(dhDeckId) && visibleIds.Contains(priestDeckId) && visibleIds.Count == 3,
+                    "reloaded VisibleDeckSummaries must keep all 3 Wild decks using Basic/Legacy cards");
+                Check(reloaded.IsDeckComplete(dhDeckId), "reloaded Wild DH deck remains complete and playable");
+                Check(reloaded.IsDeckComplete(priestDeckId), "reloaded Wild Priest deck remains complete and playable");
+                var dhSaved = reloaded.GetDraft(dhDeckId);
+                var dhPlayable = LocalProfile.PlayableDeck(dhSaved.Name, dhSaved.Hero, dhSaved.Cards, dhSaved.Sideboards, dhSaved.Format);
+                Check(dhPlayable.CardIds.Count == 30, "PlayableDeck constructs 30-card Wild DH deck after reload");
+                var priestSaved = reloaded.GetDraft(priestDeckId);
+                var priestPlayable = LocalProfile.PlayableDeck(priestSaved.Name, priestSaved.Hero, priestSaved.Cards, priestSaved.Sideboards, priestSaved.Format);
+                Check(priestPlayable.CardIds.Count == 30, "PlayableDeck constructs 30-card Wild Priest deck after reload");
+                foreach (string id in NewlyOwnedIds)
+                    Check(reloaded.Collection.TryGetValue(id, out int count) && count == 2,
+                        "reloaded LocalProfile owns 2 copies of " + id);
             }
         }
         finally
