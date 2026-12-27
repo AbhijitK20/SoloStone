@@ -568,6 +568,7 @@ namespace SabberStoneCore.Actions
 
                     // Standalone Manathirst effects resolve once, after all Battlecry grants.
                     ManathirstRules.Enqueue(minion, target);
+                    QuickdrawRules.Enqueue(minion, target);
 					OverloadBlock(EitherSideRules.Supports(minion.Card) ? minion.Controller : c, minion, game.History);
 
 					game.ProcessTasks();
