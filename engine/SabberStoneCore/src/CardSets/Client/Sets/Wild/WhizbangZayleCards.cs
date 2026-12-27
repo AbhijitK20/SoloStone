@@ -85,8 +85,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Plain(card);
                 StartOfGameRules.Declare(card, source =>
                 {
+                    int openingMana = UpcomingTurnMana(source.Controller);
                     foreach (var held in source.Controller.HandZone.Where(c => c.Card.Id == "TOY_700t13").ToArray())
-                        MorphIntoPlayable(source.Game, source.Controller, held, null);
+                        MorphIntoPlayable(source.Game, source.Controller, held, null, openingMana);
                 });
             });
 
@@ -100,7 +101,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     // Fallback if somehow cast directly: add a random playable Mage or Neutral card costing (1) less.
                     PowerTask = new CustomTask((g, c, s, t, k) =>
                     {
-                        var picked = PickMorphTarget(g, c);
+                        var picked = PickMorphTarget(g, c, Math.Max(0, c.RemainingMana));
                         if (picked == null || c.HandZone.IsFull) return;
                         var created = Entity.FromCard(c, picked, new EntityData { [GameTag.ZONE] = (int)Zone.HAND, [GameTag.DISPLAYED_CREATOR] = s.Id });
                         Generic.AddHandPhase(c, created);
@@ -112,7 +113,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         {
                             TriggerSource = TriggerSource.FRIENDLY,
                             TriggerActivation = TriggerActivation.HAND,
-                            SingleTask = new CustomTask(ShiftMorphingCard)
+                            SingleTask = new CustomTask(ShiftMorphingCardAtTurnStart)
                         },
                         new Trigger(TriggerType.DRAW)
                         {
@@ -121,7 +122,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             SingleTask = new CustomTask((g, c, s, t, k) =>
                             {
                                 if (g.Step == Step.BEGIN_DRAW || g.Step == Step.BEGIN_MULLIGAN) return;
-                                ShiftMorphingCard(g, c, s, t, k);
+                                ShiftMorphingCardOnDraw(g, c, s, t, k);
                             })
                         })
                 };
@@ -139,7 +140,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     Trigger = new Trigger(TriggerType.TURN_START)
                     {
                         TriggerSource = TriggerSource.FRIENDLY,
-                        SingleTask = new CustomTask(ShiftMorphingCard)
+                        SingleTask = new CustomTask(ShiftMorphingCardAtTurnStart)
                     }
                 };
             });
@@ -426,36 +427,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 card.ExcludeFromLegacyRandomPools = true;
                 card.Power = new Power
                 {
-                    PowerTask = new CustomTask((g, c, s, t, k) =>
-                    {
-                        if (c.AppliedEnchantments?.Any(e => e.Card.Id == "SW_031t7e") == true) return;
-                        var actor = Enchantment.GetInstance(c, s as IPlayable, c, Cards.FromId("SW_031t7e"));
-                        actor.Power.Trigger?.Activate(actor);
-                    })
+                    PowerTask = new CustomTask((g, c, s, t, k) => RepeatRules.GrantPermanent(c, s as IPlayable, "SW_031t7e"))
                 };
             });
 
-            // SW_031t7e (Stormcaller): Your spells cast twice.
-            register(70170, "SW_031t7e", card =>
-            {
-                card.Implemented = true;
-                card.ExcludeFromLegacyRandomPools = true;
-                card.Power = new Power
-                {
-                    Trigger = new Trigger(TriggerType.AFTER_CAST)
-                    {
-                        TriggerSource = TriggerSource.FRIENDLY,
-                        SingleTask = new CustomTask((g, c, s, t, k) =>
-                        {
-                            if (!(t is Spell spell) || spell[GameTag.CREATOR] == s.Id) return;
-                            AutoPlayRules.Play(Entity.FromCard(c, spell.Card, new EntityData
-                            {
-                                [GameTag.CREATOR] = s.Id
-                            }), s);
-                        })
-                    }
-                };
-            });
+            // SW_031t7e (Stormcaller): Your spells cast twice (handled by RepeatRules.Capture to preserve target and Choose One mode).
+            register(70170, "SW_031t7e", Plain);
         }
 
         private static Trigger OverloadPlayTrigger() => new Trigger(TriggerType.AFTER_PLAY_CARD)
@@ -477,19 +454,41 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 controller.SetasideZone.Add(next);
         }
 
-        private static void ShiftMorphingCard(Game game, Controller controller, IEntity source, IPlayable target, TaskStack stack)
+        private static int UpcomingTurnMana(Controller controller)
+        {
+            int cap = controller[GameTag.MAXRESOURCES] > 0 ? controller[GameTag.MAXRESOURCES] : Controller.MaxResources;
+            int nextBase = Math.Min(cap, controller.BaseMana + 1);
+            return Math.Max(0, nextBase - controller.OverloadOwed);
+        }
+
+        private static void ShiftMorphingCardAtTurnStart(Game game, Controller controller, IEntity source, IPlayable target, TaskStack stack)
+        {
+            // MainRessources() runs before MainStartTriggers(), so RemainingMana already reflects
+            // the new crystal, cleared UsedMana, and OverloadLocked for this turn.
+            ShiftMorphingCard(game, controller, source, Math.Max(0, controller.RemainingMana));
+        }
+
+        private static void ShiftMorphingCardOnDraw(Game game, Controller controller, IEntity source, IPlayable target, TaskStack stack)
+        {
+            int availableMana = game.CurrentPlayer == controller
+                ? Math.Max(0, controller.RemainingMana)
+                : UpcomingTurnMana(controller);
+            ShiftMorphingCard(game, controller, source, availableMana);
+        }
+
+        private static void ShiftMorphingCard(Game game, Controller controller, IEntity source, int availableMana)
         {
             var recurrence = source as Enchantment;
             var held = (recurrence == null ? source : recurrence.Target) as IPlayable;
             if (held?.Zone != controller.HandZone ||
                 (recurrence == null && held.AppliedEnchantments?.Any(e => e.Card.Id == "TOY_700t13e") == true)) return;
-            MorphIntoPlayable(game, controller, held, recurrence);
+            MorphIntoPlayable(game, controller, held, recurrence, availableMana);
         }
 
-        private static void MorphIntoPlayable(Game game, Controller controller, IPlayable held, Enchantment recurrence)
+        private static void MorphIntoPlayable(Game game, Controller controller, IPlayable held, Enchantment recurrence, int availableMana)
         {
             if (held?.Zone != controller.HandZone) return;
-            var picked = PickMorphTarget(game, controller);
+            var picked = PickMorphTarget(game, controller, availableMana);
             if (picked == null) return;
             var changed = HandProgressRules.TransformHeld(held, picked, recurrence);
             if (changed == null) return;
@@ -497,19 +496,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             game.OnRandomHappened(true);
         }
 
-        private static Card PickMorphTarget(Game game, Controller controller)
+        private static Card PickMorphTarget(Game game, Controller controller, int availableMana)
         {
-            int maxPrintedCost = Math.Max(1, controller.BaseMana) + 1;
+            // TOY_700t13e reduces Cost by (1), so printed Cost <= availableMana + 1 is playable with availableMana.
+            int maxPrintedCost = Math.Max(0, availableMana) + 1;
             var pool = Cards.RandomPool(game, PoolDestination.Hand, controller).All
                 .Where(c => (c.Class == CardClass.MAGE || c.Class == CardClass.NEUTRAL)
                     && (c.Type == CardType.MINION || c.Type == CardType.SPELL || c.Type == CardType.WEAPON || c.Type == CardType.LOCATION)
                     && c.Cost <= maxPrintedCost)
                 .ToList();
-            if (pool.Count == 0)
-                pool = Cards.RandomPool(game, PoolDestination.Hand, controller).All
-                    .Where(c => (c.Class == CardClass.MAGE || c.Class == CardClass.NEUTRAL)
-                        && (c.Type == CardType.MINION || c.Type == CardType.SPELL))
-                    .ToList();
             return pool.Count == 0 ? null : pool[game.Random.Next(pool.Count)];
         }
 
@@ -522,9 +517,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             Card PickBucket(Func<Card, bool> match)
             {
                 var affordable = pool.Where(c => match(c) && c.Cost <= budget && !offers.Any(o => o.Id == c.Id)).ToList();
-                if (affordable.Count > 0) return affordable[game.Random.Next(affordable.Count)];
-                var fallback = pool.Where(c => match(c) && !offers.Any(o => o.Id == c.Id)).OrderBy(c => c.Cost).ToList();
-                return fallback.Count > 0 ? fallback[0] : null;
+                return affordable.Count > 0 ? affordable[game.Random.Next(affordable.Count)] : null;
             }
 
             var druidSpell = PickBucket(c => c.Class == CardClass.DRUID && c.Type == CardType.SPELL);
@@ -533,6 +526,17 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             if (druidMinion != null) offers.Add(druidMinion);
             var neutralMinion = PickBucket(c => c.Class == CardClass.NEUTRAL && c.Type == CardType.MINION);
             if (neutralMinion != null) offers.Add(neutralMinion);
+
+            // Never violate card text with unaffordable cards; replenish missing slots from affordable candidates
+            // across the three categories (or omit if fewer than 3 affordable candidates exist).
+            while (offers.Count < 3)
+            {
+                var extra = PickBucket(c =>
+                    (c.Class == CardClass.DRUID && (c.Type == CardType.SPELL || c.Type == CardType.MINION))
+                    || (c.Class == CardClass.NEUTRAL && c.Type == CardType.MINION));
+                if (extra == null) break;
+                offers.Add(extra);
+            }
             return offers.ToArray();
         }
     }

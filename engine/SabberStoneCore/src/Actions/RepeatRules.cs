@@ -23,6 +23,7 @@ namespace SabberStoneCore.Actions
             PowerTarget = (GameTag)32114, PowerTargetDefinition = (GameTag)32115, PowerChoice = (GameTag)32116,
             PowerOptions = (GameTag)32117, PowerTargetWitness = (GameTag)32118;
         private const int BothOptions = 1, ComboActivation = 2;
+        private const int SingleCharge = 1, PermanentCharge = 2;
 
         // Counts the Hero Power effects being resolved for a player; present only while one resolves (never left in the state).
         private const GameTag HeroPowerResolving = (GameTag)32122;
@@ -128,7 +129,14 @@ namespace SabberStoneCore.Actions
         {
             var entry = Enchantment.GetInstance(controller, source, controller, Cards.FromId(enchantment), count);
             entry[SchoolMask] = schools;
-            entry[Charge] = 1;
+            entry[Charge] = SingleCharge;
+        }
+
+        public static void GrantPermanent(Controller controller, IPlayable source, string enchantment)
+        {
+            if (controller.AppliedEnchantments?.Any(e => e.Card.Id == enchantment && e[Charge] == PermanentCharge) == true) return;
+            var entry = Enchantment.GetInstance(controller, source, controller, Cards.FromId(enchantment));
+            entry[Charge] = PermanentCharge;
         }
 
         public static void Mark(IPlayable spell, IPlayable source, string enchantment)
@@ -172,6 +180,7 @@ namespace SabberStoneCore.Actions
                     if (schools != 0 && (school <= 0 || (schools & (1 << school)) == 0)) continue;
                     if (spell[Remaining] == 0) spell[Remaining] = 1;
                     spell[Origin] = entry.Id;
+                    if (entry[Charge] == PermanentCharge) continue;
                     if (schools != 0)
                     {
                         entry[SchoolMask] = schools & ~(1 << school);

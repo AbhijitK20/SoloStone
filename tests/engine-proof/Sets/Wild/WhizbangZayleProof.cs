@@ -250,13 +250,57 @@ internal static class WhizbangZayleProof
             Check(treasures == 8, "Treasures Rogue starts with 8 Treasures");
         }
 
-        // 4. Warlock — Shrunken Deck (20 cards)
+        // 4. Warlock — Shrunken Deck (20 cards, including when FillDecks = true on either seat)
         {
             int seed = WhizbangRules.FindSeedForRecipe("splendiferous-warlock");
             var g = StartRecipeGame("TOY_700", seed);
             Check(g.Player1.Hero.Card.Id == "HERO_07", "Shrunken Warlock hero is HERO_07");
             int total = g.Player1.DeckZone.Count + g.Player1.HandZone.Count(c => c.Card.Id != "GAME_005");
             Check(total == 20, "Shrunken Warlock starts with exactly 20 cards (got " + total + ")");
+
+            // FillDecks = true must not pad expanded prebuilt decks to 30 on Player 1 or Player 2.
+            var filledP1 = new Game(new GameConfig
+            {
+                Player1HeroClass = CardClass.MAGE,
+                Player2HeroClass = CardClass.WARRIOR,
+                Player1Deck = new List<Card> { Cards.FromId("TOY_700") },
+                Player2Deck = new List<Card>(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                FillDecks = true,
+                FillDecksPredictably = true,
+                StartPlayer = 1,
+                SkipMulligan = true,
+                RandomSeed = seed,
+                Logging = false
+            });
+            filledP1.StartGame();
+            filledP1.MainReady();
+            int p1Total = filledP1.Player1.DeckZone.Count + filledP1.Player1.HandZone.Count(c => c.Card.Id != "GAME_005");
+            Check(p1Total == 20 && filledP1.Player2.DeckZone.Count + filledP1.Player2.HandZone.Count(c => c.Card.Id != "GAME_005") == 30,
+                "FillDecks=true keeps P1 Shrunken Warlock at 20 cards while still filling non-prebuilt P2 to 30");
+
+            int seedP2 = WhizbangRules.FindSeedForRecipe("splendiferous-warlock", seat: 2);
+            var filledP2 = new Game(new GameConfig
+            {
+                Player1HeroClass = CardClass.MAGE,
+                Player2HeroClass = CardClass.WARRIOR,
+                Player1Deck = new List<Card>(),
+                Player2Deck = new List<Card> { Cards.FromId("TOY_700") },
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                FillDecks = true,
+                FillDecksPredictably = true,
+                StartPlayer = 1,
+                SkipMulligan = true,
+                RandomSeed = seedP2,
+                Logging = false
+            });
+            filledP2.StartGame();
+            filledP2.MainReady();
+            int p2Total = filledP2.Player2.DeckZone.Count + filledP2.Player2.HandZone.Count(c => c.Card.Id != "GAME_005");
+            Check(p2Total == 20 && filledP2.Player1.DeckZone.Count + filledP2.Player1.HandZone.Count(c => c.Card.Id != "GAME_005") == 30,
+                "FillDecks=true keeps P2 Shrunken Warlock at 20 cards while still filling non-prebuilt P1 to 30");
         }
 
         // 5. Mage — Wonderful Deck (30 Morphing Cards; transform at Start of Game, on draw, and each turn start costing 1 less)
@@ -282,6 +326,26 @@ internal static class WhizbangZayleProof
             // Newly drawn card on Turn 2 must also be playable at BaseMana (2).
             Check(g.Player1.HandZone.All(c => c.Cost <= g.Player1.BaseMana),
                 "Wonderful Mage morphed cards are playable at current BaseMana");
+            // Drawing Morphing Card mid-turn after spending mana must respect RemainingMana, not BaseMana.
+            g.Player1.BaseMana = 8;
+            g.Player1.UsedMana = 6; // 2 remaining mana
+            for (int i = 0; i < 8; i++)
+            {
+                while (g.Player1.HandZone.Count > 2) g.Player1.HandZone.Remove(g.Player1.HandZone[0]);
+                var drawn = Generic.Draw(g.Player1);
+                var held = g.Player1.HandZone.Last();
+                Check(drawn != null && held.Card.Id != "TOY_700t13" && held.Cost <= 2,
+                    "Morphing Card drawn with 2/8 remaining mana morphs into a card playable at <= 2 mana (got " + held.Card.Id + " cost " + held.Cost + ")");
+            }
+            g.Player1.UsedMana = 8; // 0 remaining mana
+            for (int i = 0; i < 4; i++)
+            {
+                while (g.Player1.HandZone.Count > 2) g.Player1.HandZone.Remove(g.Player1.HandZone[0]);
+                var drawn = Generic.Draw(g.Player1);
+                var held = g.Player1.HandZone.Last();
+                Check(drawn != null && held.Card.Id != "TOY_700t13" && held.Cost == 0,
+                    "Morphing Card drawn with 0/8 remaining mana morphs into a 0-cost card (got " + held.Card.Id + " cost " + held.Cost + ")");
+            }
             Check(beforeIds.Length > 0, "sanity");
         }
 
@@ -308,6 +372,22 @@ internal static class WhizbangZayleProof
                 "Moment of Discovery offers Druid spell + Druid minion + Neutral minion");
             Check(AnswerChoice(g, g.Player1, g.Player1.Choice.Choices[0]), "picking Moment of Discovery choice succeeds");
             Check(g.Player1.HandZone.Count == handBefore, "chosen card added to hand");
+
+            // At 0 remaining mana, Moment of Discovery must NEVER offer an unaffordable card (no 1+ cost Druid minion fallback).
+            g.Player1.UsedMana = g.Player1.BaseMana;
+            for (int trial = 0; trial < 5; trial++)
+            {
+                while (g.Player1.HandZone.Count > 5) g.Player1.HandZone.Remove(g.Player1.HandZone[0]);
+                var zeroMoment = Entity.FromCard(g.Player1, Cards.FromId("TOY_700t"), new EntityData { [GameTag.ZONE] = (int)Zone.HAND });
+                Generic.AddHandPhase(g.Player1, zeroMoment);
+                Check(g.Process(PlayCardTask.Any(g.Player1, zeroMoment)), "zero-mana Moment of Discovery casts cleanly");
+                Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count >= 1 && g.Player1.Choice.Choices.Count <= 3,
+                    "zero-mana Moment of Discovery opens valid affordable Discover");
+                var zeroOffered = g.Player1.Choice.Choices.Select(id => g.IdEntityDic[id].Card).ToArray();
+                Check(zeroOffered.All(c => c.Cost == 0),
+                    "zero-mana Moment of Discovery offers ONLY 0-cost cards (got costs: " + string.Join(",", zeroOffered.Select(c => c.Id + ":" + c.Cost)) + ")");
+                Check(AnswerChoice(g, g.Player1, g.Player1.Choice.Choices[0]), "picking zero-mana Moment of Discovery choice succeeds");
+            }
         }
 
         // 7. Shaman — Questing Deck (Quest Accepted! starts in opening hand, begins 3 Shaman Quests, draws Murloc + Overload, SW_031 advances)
@@ -355,6 +435,28 @@ internal static class WhizbangZayleProof
             g.Player1.OverloadLocked = 0;
             Check(g.Process(PlayCardTask.Any(g.Player1, brukan)), "Stormcaller Bru'kan plays cleanly");
             Check(g.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "SW_031t7e") == true, "Stormcaller Bru'kan attaches SW_031t7e");
+
+            // Bru'kan repeats targeted damage spells on the exact original target (never randomly hitting caster) and persists across casts.
+            g.Player1.Hero.Health = 30;
+            g.Player2.Hero.Health = 30;
+            g.Player1.UsedMana = 0;
+            var repeatBolt = Entity.FromCard(g.Player1, Cards.FromId("EX1_238"), new EntityData { [GameTag.ZONE] = (int)Zone.HAND });
+            Generic.AddHandPhase(g.Player1, repeatBolt);
+            Check(g.Process(PlayCardTask.Any(g.Player1, repeatBolt, g.Player2.Hero)), "Bru'kan repeated Lightning Bolt casts");
+            Check(g.Player2.Hero.Health == 24 && g.Player1.Hero.Health == 30,
+                "Bru'kan casts Lightning Bolt twice at original enemy hero target (enemy hp=" + g.Player2.Hero.Health + ", caster hp=" + g.Player1.Hero.Health + ")");
+
+            // Second cast proves SW_031t7e is permanent AND Choose One preserves both original target and chosen mode.
+            while (g.Player1.HandZone.Count > 3) g.Player1.HandZone.Remove(g.Player1.HandZone[0]);
+            var yeti = (Minion)Entity.FromCard(g.Player2, Cards.FromId("CS2_182"), new EntityData { [GameTag.ZONE] = (int)Zone.PLAY });
+            g.Player2.BoardZone.Add(yeti);
+            var wrath = Entity.FromCard(g.Player1, Cards.FromId("EX1_154"), new EntityData { [GameTag.ZONE] = (int)Zone.HAND });
+            Generic.AddHandPhase(g.Player1, wrath);
+            int p1HandBeforeWrath = g.Player1.HandZone.Count;
+            Check(g.Process(PlayCardTask.Any(g.Player1, wrath, yeti, chooseOne: 2)), "Bru'kan Choose One Wrath (mode 2: 1 dmg + draw) casts");
+            Check(yeti.Health == 3 && g.Player1.HandZone.Count == p1HandBeforeWrath + 1,
+                "Bru'kan preserves Choose One mode & target on repeat (yeti hp=" + yeti.Health + ", hand=" + g.Player1.HandZone.Count + " vs " + (p1HandBeforeWrath + 1) + ")");
+            Check(g.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "SW_031t7e") == true, "SW_031t7e persists after multiple spells");
         }
 
         // 8. Demon Hunter — Deck of Wishes (3 Wishes backed by ZephrysWish)
@@ -455,6 +557,42 @@ internal static class WhizbangZayleProof
         Check(sgLoaded.Player1.SecretZone.Quest?.Card.Id == "UNG_942"
             && sgLoaded.Player1.SecretZone.ModernQuests.Count == 2,
             "SaveSnapshot/LoadSnapshot preserves all 3 active Shaman Quests");
+
+        // Pre-start CloneForSimulation(derivedSeed) must retain the exact frozen Start-of-Game banner from initial expansion,
+        // without mutating caller Player1Loadout / passive-slot alignment or leaving Shuffle enabled under DrawWithRandom.
+        int warriorSeed = WhizbangRules.FindSeedForRecipe("splendiferous-warrior", seat: 1);
+        int mageSeed = WhizbangRules.FindSeedForRecipe("splendiferous-mage", seat: 1);
+        var preStartConfig = new GameConfig
+        {
+            Player1HeroClass = CardClass.MAGE,
+            Player2HeroClass = CardClass.WARRIOR,
+            Player1Deck = new List<Card> { Cards.FromId("TOY_700") },
+            Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
+            Player1Loadout = new[] { "LOOTA_801" },
+            Player1RunPassiveSlotIds = new[] { 101 },
+            FormatType = FormatType.FT_WILD,
+            PoolFormat = GenerationFormat.Wild,
+            DrawWithRandom = true,
+            StartPlayer = 1,
+            SkipMulligan = true,
+            RandomSeed = warriorSeed,
+            History = true,
+            Logging = false
+        };
+        var preStart = new Game(preStartConfig);
+        Check(preStartConfig.Player1Loadout.Count == 1 && preStartConfig.Player1Loadout[0] == "LOOTA_801",
+            "prebuilt expansion does not mutate caller Player1Loadout");
+        Check(!preStartConfig.Shuffle, "DrawWithRandom disables Shuffle on prebuilt game config");
+        var simClone = preStart.CloneForSimulation(mageSeed);
+        simClone.StartGame();
+        simClone.MainReady();
+        Check(simClone.Player1.Hero.Card.Id == "HERO_01"
+            && simClone.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "TOY_700t12e") == true,
+            "pre-start CloneForSimulation(derivedSeed) preserves frozen Villains Warrior Start-of-Game banner (TOY_700t12) alongside run passive slot");
+        preStart.StartGame();
+        preStart.MainReady();
+        Check(!preStart.PowerHistory.Full.OfType<SabberStoneCore.Kettle.PowerHistoryShuffleDeck>().Any(),
+            "DrawWithRandom on prebuilt deck skips BeginShuffle (no PowerHistoryShuffleDeck)");
     }
 
     private static void VerifyMidMatchGenerationFallback()
@@ -480,7 +618,7 @@ internal static class WhizbangZayleProof
             var generated = Entity.FromCard(g.Player1, Cards.FromId(id), new EntityData { [GameTag.ZONE] = (int)Zone.HAND });
             Generic.AddHandPhase(g.Player1, generated);
             Check(g.Process(PlayCardTask.Any(g.Player1, generated)), id + " plays cleanly when generated mid-match");
-            var onBoard = g.Player1.BoardZone.FirstOrDefault(m => m.Card.Id == id);
+            var onBoard = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == id);
             Check(onBoard != null && onBoard.AttackDamage == atk && onBoard.Health == hp,
                 id + " lands on board with printed stats " + atk + "/" + hp);
         }
@@ -518,7 +656,7 @@ internal static class WhizbangZayleProof
             int turnActions = 0;
             int lastTurn = g.Turn;
             const int maxTurns = 16;
-            const int maxActions = 260;
+            const int maxActions = 512;
 
             while (g.State == State.RUNNING && g.Turn <= maxTurns && actions < maxActions)
             {
@@ -558,8 +696,8 @@ internal static class WhizbangZayleProof
                 Check(g.Process(chosen), recipe.Id + ": legal option " + chosen.PlayerTaskType + " accepted");
             }
 
-            Check(actions > 0 && (g.State == State.COMPLETE || g.Turn >= 6),
-                recipe.Id + ": AI soak progressed cleanly (state=" + g.State + ", turn=" + g.Turn + ", actions=" + actions + ")");
+            Check(actions > 0 && actions < maxActions && (g.State == State.COMPLETE || g.Turn > maxTurns),
+                recipe.Id + ": AI soak finished or reached turn limit without exhausting action budget (state=" + g.State + ", turn=" + g.Turn + ", actions=" + actions + ")");
         }
 
         Check(p2Seen.Count == 3, "Player 2 soaked all 3 prebuilt deck sources (BOT_914, DAL_800, TOY_700)");

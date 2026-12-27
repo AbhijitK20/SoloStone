@@ -388,6 +388,14 @@ namespace SabberStoneCore.Model
 				DeckbuildingRules.Validate(new[] { p2Prebuilt }, gameConfig.Player2Sideboards, gameConfig.FormatType, drafted: gameConfig.DraftedDecks);
 				p2Recipe = WhizbangRules.SelectDeck(p2Prebuilt, Seed, 2);
 			}
+			if (p1Recipe != null || p2Recipe != null)
+			{
+				// Freeze rolled Start-of-Game banners separately from run loadouts so pre-start clones
+				// (including CloneForSimulation with a derived seed) keep the exact expanded recipe banner
+				// without mutating Player1Loadout/Player2Loadout or passive-slot alignment.
+				_player1PrebuiltStartOfGameCardId = p1Recipe?.StartOfGameCardId;
+				_player2PrebuiltStartOfGameCardId = p2Recipe?.StartOfGameCardId;
+			}
 
 			if (setupHeroes)
 			{
@@ -431,7 +439,7 @@ namespace SabberStoneCore.Model
             if (p2Recipe == null) DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
 			if (gameConfig.DrawWithRandom)
 			{
-				gameConfig.Shuffle = false;
+				_gameConfig.Shuffle = false;
 				_players[0].DeckZone.DrawWithRandom = true;
 				_players[1].DeckZone.DrawWithRandom = true;
 			}
@@ -471,6 +479,8 @@ namespace SabberStoneCore.Model
 
 			OfflinePools = game.OfflinePools;
 			_gameConfig = game._gameConfig.Clone();
+			_player1PrebuiltStartOfGameCardId = game._player1PrebuiltStartOfGameCardId;
+			_player2PrebuiltStartOfGameCardId = game._player2PrebuiltStartOfGameCardId;
 			EnableCorpses = game.EnableCorpses;
 			_gameConfig.EnableCorpses = EnableCorpses;
 			_gameConfig.Logging = logging;
@@ -614,6 +624,8 @@ namespace SabberStoneCore.Model
 
         internal bool ResolvingPlayerAction => _snapshotOperationDepth != 0;
         [NonSerialized] private bool _interruptedAction;
+        [NonSerialized] private string _player1PrebuiltStartOfGameCardId;
+        [NonSerialized] private string _player2PrebuiltStartOfGameCardId;
 
         public bool Process(PlayerTask gameTask)
         {
@@ -873,8 +885,10 @@ namespace SabberStoneCore.Model
 				// Filling consumes RNG; pin first, preserving player 1/player 2/start draw order.
 				if (_gameConfig.FillDecks)
 				{
-					Player1.DeckZone.Fill(_gameConfig.FillDecksPredictably ? GameConfig.UnPredictableCardIDs : null);
-					Player2.DeckZone.Fill(_gameConfig.FillDecksPredictably ? GameConfig.UnPredictableCardIDs : null);
+					if (!WhizbangRules.TryGetPrebuiltCardId(_gameConfig.Player1Deck, out _))
+						Player1.DeckZone.Fill(_gameConfig.FillDecksPredictably ? GameConfig.UnPredictableCardIDs : null);
+					if (!WhizbangRules.TryGetPrebuiltCardId(_gameConfig.Player2Deck, out _))
+						Player2.DeckZone.Fill(_gameConfig.FillDecksPredictably ? GameConfig.UnPredictableCardIDs : null);
 				}
 			}
 			Log(LogLevel.INFO, BlockType.PLAY, "Game", !Logging ? "" : "Starting new game now!");
@@ -910,10 +924,10 @@ namespace SabberStoneCore.Model
             if (slotIds != null || passiveSlots != null)
                 RunDeckRules.InitializeSlots(Player1, slottedCards, _gameConfig.Player1RunLastSlot);
 			StartOfGameRules.AddLoadout(Player2, _gameConfig.Player2Loadout);
-            if (WhizbangRules.TryResolveStartOfGameCard(_gameConfig.Player1Deck, Seed, 1, out string p1Sog))
-                StartOfGameRules.AddLoadout(Player1, new[] { p1Sog });
-            if (WhizbangRules.TryResolveStartOfGameCard(_gameConfig.Player2Deck, Seed, 2, out string p2Sog))
-                StartOfGameRules.AddLoadout(Player2, new[] { p2Sog });
+			if (!string.IsNullOrEmpty(_player1PrebuiltStartOfGameCardId))
+				StartOfGameRules.AddLoadout(Player1, new[] { _player1PrebuiltStartOfGameCardId });
+			if (!string.IsNullOrEmpty(_player2PrebuiltStartOfGameCardId))
+				StartOfGameRules.AddLoadout(Player2, new[] { _player2PrebuiltStartOfGameCardId });
 			AddStartingBoard(Player1, _gameConfig.Player1StartingBoard);
 			AddStartingBoard(Player2, _gameConfig.Player2StartingBoard);
 			AddStartingWeapon(Player1, _gameConfig.Player1StartingWeapon);

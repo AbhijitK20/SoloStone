@@ -132,20 +132,5 @@ namespace SabberStoneCore.Actions
                     return seed;
             throw new InvalidOperationException("No seed found for recipe: " + recipeId);
         }
-
-        internal static bool TryResolveStartOfGameCard(IReadOnlyList<Card> submittedDeck, long seed, int seat, out string cardId)
-        {
-            if (TryGetPrebuiltCardId(submittedDeck, out string prebuilt))
-            {
-                var recipe = SelectDeck(prebuilt, seed, seat);
-                if (!string.IsNullOrEmpty(recipe.StartOfGameCardId))
-                {
-                    cardId = recipe.StartOfGameCardId;
-                    return true;
-                }
-            }
-            cardId = null;
-            return false;
-        }
     }
 }
