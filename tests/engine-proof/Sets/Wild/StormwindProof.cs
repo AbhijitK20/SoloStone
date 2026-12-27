@@ -69,10 +69,11 @@ internal static class StormwindProof
         ProveNeutrals();
         ProveCloneAndSnapshotRoundTrips();
         ProveReviewRegressions();
+        ProvePass2Regressions();
 
         var missing = ExpectedNewCollectibles.Where(id => !Verified.Contains(id)).ToArray();
         Check(missing.Length == 0, "Every new collectible has a runtime proof; missing: " + string.Join(", ", missing));
-        Console.WriteLine($"PASS wild-stormwind: {Verified.Count} new collectibles verified (170/170 set 1578 implemented) + CloneExact, Snapshot & 16 review regressions");
+        Console.WriteLine($"PASS wild-stormwind: {Verified.Count} new collectibles verified (170/170 set 1578 implemented) + CloneExact, Snapshot & 22 review regressions");
     }
 
     private static void Mark(string id) => Verified.Add(id);
@@ -1901,6 +1902,158 @@ internal static class StormwindProof
             Play(g.Player1, Hand(g.Player1, "GAME_005")); // 2nd play
             Play(g.Player1, Hand(g.Player1, "GAME_005")); // 3rd play -> awakens!
             Check(!((Minion)prisoner).IsDormant, "R16: Stockades Prisoner awakened including Counterspelled play");
+        }
+    }
+
+    // ================================================================ PASS-2 REVIEW REGRESSIONS (6)
+    private static void ProvePass2Regressions()
+    {
+        // P2-1. SW_322 tracks distinct casts across interleaved A -> B -> A damage and separates CastId vs fallback namespaces
+        {
+            var g = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            Play(g.Player1, Hand(g.Player1, "SW_322"));
+            var spellA = (Spell)Entity.FromCard(g.Player1, Cards.FromId("CS2_025"));
+            var spellB = (Spell)Entity.FromCard(g.Player1, Cards.FromId("CS2_029"));
+            var e1 = Board(g.Player2, "CS2_186");
+            var e2 = Board(g.Player2, "CS2_186");
+
+            // Interleaved A -> B -> A within nested cast scopes
+            g.TaskQueue.StartEvent();
+            using (var castA = g.Facts.Cast(spellA, HistoryCastKind.Player))
+            {
+                g.CurrentEventData = new EventMetaData(spellA, e1);
+                Generic.DamageCharFunc(spellA, e1, 1, false);
+                g.ProcessTasks();
+
+                using (var castB = g.Facts.Cast(spellB, HistoryCastKind.Effect))
+                {
+                    g.CurrentEventData = new EventMetaData(spellB, e2);
+                    Generic.DamageCharFunc(spellB, e2, 1, false);
+                    g.ProcessTasks();
+                    castB.Complete();
+                }
+
+                g.CurrentEventData = new EventMetaData(spellA, e2);
+                Generic.DamageCharFunc(spellA, e2, 1, false);
+                g.ProcessTasks();
+                castA.Complete();
+            }
+            g.TaskQueue.EndEvent();
+            var stage1 = g.Player1.SecretZone.ModernQuests.FirstOrDefault(q => q.Card.Id == "SW_322");
+            Check(stage1 != null && stage1.QuestProgress == 2,
+                $"P2-1a: Interleaved A -> B -> A credited only 2 distinct casts (got {stage1?.QuestProgress})");
+
+            // Collision-safety check: a CastId=N cast (odd key) does not collide with a fallback entity Id=N (even key)
+            var g2 = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            Play(g2.Player1, Hand(g2.Player1, "SW_322"));
+            var spNoCast = (Spell)Entity.FromCard(g2.Player1, Cards.FromId("CS2_029"));
+            g2.TaskQueue.StartEvent();
+            g2.CurrentEventData = new EventMetaData(spNoCast, g2.Player2.Hero);
+            Generic.DamageCharFunc(spNoCast, g2.Player2.Hero, 1, false); // fallback key = spNoCast.Id << 1 (even)
+            g2.ProcessTasks();
+            g2.CurrentEventData = new EventMetaData(spNoCast, g2.Player2.Hero);
+            Generic.DamageCharFunc(spNoCast, g2.Player2.Hero, 1, false); // duplicate fallback -> skipped!
+            g2.ProcessTasks();
+            g2.TaskQueue.EndEvent();
+            Check(g2.Player1.SecretZone.ModernQuests[0].QuestProgress == 1,
+                "P2-1b: Fallback key deduplicates same-entity damage without colliding with CastId namespace");
+        }
+
+        // P2-2. Sunwing Squawker uses CastAutomaticSpell(lockedTarget: true) — illegal Demon spell (Soul Split) does NOT fall back to another Demon
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE);
+            var demon = Board(g.Player1, "CS2_065"); // Voidwalker (Demon)
+            Play(g.Player1, Hand(g.Player1, "BT_488"), demon); // Soul Split -> copies Voidwalker (2 Voidwalkers)
+            Check(g.Player1.BoardZone.CountInteractable(m => m.Card.Id == "CS2_065") == 2, "P2-2: Soul Split copied Voidwalker");
+            Play(g.Player1, Hand(g.Player1, "DED_501")); // Sunwing Squawker is a Beast (illegal target for Soul Split!)
+            Check(g.Player1.BoardZone.CountInteractable(m => m.Card.Id == "CS2_065") == 2,
+                $"P2-2: Sunwing Squawker lockedTarget did not fall back to copying Voidwalker (count={g.Player1.BoardZone.CountInteractable(m => m.Card.Id == "CS2_065")})");
+        }
+
+        // P2-3. Sketchy Information (SW_405) & Call of the Grave (SW_447) honor Deathrattle multipliers (Baron Rivendare FP1_031)
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_182", "EX1_096" });
+            Board(g.Player1, "FP1_031"); // Baron Rivendare (Deathrattles trigger twice)
+            Play(g.Player1, Hand(g.Player1, "SW_405")); // draws Loot Hoarder (EX1_096) and triggers its DR TWICE -> draws 2 Yetis!
+            Check(g.Player1.HandZone.Count(x => x.Card.Id == "EX1_096") == 1
+                && g.Player1.HandZone.Count(x => x.Card.Id == "CS2_182") == 2,
+                $"P2-3a: Sketchy Information honored Baron Rivendare 2x Deathrattle (hand={g.Player1.HandZone.Count})");
+
+            // Call of the Grave (SW_440) with Baron Rivendare on board exercises DecisionSpellTask + TriggerDeathrattleOf cleanly
+            var g2 = NewGame(CardClass.PRIEST, CardClass.MAGE);
+            Board(g2.Player1, "FP1_031");
+            Play(g2.Player1, Hand(g2.Player1, "SW_440"));
+            Check(g2.Player1.Choice != null, "P2-3b: Call of the Grave opened Discover");
+            PickChoice(g2.Player1, 0);
+            Check(g2.Player1.Choice == null && g2.Player1.HandZone.Count >= 1,
+                "P2-3b: Call of the Grave resolved with Baron Rivendare via ActivateTask(fromDeath: false)");
+        }
+
+        // P2-4. Nobleman (SW_074) uses Generic.Copy preserving hand buffs and cost discounts on Golden copy
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.MAGE);
+            var yeti = Hand(g.Player1, "CS2_182"); // 4-mana 4/5
+            Generic.AddEnchantmentBlock(g, Cards.FromId("SW_086e"), yeti, yeti); // +2/+2 -> 6/7
+            Generic.AddEnchantmentBlock(g, Cards.FromId("SW_003e"), yeti, yeti); // -1 Cost -> 3
+            Play(g.Player1, Hand(g.Player1, "SW_074"));
+            var copy = g.Player1.HandZone.OfType<Minion>().FirstOrDefault(m => m.Id != yeti.Id && m.Card.Id == "CS2_182");
+            Check(copy != null && copy[GameTag.PREMIUM] == 1 && copy.AttackDamage == 6 && copy.BaseHealth == 7 && copy.Cost == 3,
+                $"P2-4: Nobleman preserved hand buffs/discounts on Golden copy (premium={copy?[GameTag.PREMIUM]}, stats={copy?.AttackDamage}/{copy?.BaseHealth}, cost={copy?.Cost})");
+        }
+
+        // P2-5. Pandaren Importer excludes reprints of starting cards by Card.Identity and PickDistinct deduplicates by Card.Identity
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.MAGE, p1Deck: new[] { "CS2_029" }); // Fireball in starting deck
+            int fireballIdentity = Cards.FromId("CS2_029").Identity;
+            for (int trial = 0; trial < 5; trial++)
+            {
+                Play(g.Player1, Hand(g.Player1, "SW_065"));
+                var ids = g.Player1.Choice.Choices.Select(id => g.IdEntityDic[id].Card.Identity).ToList();
+                Check(!ids.Contains(fireballIdentity), "P2-5a: Pandaren Importer excluded both Fireball printings by Card.Identity");
+                Check(ids.Distinct().Count() == ids.Count, "P2-5b: PickDistinct offered unique Card.Identity options");
+                PickChoice(g.Player1, 0);
+                ClearHand(g.Player1);
+            }
+        }
+
+        // P2-6. Metamorfin (SW_451), Antonidas (SW_113), and Multicaster (DED_524) ignore effect-generated casts (HistoryCastKind.Effect)
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, p1Deck: Enumerable.Repeat("CS2_182", 10).ToArray());
+            // Auto-cast a Fel spell (SW_452) and Fire spell (CS2_029) as HistoryCastKind.Effect
+            var felSpell = (Spell)Entity.FromCard(g.Player1, Cards.FromId("SW_452"));
+            var enemy = Board(g.Player2, "CS2_186");
+            g.TaskQueue.StartEvent();
+            Generic.CastAutomaticSpell(g.Player1, g, felSpell, enemy, 0);
+            g.TaskQueue.EndEvent();
+            var fireSpell = (Spell)Entity.FromCard(g.Player1, Cards.FromId("CS2_029"));
+            g.TaskQueue.StartEvent();
+            Generic.CastAutomaticSpell(g.Player1, g, fireSpell, g.Player2.Hero, 0);
+            g.TaskQueue.EndEvent();
+
+            var meta = Hand(g.Player1, "SW_451");
+            Check(!PoweredUp.IsMet(meta), "P2-6a: Metamorfin not powered up by effect-generated Fel cast");
+            Play(g.Player1, meta);
+            Check(((Minion)meta).AttackDamage == 1, "P2-6a: Metamorfin stayed 1/2 after effect-generated Fel cast");
+
+            ClearHand(g.Player1);
+            Play(g.Player1, Hand(g.Player1, "DED_524"));
+            Check(g.Player1.HandZone.Count == 0, $"P2-6b: Multicaster drew 0 cards for effect-generated casts (got {g.Player1.HandZone.Count})");
+
+            // Antonidas across 3 turns with ONLY effect-generated Fire casts
+            var g2 = NewGame(CardClass.MAGE, CardClass.MAGE);
+            for (int turn = 0; turn < 3; turn++)
+            {
+                var autoFire = (Spell)Entity.FromCard(g2.Player1, Cards.FromId("CS2_029"));
+                g2.TaskQueue.StartEvent();
+                Generic.CastAutomaticSpell(g2.Player1, g2, autoFire, g2.Player2.Hero, 0);
+                g2.TaskQueue.EndEvent();
+                if (turn < 2) { EndTurn(g2); EndTurn(g2); }
+            }
+            g2.Player2.Hero.Damage = 0;
+            var anto = Hand(g2.Player1, "SW_113");
+            Check(!PoweredUp.IsMet(anto), "P2-6c: Antonidas not powered up by effect-generated Fire casts");
+            Play(g2.Player1, anto);
+            Check(g2.Player2.Hero.Damage == 0, "P2-6c: Antonidas did not cast Fireballs from effect-generated Fire casts");
         }
     }
 }

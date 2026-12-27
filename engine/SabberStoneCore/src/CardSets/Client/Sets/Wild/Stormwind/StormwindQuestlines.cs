@@ -24,7 +24,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         private const GameTag TrackSlot3 = (GameTag)33073;
         private const GameTag TrackSlot4 = (GameTag)33074;
         private const GameTag TrackMask = (GameTag)33075;
-        private const GameTag LastSpellId = (GameTag)33076;
+        private const GameTag HunterQuestRunId = (GameTag)33077;
 
         private static readonly string[] SpyGizmos = { "SW_052t4", "SW_052t5", "SW_052t6", "SW_052t7", "SW_052t8_t" };
         private static readonly int[] MageSchools = { SchoolFire, SchoolFrost, SchoolArcane };
@@ -444,12 +444,42 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             ISimpleTask OnSpellDamage(IPlayable listener, DamageResolvedFact fact)
             {
                 if (!(listener is Spell stage) || fact.Amount <= 0) return null;
-                if (!(stage.Game.CurrentEventData?.EventSource is Spell src)) return null;
                 var lastDamage = stage.Game.HistoryFacts.Query.Damage().LastOrDefault();
-                int castKey = lastDamage != null && lastDamage.CastId > 0 ? (int)lastDamage.CastId : src.Id;
-                if (stage.Controller[LastSpellId] == castKey) return null;
-                stage.Controller[LastSpellId] = castKey;
-                return new CustomTask((g, c, s, t, stack) => QuestRules.Advance((Spell)s, 1));
+                int castKey;
+                if (lastDamage != null)
+                {
+                    if (lastDamage.SourceKind != CardType.SPELL) return null;
+                    castKey = lastDamage.CastId > 0
+                        ? checked(((int)lastDamage.CastId << 1) | 1)
+                        : lastDamage.SourceId << 1;
+                }
+                else if (stage.Game.CurrentEventData?.EventSource is Spell src)
+                {
+                    castKey = src.Id << 1;
+                }
+                else
+                {
+                    return null;
+                }
+
+                var c = stage.Controller;
+                if (stage.Card.AssetId == 64637 && c[HunterQuestRunId] != stage.Id)
+                {
+                    c[HunterQuestRunId] = stage.Id;
+                    for (int i = 0; i < 7; i++)
+                        c.NativeTags.Remove((GameTag)((int)TrackSlot0 + i));
+                }
+
+                int emptySlot = -1;
+                for (int i = 0; i < 7; i++)
+                {
+                    int seen = c[(GameTag)((int)TrackSlot0 + i)];
+                    if (seen == castKey) return null;
+                    if (seen == 0 && emptySlot < 0) emptySlot = i;
+                }
+                if (emptySlot >= 0)
+                    c[(GameTag)((int)TrackSlot0 + emptySlot)] = castKey;
+                return new CustomTask((g, ctrl, s, t, stack) => QuestRules.Advance((Spell)s, 1));
             }
 
             QuestRules.RegisterDamageListener(64637, OnSpellDamage);

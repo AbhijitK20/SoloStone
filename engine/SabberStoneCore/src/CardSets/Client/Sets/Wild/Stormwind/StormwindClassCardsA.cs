@@ -179,7 +179,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
 
         private static bool CastSchoolThisTurn(Game g, Controller c, int school) =>
             g.HistoryFacts.Query.Events<SpellCastFact>(g.HistoryFacts.Query.ThisTurn)
-                .Any(f => f.ControllerId == c.Id && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool == school);
+                .Any(f => f.ControllerId == c.Id && f.CasterKind == HistoryCastKind.Player
+                    && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool == school);
 
         // ================================================================ DRUID (9)
         private static void ApplyDruid(Action<int, string, Action<Card>> register)
@@ -690,7 +691,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             var lastThree = turns.Skip(turns.Count - 3).ToArray();
             var fireTurns = new HashSet<int>(
                 g.HistoryFacts.Query.Events<SpellCastFact>()
-                    .Where(f => f.ControllerId == c.Id && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool == SchoolFire)
+                    .Where(f => f.ControllerId == c.Id && f.CasterKind == HistoryCastKind.Player
+                        && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool == SchoolFire)
                     .Select(f => f.Turn));
             return lastThree.All(t => fireTurns.Contains(t));
         }

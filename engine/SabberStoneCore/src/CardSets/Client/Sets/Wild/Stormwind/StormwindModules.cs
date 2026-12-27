@@ -210,9 +210,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         internal static Card[] PickDistinct(Game g, IEnumerable<Card> pool, int count)
         {
             var list = new List<Card>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new HashSet<int>();
             foreach (var card in pool)
-                if (card != null && seen.Add(card.Id))
+                if (card != null && seen.Add(card.Identity))
                     list.Add(card);
             var picked = new List<Card>(Math.Min(count, list.Count));
             while (picked.Count < count && list.Count > 0)
@@ -266,7 +266,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             if (spell.ChooseOne && spell.ChooseOnePlayables.Length > 0)
                 chooseOne = g.Random.Next(1, spell.ChooseOnePlayables.Length + 1);
             var profile = Generic.SpellTargetingProfile(spell, chooseOne);
-            if (forcedTarget != null && profile.ValidPlayTargets.Any(x => x.Id == forcedTarget.Id && profile.IsValidPlayTarget(x)))
+            bool lockedTarget = forcedTarget != null;
+            if (lockedTarget)
             {
                 chosenTarget = forcedTarget;
             }
@@ -289,7 +290,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             }
             if (chosenTarget != null) spell.CardTarget = chosenTarget.Id;
             g.TaskQueue.StartEvent();
-            Generic.CastSpell(c, g, spell, chosenTarget, chooseOne);
+            Generic.CastAutomaticSpell(c, g, spell, chosenTarget, chooseOne, lockedTarget: lockedTarget);
             g.DeathProcessingAndAuraUpdate();
             g.TaskQueue.EndEvent();
             while (c.Choice != null)
@@ -351,8 +352,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
 
         internal static void TriggerDeathrattleOf(Game g, Controller c, IPlayable entity)
         {
-            if (entity?.Card?.Power?.DeathrattleTask == null) return;
-            entity.Card.Power.DeathrattleTask.Process(g, c, entity, null);
+            if (entity == null || (entity is Minion m && m.IsSilenced) || entity.Card?.Power?.DeathrattleTask == null) return;
+            bool ownEvent = g.TaskQueue.CurrentTask == null;
+            if (ownEvent) g.TaskQueue.StartEvent();
+            entity.ActivateTask(PowerActivation.DEATHRATTLE, fromDeath: false);
+            if (ownEvent)
+            {
+                g.ProcessTasks();
+                g.TaskQueue.EndEvent();
+            }
         }
     }
 }

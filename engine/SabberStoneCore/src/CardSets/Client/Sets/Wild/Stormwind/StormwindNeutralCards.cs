@@ -73,7 +73,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
                     {
                         int schools = g.HistoryFacts.Query.Casts()
-                            .Where(f => f.ControllerId == c.Id && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool > 0)
+                            .Where(f => f.ControllerId == c.Id && f.CasterKind == HistoryCastKind.Player
+                                && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool > 0)
                             .Select(f => f.SpellSchool).Distinct().Count();
                         for (int i = 0; i < schools; i++) Generic.Draw(c);
                     })
@@ -331,7 +332,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                         var hand = c.HandZone.ToList();
                         if (hand.Count == 0 || c.HandZone.IsFull) return;
                         var picked = hand[g.Random.Next(hand.Count)];
-                        AddToHand(c, picked.Card, s.Id, golden: true);
+                        Generic.Copy(c, s, picked, Zone.HAND, initialize: copy => copy[GameTag.PREMIUM] = 1);
                     })
                 };
             });
@@ -557,9 +558,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
 
         private static Card[] PandarenImporterOffers(Game g, Controller c, IEntity s, TaskStack stack)
         {
-            var started = new HashSet<string>(c.DeckCards.Select(x => x.Id), StringComparer.Ordinal);
+            var started = new HashSet<int>(c.DeckCards.Select(x => x.Identity));
             var pool = Cards.RandomPool(g, PoolDestination.Hand, s, c).ClassAndNeutral(c.HeroClass);
-            return PickDistinct(g, pool.Where(x => x.Implemented && x.Type == CardType.SPELL && !started.Contains(x.Id)), 3);
+            return PickDistinct(g, pool.Where(x => x.Implemented && x.Type == CardType.SPELL && !started.Contains(x.Identity)), 3);
         }
 
         private static Card[] EntrappedSorceressOffers(Game g, Controller c, IEntity s, TaskStack stack)
