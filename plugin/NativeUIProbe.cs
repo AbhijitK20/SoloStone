@@ -1851,8 +1851,7 @@ internal static partial class NativeUIProbe
             foreach (var pending in batch)
             foreach (var card in pending.Cards)
                 __instance.AddFakeBoosterCard(NativeUIProjection.PackPresentationId(pending.PackType, card.Id), (TAG_PREMIUM)card.Premium);
-            if (!NativeUIProjection.BatchReceipt(cards.Select(card => LocalPackCard.ReceiptKey(
-                NativeUIProjection.ReceiptCardIdFromPresentation(receiptPackType, card.Def.Name), (int)card.Def.Premium)).ToArray(), receiptPacks).SequenceEqual(receipt))
+            if (!NativeUIProjection.NormalizedBatchReceipt(receiptPackType, cards.Select(card => (card.Def.Name, (int)card.Def.Premium)), receiptPacks).SequenceEqual(receipt))
                 throw new InvalidOperationException("Committed native receipt was not installed exactly");
             var grants = NativeUIProjection.NewGrantCounts(batch.SelectMany(pack => pack.Cards));
             if (resumed)
@@ -2184,7 +2183,7 @@ internal static partial class NativeUIProbe
             if (center != null) { UnityEngine.Object.Destroy(center); AccessTools.Field(typeof(PackOpening), "m_centerPack").SetValue(pack, null); }
             var fake = (List<NetCache.BoosterCard>)Field(pack, "m_fakeBoosterCards");
             var cards = fake.ToList();
-            if (!NativeUIProjection.BatchReceipt(cards.Select(card => LocalPackCard.ReceiptKey(card.Def.Name, (int)card.Def.Premium)).ToArray(), packs).SequenceEqual(receipt))
+            if (!NativeUIProjection.NormalizedBatchReceipt(receiptPackType, cards.Select(card => (card.Def.Name, (int)card.Def.Premium)), packs).SequenceEqual(receipt))
                 throw new InvalidOperationException("Mass receipt not installed exactly");
             fake.Clear();
             director.SetNumPacksOpened(packs);
@@ -2702,7 +2701,8 @@ internal static partial class NativeUIProbe
     {
         var pack = UnityEngine.Object.FindFirstObjectByType<PackOpening>();
         var packCards = UnityEngine.Object.FindObjectsByType<PackOpeningCard>(FindObjectsSortMode.None);
-        var packActorIds = packCards.Select(card => LocalPackCard.ReceiptKey(card.GetActor()?.GetEntityDef()?.GetCardId(),
+        var packActorIds = packCards.Select(card => LocalPackCard.ReceiptKey(
+            NativeUIProjection.ReceiptCardIdFromPresentation(receiptPackType, card.GetActor()?.GetEntityDef()?.GetCardId()),
             (int)(card.GetActor()?.GetPremium() ?? TAG_PREMIUM.NORMAL))).ToArray();
         var packDetails = packCards.Select(card => {
             var actor = card.GetActor();

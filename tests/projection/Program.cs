@@ -947,6 +947,25 @@ Check(NativeUIProjection.PackPresentationId(FairPackRules.Wild, "EX1_323") == "V
     && NativeUIProjection.PackPresentationId(FairPackRules.Classic, "VAN_EX1_323") == "VAN_EX1_323"
     && NativeUIProjection.ReceiptCardIdFromPresentation(FairPackRules.Classic, "VAN_EX1_323") == "VAN_EX1_323",
     "EX1_323 pack reveal round-trip isolates Wild from Classic");
+// Wild and Classic mass-open batches (2 packs = 10 cards) validate normalized presentation IDs against committed receipts.
+var wildCommitted = new[] { "EX1_323", "EX1_131", "EX1_134", "EX1_145", "EX1_180", "EX1_323:1", "EX1_181", "EX1_182", "EX1_185", "EX1_188" };
+var wildPresented = wildCommitted.Select(k => LocalPackCard.FromKey(k))
+    .Select(c => (NativeUIProjection.PackPresentationId(FairPackRules.Wild, c.Id), c.Premium)).ToArray();
+Check(wildPresented[0].Item1 == "VAN_EX1_323" && wildPresented[5].Item1 == "VAN_EX1_323"
+    && NativeUIProjection.NormalizedBatchReceipt(FairPackRules.Wild, wildPresented, 2).SequenceEqual(wildCommitted),
+    "Wild mass-open FeedMassBooster normalizes VAN_EX1_323 back to EX1_323");
+var wildPage = wildPresented.Take(5).Select(p => LocalPackCard.ReceiptKey(NativeUIProjection.ReceiptCardIdFromPresentation(FairPackRules.Wild, p.Item1), p.Premium)).ToArray();
+Check(NativeUIProjection.ReceiptMatchesActors(wildCommitted.Take(5).ToArray(), wildPage),
+    "Wild pack actor diagnostic matches normalized EX1_323 receipt");
+var classicCommitted = new[] { "VAN_EX1_323", "CS2_182", "CS2_182", "CS2_182", "CS2_182", "VAN_EX1_323:1", "CS2_182", "CS2_182", "CS2_182", "CS2_182" };
+var classicPresented = classicCommitted.Select(k => LocalPackCard.FromKey(k))
+    .Select(c => (NativeUIProjection.PackPresentationId(FairPackRules.Classic, c.Id), c.Premium)).ToArray();
+var classicNormalized = classicPresented.Select(p => LocalPackCard.ReceiptKey(
+    NativeUIProjection.ReceiptCardIdFromPresentation(FairPackRules.Classic, p.Item1), p.Premium)).ToArray();
+Check(classicPresented[0].Item1 == "VAN_EX1_323" && classicNormalized.SequenceEqual(classicCommitted)
+    && (!LocalProfile.KnownLedgerCard("VAN_EX1_323")
+        || NativeUIProjection.NormalizedBatchReceipt(FairPackRules.Classic, classicPresented, 2).SequenceEqual(classicCommitted)),
+    "Classic mass-open FeedMassBooster preserves VAN_EX1_323 without rewriting to EX1_323");
 Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.CARDTYPE, true, (int)SabberStoneCore.Enums.CardType.MINION);
 Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.COST, true, 9);
 Definition(true, true, true, "EX1_323", (int)SabberStoneCore.Enums.GameTag.ATK, true, 3);

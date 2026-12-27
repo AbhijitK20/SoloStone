@@ -394,6 +394,9 @@ internal static class NativeUIProjection
         packType != FairPackRules.Classic ? LegacyPresentationId(cardId) : cardId;
     internal static string ReceiptCardIdFromPresentation(string packType, string presentedId) =>
         packType != FairPackRules.Classic && presentedId == "VAN_EX1_323" ? "EX1_323" : presentedId;
+    internal static string[] NormalizedBatchReceipt(string packType, IEnumerable<(string CardId, int Premium)> presented, int packs) =>
+        BatchReceipt(presented.Select(card => LocalPackCard.ReceiptKey(
+            ReceiptCardIdFromPresentation(packType, card.CardId), card.Premium)).ToArray(), packs);
     internal static bool TryGetLegacyDisplayText(bool active, string cardId, Func<string, string> defaultVariant, out string text)
     {
         text = null;

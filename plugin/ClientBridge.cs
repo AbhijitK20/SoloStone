@@ -1257,13 +1257,30 @@ internal static partial class ClientBridge
     private static bool CoopNativeText(string id) =>
         id is "AT_015" or "EX1_089" or "EX1_110" && NativeCoopMode.OwnsMatch(CurrentMatch);
 
+    private static bool TryGetLegacyLocalizedText(bool active, string cardId, string locale, out string text, out LocalizedCardText.Status status)
+    {
+        text = null;
+        status = LocalizedCardText.Status.English;
+        if (!NativeUIProjection.TryGetLegacyDisplayText(active, cardId, TextUtils.GetDefaultTextVariant, out string english))
+            return false;
+        string rawEnglish = SabberStoneCore.Model.Cards.FromId(cardId)?.Text;
+        status = LocalizedCardText.Lookup(locale, cardId, rawEnglish, out string localized);
+        if (status == LocalizedCardText.Status.Localized)
+        {
+            string rendered = TextUtils.GetDefaultTextVariant(localized);
+            if (!string.IsNullOrEmpty(rendered)) { text = rendered; return true; }
+        }
+        text = english;
+        return !string.IsNullOrEmpty(text);
+    }
+
     private static bool LocalRawCardText(string __0, ref string __result)
     {
         if (CoopNativeText(__0)) return true;
         // The installed Classic printing provides the native text in the active client locale.
         if (__0 != null && __0.StartsWith("VAN_", StringComparison.Ordinal)) return true;
         bool active = staged || NativeUIProbe.Active;
-        if (NativeUIProjection.TryGetLegacyDisplayText(active, __0, TextUtils.GetDefaultTextVariant, out string legacyText))
+        if (TryGetLegacyLocalizedText(active, __0, LocalNativeText.ClientLocale(), out string legacyText, out _))
         {
             __result = legacyText;
             return false;
@@ -1283,17 +1300,19 @@ internal static partial class ClientBridge
         string locale = LocalNativeText.ClientLocale();
         bool active = staged || NativeUIProbe.Active;
         string text = null, english = null;
-        bool legacyOverridden = NativeUIProjection.TryGetLegacyDisplayText(active && !CoopNativeText(cardId), cardId, TextUtils.GetDefaultTextVariant, out string legacyText);
+        bool legacyOverridden = TryGetLegacyLocalizedText(active && !CoopNativeText(cardId), cardId, locale, out string legacyText, out var legacyStatus);
         bool overridden = legacyOverridden || LocalNativeText.TryGetOverride(active && !CoopNativeText(cardId), cardId, TextUtils.GetDefaultTextVariant, locale, out text);
         if (legacyOverridden) text = legacyText;
         bool legacyCovered = NativeUIProjection.TryGetLegacyDisplayText(true, cardId, TextUtils.GetDefaultTextVariant, out string legacyEnglish);
         bool covered = legacyCovered || LocalNativeText.TryGetOverride(true, cardId, TextUtils.GetDefaultTextVariant, null, out english);
         if (legacyCovered) english = legacyEnglish;
-        LocalNativeText.RawFor(cardId, locale, out LocalizedCardText.Status status);
+        LocalizedCardText.Status status;
+        if (legacyOverridden) status = legacyStatus;
+        else LocalNativeText.RawFor(cardId, locale, out status);
         string reason = status.ToString(); reason = char.ToLowerInvariant(reason[0]) + reason.Substring(1);
         return new MiniJSON.JsonNode {
             { "cardId", cardId }, { "locale", locale ?? "enUS" }, { "active", active }, { "covered", covered },
-            { "overridden", overridden }, { "status", reason }, { "localized", !legacyOverridden && overridden && status == LocalizedCardText.Status.Localized },
+            { "overridden", overridden }, { "status", reason }, { "localized", overridden && status == LocalizedCardText.Status.Localized },
             { "hashMismatch", status == LocalizedCardText.Status.Stale },
             { "text", overridden ? text : null }, { "englishText", covered ? english : null }
         };

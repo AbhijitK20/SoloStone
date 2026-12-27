@@ -8986,7 +8986,7 @@ public sealed class NativeMatch
         switch (cardId)
         {
             // EX1_323 is a hero in the client. The legacy engine recipe plays the original minion.
-            case "EX1_323": return NativeUIProjection.LegacyPresentationId(cardId);
+            case "EX1_323": return "VAN_EX1_323";
             case "CS2_034": return "HERO_08bp";
             case "CS2_102": return "HERO_01bp";
             case "CS1h_001": return "HERO_09bp";
