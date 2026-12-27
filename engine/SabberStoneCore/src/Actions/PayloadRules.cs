@@ -313,7 +313,14 @@ namespace SabberStoneCore.Actions
                 actor[(GameTag)(32312+i)]=original != null && original[CapturedEffect]!=0 ? original[(GameTag)(32312+i)] : donor?[Scripts[i]] ?? 0;
                 actor[(GameTag)(32315+i)]=original != null && original[CapturedEffect]!=0 ? original[(GameTag)(32315+i)] : original?[Scripts[i]] ?? 0;
             }
-            if (donor != null) CopyState(original ?? donor,actor);
+            if (donor != null)
+            {
+                CopyState(original ?? donor, actor);
+                // Enchantment-borne Deathrattles whose payloads live on the host minion (e.g. REV_373e Shade,
+                // REV_828e Kidnapper's Sack) need those host payloads copied onto the captured effect too.
+                if (original != null && RawEntries(original).Length == 0 && RawEntries(donor).Length > 0)
+                    CopyState(donor, actor);
+            }
             recipient.HasDeathrattle=true;
         }
         internal static void CaptureDeaths(Game game)

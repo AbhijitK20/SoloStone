@@ -245,6 +245,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 var victims = PickDistinct(g, EnemyBoard(c), 3);
                 if (victims.Length == 0) return;
                 var excesses = new int[victims.Length];
+                int? artificers = s is Spell && victims.Length > 1 ? SpellDamageRules.CountMoargArtificers(g) : null;
                 using (g.History ? g.PowerHistory.DamageWave(victims.Length) : null)
                 {
                     for (int i = 0; i < victims.Length; i++)
@@ -253,8 +254,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         if (!Alive(victim)) continue;
                         int hpBefore = victim.Health;
                         bool shielded = victim.HasDivineShield;
-                        int dealt = victim.TakeDamage((IPlayable)s, amount);
-                        if (!shielded && dealt > 0) excesses[i] = Math.Max(0, amount - hpBefore);
+                        int dealt = victim.TakeDamage((IPlayable)s, amount, waveArtificers: artificers);
+                        if (!shielded && dealt > 0) excesses[i] = Math.Max(0, dealt - hpBefore);
                     }
                 }
                 for (int i = 0; i < excesses.Length; i++)
@@ -428,9 +429,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             {
                 var all = AllBoard(g);
                 int dmg = SpellDamageRules.Amount((IPlayable)s, 2);
+                int? artificers = s is Spell && all.Length > 1 ? SpellDamageRules.CountMoargArtificers(g) : null;
                 using (g.History ? g.PowerHistory.DamageWave(all.Length) : null)
                 {
-                    foreach (var m in all) m.TakeDamage((IPlayable)s, dmg);
+                    foreach (var m in all) m.TakeDamage((IPlayable)s, dmg, waveArtificers: artificers);
                 }
                 int killed = all.Count(m => m.IsDead || m.ToBeDestroyed || m.Health <= 0);
                 g.DeathProcessingAndAuraUpdate();

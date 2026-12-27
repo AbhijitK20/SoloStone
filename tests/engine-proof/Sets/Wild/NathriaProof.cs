@@ -1649,6 +1649,92 @@ internal static class NathriaProof
             }
             Check(heroHitFirst, "REV_934 shuffles full target list so enemy Hero can be attacked before lethal enemy minions");
         }
+
+        // Pass 3 #1: Collateral Damage (REV_369) and Deathborne (REV_840) snapshot Mo'arg Artificer (BT_733) multiplier per simultaneous wave
+        {
+            var gDb = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            var moarg = Summon(gDb.Player2, "BT_733"); // 2/4 Mo'arg Artificer (dies first in wave!)
+            var yeti = Summon(gDb.Player2, "CS2_182"); // 4/5 Yeti (must STILL take 4 dmg, not 2!)
+            Play(gDb, gDb.Player1, AddHand(gDb.Player1, "REV_840"));
+            Check(moarg.IsDead && yeti.Damage == 4,
+                "REV_840 snapshots waveArtificers before simultaneous hits so killing BT_733 first keeps 4 dmg on Yeti");
+
+            var gCd = NewGame(CardClass.HUNTER, CardClass.WARRIOR);
+            var moarg2 = Summon(gCd.Player2, "BT_733"); // 2/4 Mo'arg Artificer (dies first taking 12!)
+            var herring = Summon(gCd.Player2, "REV_014"); // 3/12 Red Herring (must STILL take 12 dmg and die!)
+            Play(gCd, gCd.Player1, AddHand(gCd.Player1, "REV_369"));
+            Check(moarg2.IsDead && herring.IsDead,
+                "REV_369 snapshots waveArtificers before simultaneous hits so killing BT_733 first keeps 12 dmg on Red Herring");
+        }
+
+        // Pass 3 #2: Nathanos (MAW_011) preserves stored host payloads from Lady Darkvein's Shade (REV_373e) and Kidnap's Sack (REV_828e)
+        // on BOTH immediate Battlecry trigger AND subsequent Deathrattle when Nathanos dies!
+        {
+            // Darkvein Shade -> Nathanos immediate + subsequent Deathrattle
+            var gDark = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.WARLOCK,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                SkipMulligan = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("MAW_011"), 10).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            gDark.StartGame();
+            Play(gDark, gDark.Player1, AddHand(gDark.Player1, "REV_372")); // Shadow Waltz (Shadow spell -> summons REV_372t)
+            foreach (var m in gDark.Player1.BoardZone.Interactable.ToArray()) Kill(gDark, m);
+            Play(gDark, gDark.Player1, AddHand(gDark.Player1, "REV_373")); // Lady Darkvein -> 2 Shades with REV_373e
+            var shade = gDark.Player1.BoardZone.Interactable.First(m => m.Card.Id == "REV_373t");
+            Kill(gDark, shade); // Shade dies with REV_373e + stored Shadow Waltz payload on host!
+            foreach (var m in gDark.Player1.BoardZone.Interactable.ToArray()) Kill(gDark, m);
+            var nathanos = (Minion)AddHand(gDark.Player1, "MAW_011");
+            Play(gDark, gDark.Player1, nathanos);
+            int shadePick = gDark.Player1.Choice.Choices.Single(id => gDark.IdEntityDic[id].Card.Id == "REV_373t");
+            PickChoice(gDark, gDark.Player1, shadePick);
+            Check(gDark.Player1.BoardZone.Interactable.Any(m => m.Card.Id == "REV_372t"),
+                "MAW_011 immediate trigger casts Darkvein Shade's stored Shadow spell");
+            foreach (var m in gDark.Player1.BoardZone.Interactable.Where(m => m.Id != nathanos.Id).ToArray()) Kill(gDark, m);
+            Kill(gDark, nathanos);
+            Check(gDark.Player1.BoardZone.Interactable.Any(m => m.Card.Id == "REV_372t"),
+                "MAW_011 subsequent Deathrattle casts Darkvein Shade's stored Shadow spell again");
+
+            // Kidnap Sack -> Nathanos immediate + subsequent Deathrattle
+            var gKid = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.ROGUE,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                SkipMulligan = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("MAW_011"), 10).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            gKid.StartGame();
+            while (gKid.Player2.HandZone.Count > 0) gKid.Player2.HandZone.Remove(0);
+            Play(gKid, gKid.Player1, AddHand(gKid.Player1, "REV_828")); // Kidnap
+            EndTurn(gKid);
+            Play(gKid, gKid.Player2, AddHand(gKid.Player2, "CS2_200")); // Ogre stuffed into 0/4 Sack on P1's board
+            EndTurn(gKid);
+            var sack = gKid.Player1.BoardZone.Interactable.Single(m => m.Card.Id == "REV_828t");
+            Kill(gKid, sack); // Sack dies -> returns Ogre to P2's hand (1st Ogre)
+            int p2OgresBefore = gKid.Player2.HandZone.Count(e => e.Card.Id == "CS2_200");
+            var nathanos2 = (Minion)AddHand(gKid.Player1, "MAW_011");
+            Play(gKid, gKid.Player1, nathanos2);
+            int sackPick = gKid.Player1.Choice.Choices.Single(id => gKid.IdEntityDic[id].Card.Id == "REV_828t");
+            PickChoice(gKid, gKid.Player1, sackPick);
+            Check(gKid.Player2.HandZone.Count(e => e.Card.Id == "CS2_200") == p2OgresBefore + 1,
+                "MAW_011 immediate trigger returns Kidnap Sack's stored minion to opponent's hand");
+            Kill(gKid, nathanos2);
+            Check(gKid.Player2.HandZone.Count(e => e.Card.Id == "CS2_200") == p2OgresBefore + 2,
+                "MAW_011 subsequent Deathrattle returns Kidnap Sack's stored minion again");
+        }
     }
 
     private static void VerifyCloneAndSnapshotRoundTrip()
