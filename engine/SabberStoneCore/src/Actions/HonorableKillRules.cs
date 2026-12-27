@@ -15,6 +15,9 @@ namespace SabberStoneCore.Actions
     /// </summary>
     public static class HonorableKillRules
     {
+        private static readonly CardDefinitionSet TrackedHonorablyKilled = new CardDefinitionSet();
+        internal static void DeclareTracksHonorablyKilled(Card card) => TrackedHonorablyKilled.Add(card);
+
         public const GameTag HonorableKillTag = (GameTag)1920;
         public const GameTag HonorablyKilledTag = (GameTag)32950;
 
@@ -71,7 +74,8 @@ namespace SabberStoneCore.Actions
             if (fatigue || corpseHit || source == null || target == null) return;
             if (!IsExactLethal(healthBefore, target.Health, healthDamage, healthReplaced, poisonFatal)) return;
 
-            if (target.Card.Id == "AV_143" || target.AppliedEnchantments?.Any(e => e.CapturedCard?.Id == "AV_143") == true)
+            if (!TrackedHonorablyKilled.IsEmpty && (TrackedHonorablyKilled.Includes(target.Card)
+                || target.AppliedEnchantments?.Any(e => TrackedHonorablyKilled.Includes(e.CapturedCard)) == true))
                 target[HonorablyKilledTag] = 1;
 
             var game = target.Game;

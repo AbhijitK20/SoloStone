@@ -178,6 +178,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     }
                 });
             Register(register, 72999, "AV_128e", card =>
+            {
+                CombatRules.DeclareFreezeLockEnchantment(card);
                 card.Power = new Power
                 {
                     Enchant = new Enchant(new Effect(GameTag.FROZEN, EffectOperator.SET, 1)),
@@ -194,7 +196,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                             m.IsFrozen = false;
                         })
                     }
-                });
+                };
+            });
 
             // AV_129 Blood Guard — Whenever this minion takes damage, give your minions +1 Attack.
             Register(register, 70231, "AV_129", card =>
@@ -336,6 +339,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
 
             // AV_143 Korrak the Bloodrager — Deathrattle: If this wasn't Honorably Killed, resummon Korrak.
             Register(register, 70258, "AV_143", card =>
+            {
+                HonorableKillRules.DeclareTracksHonorablyKilled(card);
+                PayloadRules.DeclareCaptureOnCopy(card);
                 card.Power = new Power
                 {
                     DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
@@ -343,7 +349,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                         if (s[HonorableKillRules.HonorablyKilledTag] == 0)
                             SummonCard(g, c, "AV_143", s, Math.Min(PositionOf(s), c.BoardZone.SlotCount));
                     })
-                });
+                };
+            });
 
             // AV_215 Frantic Hippogryph — Rush. Honorable Kill: Gain Windfury.
             Register(register, 67217, "AV_215", card =>

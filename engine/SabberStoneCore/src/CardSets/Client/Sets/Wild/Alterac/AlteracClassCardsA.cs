@@ -259,6 +259,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 DeclareTurnEndObjective(card, new SummonTask("AV_211t", SummonSide.SPELL)));
 
             // ONY_018 Boomkin — Choose One - Restore 8 Health to your hero; or Deal 4 damage. (ONY_018t/t2 registered in CoreBoomkin.cs)
+            SabberStoneCore.Loader.ChooseOneOptions.Overrides["ONY_018"] = new[] { "ONY_018t", "ONY_018t2" };
             Register(register, 71241, "ONY_018", card =>
                 card.SetPlayRequirements(new Dictionary<PlayReq, int> { [PlayReq.REQ_TARGET_IF_AVAILABLE] = 0 }));
 

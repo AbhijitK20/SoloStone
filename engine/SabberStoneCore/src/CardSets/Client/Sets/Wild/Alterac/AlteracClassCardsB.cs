@@ -123,6 +123,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             // AV_207 Xyrella, the Devout — Hero. Battlecry: Trigger the Deathrattle of every friendly minion that died this game.
             Register(register, 67048, "AV_207", card =>
             {
+                PayloadRules.RegisterDeathTrackingConsumer("AV_207");
                 card.ConsumesHistory = true;
                 card.Tags[GameTag.HERO_POWER] = 67049;
                 card.Power = new Power
@@ -170,6 +171,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
 
             // AV_325 Undying Disciple — Taunt. Deathrattle: Deal damage equal to this minion's Attack to all enemy minions.
             Register(register, 70021, "AV_325", card =>
+            {
+                PayloadRules.DeclareCaptureOnCopy(card);
+                PayloadRules.DeclareModifiedAtkLedger(card);
                 card.Power = new Power
                 {
                     DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
@@ -178,7 +182,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                         if (atk <= 0) return;
                         foreach (var m in EnemyMinions(c)) DamageCharacter((IPlayable)s, m, atk);
                     })
-                });
+                };
+            });
 
             // AV_326 Luminous Geode — After a friendly minion is healed, give it +2 Attack.
             Register(register, 70022, "AV_326", card =>
@@ -826,6 +831,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             Register(register, 70012, "AV_119", card => Spell(card, new AddEnchantmentTask("AV_119e", EntityType.CONTROLLER)));
             Register(register, 70013, "AV_119e", card =>
             {
+                CostRules.DeclareHandMinionDiscountEnchantment(card, 2);
                 card.Tags[GameTag.TAG_ONE_TURN_EFFECT] = 1;
                 card.Power = new Power { Enchant = new Enchant() { IsOneTurnEffect = true }, RetainEnchantmentActor = true };
             });

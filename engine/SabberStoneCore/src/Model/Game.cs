@@ -1486,7 +1486,7 @@ namespace SabberStoneCore.Model
 			CurrentPlayer.BoardZone.ForEach(m =>
 			{
 				if (m.IsFrozen && m.NumAttacksThisTurn == 0 && (!m.IsExhausted && !CardSets.Client.Sets.Isiset.FreezeGate(m) || OldGodRules.HasAbilities(m) && !m.Untouchable)
-					&& (m.AppliedEnchantments == null || !m.AppliedEnchantments.Any(e => e.Card.Id == "AV_128e")))
+					&& !Actions.CombatRules.IsFreezeLocked(m))
 					m.IsFrozen = false;
 			});
 
