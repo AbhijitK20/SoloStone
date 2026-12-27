@@ -131,7 +131,29 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
+            Sets.Wild.LegacyCore2021Cards.Apply(register);
+            Sets.Wild.LegacyCoreDeathKnightCards.Apply(register);
+            Sets.Wild.LegacyGiftsCards.Apply(register);
+            Sets.Wild.LegacyPromoAndReprintCards.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
+        }
+
+        internal static void ApplyMirrors(Dictionary<string, Card> cards)
+        {
+            static void CopyGroup((string MirrorId, int MirrorDbfId, string BaseId)[] mirrors, Dictionary<string, Card> defs)
+            {
+                foreach (var (mirrorId, _, baseId) in mirrors)
+                {
+                    Card mirror = defs[mirrorId];
+                    Card original = defs[baseId];
+                    mirror.UseBehaviourFrom(original);
+                    mirror.ExcludeFromLegacyRandomPools = true;
+                }
+            }
+
+            CopyGroup(Sets.Wild.LegacyCore2021Cards.Mirrors, cards);
+            CopyGroup(Sets.Wild.LegacyCoreDeathKnightCards.Mirrors, cards);
+            CopyGroup(Sets.Wild.LegacyPromoAndReprintCards.Mirrors, cards);
         }
     }
 }

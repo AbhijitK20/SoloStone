@@ -78,6 +78,20 @@ plugin that drive it) adapts work from OpenHS Server, a Hearthstone server proje
 SoloStone contributors adapted the encounter scripts and run data to SoloStone's offline rules engine, run saves
 and encounter handling; the adaptations are licensed like the rest of our own files (see section 1).
 
+The Wild Legacy, rotated Core, and 10th Anniversary Gift card modules under
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/LegacyCoreGifts/ consult and adapt card behaviour from:
+
+  Project:     https://github.com/Renovice/OpenHS-Server
+  Copyright:   Renovice and OpenHS Server contributors
+  Licence:     GNU Affero General Public License version 3 (or later). The licence text is in LICENSE.
+  Taken from:  commit 0907834, specifically
+               Server/src/HsServer.Rules/src/CardSets/HsServer/LegacyCardsGenHs.cs and
+               Server/src/HsServer.Rules/src/CardSets/HsServer/CoreRotationsCardsGenHs.cs.
+
+  Project:     ChronoClash (AGPL-3.0 with additional permission)
+  Taken from:  commit 461a3e62fc, used as cross-reference for Core Priest rework (EX1_197, EX1_198) and
+               Avatar of Hearthstone (WON_145), already ported in SoloStone's CORE modules.
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in

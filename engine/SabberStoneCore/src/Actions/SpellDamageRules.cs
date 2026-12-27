@@ -19,8 +19,12 @@ namespace SabberStoneCore.Actions
         private static bool IsMoargArtificer(Minion minion) =>
             !minion.IsDead && !minion.IsSilenced && minion.Card[DoubleSpellDamageToMinions] != 0;
 
-        public static bool PreventsHealing(ICharacter target) => target is Hero
-            && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false);
+        public static bool PreventsHealing(ICharacter target) =>
+            (target is Hero && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false))
+            || (target.Controller?.Opponent?.BoardZone.AnyInteractable(BlocksEnemyHealing) ?? false);
+
+        private static bool BlocksEnemyHealing(Minion minion) =>
+            !minion.IsDead && !minion.IsSilenced && minion.Card.Id is "RLK_115" or "LEG_RLK_115";
 
         public static int Bonus(IPlayable source) => source is Spell spell
             ? DamageArithmetic.Double(DamageArithmetic.Add(source.Controller.CurrentSpellPower, source[GameTag.SPELLPOWER]), spell.ReceveivesDoubleSpellDamage ? 1 : 0)
