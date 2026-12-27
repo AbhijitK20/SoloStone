@@ -168,6 +168,8 @@ namespace SabberStoneCore.Model.Entities
 						return HasStealth ? 1 : 0;
 					case GameTag.IMMUNE:
 						return IsImmune ? 1 : 0;
+					case GameTag.CANT_ATTACK:
+						return CantAttack ? 1 : 0;
 					case GameTag.TAUNT:
 						return HasTaunt ? 1 : 0;
 					case GameTag.CANT_BE_TARGETED_BY_SPELLS:
