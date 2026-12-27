@@ -163,6 +163,25 @@ namespace SabberStoneCore.Actions
                 aura.Update();
         }
 
+        private static readonly Dictionary<int, Action<Game, Controller, Weapon, Spell, int>> WeaponSpellManaListeners =
+            new Dictionary<int, Action<Game, Controller, Weapon, Spell, int>>();
+
+        public static void RegisterWeaponSpellManaListener(int dbfId, Action<Game, Controller, Weapon, Spell, int> listener) =>
+            WeaponSpellManaListeners[dbfId] = listener ?? throw new ArgumentNullException(nameof(listener));
+
+        internal static void OnSpellPaymentFinished(Controller controller, Spell spell)
+        {
+            if (controller == null || spell == null || WeaponSpellManaListeners.Count == 0) return;
+            if (!(controller.Hero?.Weapon is Weapon weapon) || weapon.ToBeDestroyed) return;
+            if (!WeaponSpellManaListeners.TryGetValue(weapon.Card.AssetId, out var listener)) return;
+            var query = controller.Game.HistoryFacts.Query;
+            var play = query.LatestPlay(spell.Id);
+            if (play == null) return;
+            var payment = query.Payments(query.ThisTurn).LastOrDefault(f => f.RelatedPlayId == play.PlayId);
+            if (payment == null || payment.Mana <= 0) return;
+            listener(controller.Game, controller, weapon, spell, payment.Mana);
+        }
+
         // Read-only boundary probe for fair simulations; includes overlays without enchantment actors.
         public static bool HasTurnExpiry(Game game, int endingTurn)
         {

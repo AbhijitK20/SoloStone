@@ -215,7 +215,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
 
             // Maestra of the Masquerade (SW_050) — You start the game as a different class until you play a Rogue card.
             Reg(register, 64673, "SW_050", card =>
-                StartOfGameRules.Declare(card, MaestraStartOfGame, eligible: c => c.HeroClass == CardClass.ROGUE));
+            {
+                StartOfGameRules.Declare(card, MaestraStartOfGame, eligible: c => c.HeroClass == CardClass.ROGUE);
+                StartOfGameRules.DeclarePreDeal(card, MaestraStartOfGame);
+            });
             Reg(register, 64674, "SW_050e", card =>
             {
                 card.Power = new Power
@@ -295,7 +298,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                 {
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        int n = c.PlayHistory.Count(h => h.SourceId != s.Id && h.SourceCard != null && IsSI7(h.SourceCard));
+                        int currentIdx = -1;
+                        for (int i = c.PlayHistory.Count - 1; i >= 0; i--)
+                            if (c.PlayHistory[i].SourceId == s.Id) { currentIdx = i; break; }
+                        int n = 0;
+                        for (int i = 0; i < c.PlayHistory.Count; i++)
+                            if (i != currentIdx && c.PlayHistory[i].SourceCard != null && IsSI7(c.PlayHistory[i].SourceCard)) n++;
                         if (n > 0) Give(g, s, (IPlayable)s, "SW_411e", n, n);
                     })
                 };
@@ -348,6 +356,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         {
             var c = source.Controller;
             var g = source.Game;
+            source[StartOfGameRules.Pending] = -1;
             if (c.HeroClass != CardClass.ROGUE) return;
             var disguiseHero = Cards.FromId(DisguiseHeroIds[g.Random.Next(DisguiseHeroIds.Length)]);
             var disguisePower = disguiseHero != null ? Cards.GetHeroPower(disguiseHero[GameTag.HERO_POWER]) : null;
@@ -424,7 +433,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
                     {
                         TriggerSource = TriggerSource.FRIENDLY,
-                        Condition = new SelfCondition(p => HasOverload(p.Card)),
+                        Condition = new SelfCondition(PlayedHadOverload),
                         SingleTask = new SummonTask("EX1_tk11", SummonSide.RIGHT)
                     }
                 };
@@ -503,7 +512,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
 
         private static Card[] ChargedCallOffers(Game g, Controller c, IEntity s, TaskStack stack)
         {
-            int playedOverload = c.PlayHistory.Count(h => h.SourceCard != null && HasOverload(h.SourceCard));
+            int playedOverload = c.PlayHistory.Count(h => PlayEntryHadOverload(c, h));
             int targetCost = Math.Min(10, 1 + playedOverload);
             var pool = Cards.RandomPool(g, PoolDestination.Summon, s, c).ClassAndNeutral(c.HeroClass);
             return PickDistinct(g, pool.Where(x => x.Implemented && x.Type == CardType.MINION && x.Cost == targetCost), 3);
@@ -642,7 +651,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                 card.PoweredUpWhen(HandIsFull);
                 card.Power = new Power
                 {
-                    Aura = new AdaptiveCostEffect(p => p.Controller.HandZone.IsFull ? Math.Max(0, p.Card.Cost - 1) : 0)
+                    Aura = new AdaptiveCostEffect(_ => 1, EffectOperator.SET, new SelfCondition(HandIsFull))
                 };
             });
         }

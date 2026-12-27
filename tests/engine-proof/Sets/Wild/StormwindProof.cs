@@ -68,10 +68,11 @@ internal static class StormwindProof
         ProveWarrior();
         ProveNeutrals();
         ProveCloneAndSnapshotRoundTrips();
+        ProveReviewRegressions();
 
         var missing = ExpectedNewCollectibles.Where(id => !Verified.Contains(id)).ToArray();
         Check(missing.Length == 0, "Every new collectible has a runtime proof; missing: " + string.Join(", ", missing));
-        Console.WriteLine($"PASS wild-stormwind: {Verified.Count} new collectibles verified (170/170 set 1578 implemented) + CloneExact & Snapshot round-trips");
+        Console.WriteLine($"PASS wild-stormwind: {Verified.Count} new collectibles verified (170/170 set 1578 implemented) + CloneExact, Snapshot & 16 review regressions");
     }
 
     private static void Mark(string id) => Verified.Add(id);
@@ -1614,6 +1615,292 @@ internal static class StormwindProof
                 PickEntity(loaded.Player1, foe.Id);
             Check(loaded.Player1.Choice == null && loaded.Player2.BoardZone.CountInteractable() == 0,
                 "Loaded Goliath finished remaining rockets, killed 7/7 and exited early with no enemy minions left");
+        }
+    }
+
+    // ================================================================ REVIEW REGRESSIONS (16)
+    private static void ProveReviewRegressions()
+    {
+        // 1. Seek Guidance pending Discover survives SaveSnapshot/LoadSnapshot
+        {
+            var g = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: new[] { "CS2_029", "CS2_182", "CS2_172" });
+            Play(g.Player1, Hand(g.Player1, "SW_433"));
+            Play(g.Player1, Hand(g.Player1, "CS2_172")); // 2-Cost
+            Play(g.Player1, Hand(g.Player1, "CS2_125")); // 3-Cost
+            Play(g.Player1, Hand(g.Player1, "CS2_182")); // 4-Cost -> completes Stage 1, opens Discover from deck
+            Check(g.Player1.Choice != null, "R1: Seek Guidance opened pending Discover");
+            byte[] snap = g.SaveSnapshot();
+            var loaded = Game.LoadSnapshot(snap);
+            Check(loaded.Player1.Choice != null, "R1: Seek Guidance pending Discover preserved in snapshot");
+            int chosenId = loaded.Player1.Choice.Choices[0];
+            PickEntity(loaded.Player1, chosenId);
+            Check(loaded.Player1.Choice == null && loaded.Player1.HandZone.Any(x => x.Id == chosenId),
+                "R1: Loaded Seek Guidance Discover drew exact selected deck entity");
+        }
+
+        // 2. Active Sigil of Alacrity survives SaveSnapshot/LoadSnapshot and triggers at next turn start
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_182", "CS2_182" });
+            var sigil = Hand(g.Player1, "SW_041");
+            Play(g.Player1, sigil);
+            Check(SigilRules.IsActive(sigil), "R2: Sigil of Alacrity active in SecretZone");
+            byte[] snap = g.SaveSnapshot();
+            var loaded = Game.LoadSnapshot(snap);
+            var loadedSigil = loaded.Player1.SecretZone.FirstOrDefault(x => x.Card.Id == "SW_041");
+            Check(loadedSigil != null && SigilRules.IsActive(loadedSigil), "R2: Active Sigil survived snapshot");
+            EndTurn(loaded);
+            EndTurn(loaded);
+            Check(loaded.Player1.HandZone.Any(x => x.Cost == 3) && loadedSigil.Zone == loaded.Player1.GraveyardZone,
+                "R2: Loaded Sigil triggered on turn start, discounted drawn card, and retired");
+        }
+
+        // 3. Defend the Dwarven District does not count one AoE spell across consecutive stages
+        {
+            var g = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            Play(g.Player1, Hand(g.Player1, "SW_322"));
+            Play(g.Player1, Hand(g.Player1, "CS2_029"), g.Player2.Hero); // 1/3
+            Play(g.Player1, Hand(g.Player1, "CS2_029"), g.Player2.Hero); // 2/3
+            Board(g.Player2, "CS2_182");
+            Board(g.Player2, "CS2_182");
+            Play(g.Player1, Hand(g.Player1, "CS2_025")); // Arcane Explosion hits 2 minions -> completes Stage 1 ONLY
+            var stage2 = g.Player1.SecretZone.ModernQuests.FirstOrDefault(q => q.Card.Id == "SW_322t");
+            Check(stage2 != null && stage2.QuestProgress == 0,
+                $"R3: Arcane Explosion completed Stage 1 without leaking into Stage 2 (got {stage2?.QuestProgress})");
+        }
+
+        // 4. Final Showdown resets after end-turn effects (Cornelius Roame 4th draw completes Stage 1; partial draw doesn't leak)
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, p1Deck: Enumerable.Repeat("CS2_182", 15).ToArray());
+            Play(g.Player1, Hand(g.Player1, "SW_039"));
+            Board(g.Player1, "SW_080"); // Cornelius Roame (draws at end of turn)
+            for (int i = 0; i < 3; i++) { Generic.Draw(g.Player1); g.ProcessTasks(); }
+            Check(g.Player1.SecretZone.ModernQuests[0].QuestProgress == 3, "R4a: Stage 1 at 3/4 before end turn");
+            EndTurn(g); // Cornelius end-turn draw = 4th draw -> completes Stage 1 before boundary reset; then P2 turn starts (Cornelius draws 1 for P1)
+            var stage2 = g.Player1.SecretZone.ModernQuests.FirstOrDefault(q => q.Card.Id == "SW_039t");
+            Check(stage2 != null, "R4a: Cornelius end-turn draw completed Final Showdown Stage 1");
+            // Case B: P2 ends turn -> Cornelius draws 1 more at end of P2 turn (progress < 5) -> boundary reset clears it before P1 turn!
+            // First check P1's own turn partial end-turn draw doesn't leak:
+            var g2 = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, p1Deck: Enumerable.Repeat("CS2_182", 15).ToArray());
+            Play(g2.Player1, Hand(g2.Player1, "SW_039"));
+            Board(g2.Player1, "SW_080");
+            Generic.Draw(g2.Player1); g2.ProcessTasks(); // 1/4
+            // End P1 turn: Cornelius end-turn draw makes 2/4, then boundary resets to 0!
+            // Note P2 start-of-turn Cornelius draw advances P1's quest to 1/4 ON P2's turn (before P2 ends turn).
+            // So verify without Cornelius on P2 start, using a P1-only end-of-turn draw (Mana Tide Totem EX1_575):
+            var g3 = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, p1Deck: Enumerable.Repeat("CS2_182", 15).ToArray());
+            Play(g3.Player1, Hand(g3.Player1, "SW_039"));
+            Board(g3.Player1, "EX1_575"); // Mana Tide Totem (draws at end of your turn)
+            Generic.Draw(g3.Player1); g3.ProcessTasks(); // 1/4
+            EndTurn(g3); // Mana Tide draws 2nd card, then shared turn boundary resets SW_039 back to 0!
+            Check(g3.Player1.SecretZone.ModernQuests[0].QuestProgress == 0,
+                $"R4b: End-turn draw did not leak into next turn (got {g3.Player1.SecretZone.ModernQuests[0].QuestProgress})");
+        }
+
+        // 5. Maestra disguises Hero and Hero Power during mulligan with SkipMulligan = false
+        {
+            var d1 = new[] { "SW_050", "CS2_182", "CS2_182", "CS2_182", "CS2_182", "CS2_182", "CS2_182", "CS2_182" }
+                .Select(Cards.FromId).ToList();
+            var d2 = Enumerable.Repeat("CS2_182", 8).Select(Cards.FromId).ToList();
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.ROGUE,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                Shuffle = false,
+                SkipMulligan = false,
+                History = true,
+                FormatType = FormatType.FT_WILD,
+                RandomSeed = 1337,
+                Player1Deck = d1,
+                Player2Deck = d2,
+            });
+            g.StartGame();
+            Check(g.Step == Step.BEGIN_MULLIGAN, $"R5: Game is in mulligan (got {g.Step})");
+            Check(g.Player1.HeroClass != CardClass.ROGUE && g.Player1.Hero.HeroPower.Card.Class != CardClass.ROGUE,
+                $"R5: Maestra disguised Hero ({g.Player1.HeroClass}) and Hero Power ({g.Player1.Hero.HeroPower.Card.Id}) during mulligan");
+            Check(g.Process(ChooseTask.Mulligan(g.Player1, new List<int>())), "R5: P1 mulligan");
+            Check(g.Process(ChooseTask.Mulligan(g.Player2, new List<int>())), "R5: P2 mulligan");
+            Check(g.Player1.HeroClass != CardClass.ROGUE, "R5: Still disguised after mulligan");
+            Play(g.Player1, Hand(g.Player1, "CS2_072"), Board(g.Player2, "CS2_182")); // Backstab
+            Check(g.Player1.HeroClass == CardClass.ROGUE, "R5: Revealed back to Rogue after Rogue card");
+        }
+
+        // 6. Rush granted by Doggie Biscuit / First Blade of Wrynn / Varian uses Game.RushMinions and clears next turn
+        {
+            // Doggie Biscuit (DED_009)
+            var g = NewGame(CardClass.HUNTER, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_182", "CS2_182" });
+            var yeti = Hand(g.Player1, "CS2_182");
+            Play(g.Player1, yeti);
+            var biscuit = Hand(g.Player1, "DED_009");
+            Check(g.Process(TradeCardTask.Any(g.Player1, biscuit)), "R6: Traded Doggie Biscuit");
+            Check(((Minion)yeti).IsRush && g.RushMinions.Contains(yeti.Id), "R6: Doggie Biscuit registered RushMinions");
+            EndTurn(g); EndTurn(g);
+            Check(!((Minion)yeti).AttackableByRush && g.Process(MinionAttackTask.Any(g.Player1, (Minion)yeti, g.Player2.Hero)),
+                "R6: Doggie Biscuit minion can attack enemy hero on following turn");
+
+            // First Blade of Wrynn (SW_305)
+            var g2 = NewGame(CardClass.PALADIN, CardClass.MAGE);
+            var blade = Hand(g2.Player1, "SW_305");
+            Generic.AddEnchantmentBlock(g2, Cards.FromId("SW_048e"), blade, blade); // 4/6
+            Play(g2.Player1, blade);
+            Check(((Minion)blade).IsRush && g2.RushMinions.Contains(blade.Id), "R6: First Blade registered RushMinions");
+            EndTurn(g2); EndTurn(g2);
+            Check(!((Minion)blade).AttackableByRush && g2.Process(MinionAttackTask.Any(g2.Player1, (Minion)blade, g2.Player2.Hero)),
+                "R6: First Blade can attack enemy hero next turn");
+
+            // Varian (SW_081)
+            var g3 = NewGame(CardClass.PALADIN, CardClass.MAGE, p1Deck: new[] { "SW_055", "CS2_182", "CS2_182" });
+            var varian = Hand(g3.Player1, "SW_081");
+            Play(g3.Player1, varian);
+            Check(((Minion)varian).IsRush && g3.RushMinions.Contains(varian.Id), "R6: Varian registered RushMinions");
+            EndTurn(g3); EndTurn(g3);
+            Check(!((Minion)varian).AttackableByRush && g3.Process(MinionAttackTask.Any(g3.Player1, (Minion)varian, g3.Player2.Hero)),
+                "R6: Varian can attack enemy hero next turn");
+        }
+
+        // 7. Jaxon deduplicates reprints by Card.Identity and draws the exact selected entity
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.MAGE, p1Deck: new[] { "CS2_029", "CORE_CS2_029", "CS2_182" });
+            Board(g.Player1, "SW_045");
+            var tradeable = Hand(g.Player1, "DED_004");
+            Check(g.Process(TradeCardTask.Any(g.Player1, tradeable)), "R7: Jaxon opened Discover");
+            var choices = g.Player1.Choice.Choices;
+            var identities = choices.Select(id => g.IdEntityDic[id].Card.Identity).ToList();
+            Check(identities.Distinct().Count() == identities.Count && choices.Count == 2,
+                $"R7: Jaxon deduplicated Fireball reprints (choices={choices.Count}, distinct={identities.Distinct().Count()})");
+            int fireballChoiceId = choices.First(id => g.IdEntityDic[id].Card.Identity == Cards.FromId("CS2_029").Identity);
+            PickEntity(g.Player1, fireballChoiceId);
+            Check(g.Player1.HandZone.Any(x => x.Id == fireballChoiceId),
+                "R7: Jaxon drew exact offered Fireball printing entity");
+        }
+
+        // 8. Rise to the Occasion deduplicates reprints by Card.Identity
+        {
+            var g = NewGame(CardClass.PALADIN, CardClass.MAGE);
+            Play(g.Player1, Hand(g.Player1, "SW_313"));
+            Play(g.Player1, Hand(g.Player1, "CS2_189"), g.Player2.Hero);
+            Check(g.Player1.SecretZone.ModernQuests[0].QuestProgress == 1, "R8: First Elven Archer advanced to 1/3");
+            Play(g.Player1, Hand(g.Player1, "CORE_CS2_189"), g.Player2.Hero);
+            Check(g.Player1.SecretZone.ModernQuests[0].QuestProgress == 1, "R8: Core Elven Archer reprint did not double-advance");
+        }
+
+        // 9. Lightborn Cariel buffs alternate Silver Hand Recruit printings (CS2_101t2)
+        {
+            var g = NewGame(CardClass.PALADIN, CardClass.MAGE);
+            Play(g.Player1, Hand(g.Player1, "SW_313t4"));
+            var altRecruit = Board(g.Player1, "CS2_101t2");
+            Check(altRecruit.AttackDamage == 3 && altRecruit.BaseHealth == 3,
+                $"R9: Lightborn Cariel buffed CS2_101t2 to 3/3 (got {altRecruit.AttackDamage}/{altRecruit.BaseHealth})");
+        }
+
+        // 10. Runic Carvings non-Overload branch does NOT advance Command the Elements; Overload branch DOES
+        {
+            var g = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+            Play(g.Player1, Hand(g.Player1, "SW_031"));
+            Board(g.Player1, "SW_026");
+            Play(g.Player1, Hand(g.Player1, "SCH_612"), chooseOne: 1); // Non-Overload branch (SCH_612a)
+            Check(g.Player1.SecretZone.ModernQuests[0].QuestProgress == 0
+                && !g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "EX1_tk11"),
+                "R10: Runic Carvings non-Overload branch did not advance SW_031 or trigger SW_026");
+            foreach (var m in g.Player1.BoardZone.Interactable.Where(m => m.Card.Id != "SW_026").ToList()) m.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            Play(g.Player1, Hand(g.Player1, "SCH_612"), chooseOne: 2); // Overload branch (SCH_612b)
+            Check(g.Player1.SecretZone.ModernQuests[0].QuestProgress == 1
+                && g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "EX1_tk11"),
+                "R10: Runic Carvings Overload branch advanced SW_031 and triggered SW_026");
+        }
+
+        // 11. Celestial Ink Set uses committed ManaSpentFact.Mana (Health-paid ignored, Counterspell still advances)
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.MAGE);
+            Play(g.Player1, Hand(g.Player1, "SW_001"));
+            var discountedTarget = Hand(g.Player1, "CS2_032"); // Flamestrike (7)
+            // Health-paid Flamestrike via Bloodbloom (UNG_832, 4 mana -> progress 4; then Flamestrike paid with Health -> 0 mana!)
+            Play(g.Player1, Hand(g.Player1, "UNG_832")); // 4 mana
+            int progAfterBloom = g.Player1.Hero.Weapon[GameTag.TAG_SCRIPT_DATA_NUM_1];
+            Play(g.Player1, Hand(g.Player1, "CS2_032")); // Paid with Health -> 0 Mana!
+            Check(g.Player1.Hero.Weapon[GameTag.TAG_SCRIPT_DATA_NUM_1] == progAfterBloom && g.Player1.Hero.Weapon.Durability == 2,
+                "R11a: Health-paid spell did not advance Celestial Ink Set");
+            // Counterspelled Flamestrike (7 Mana paid -> countered, STILL advances!)
+            EndTurn(g);
+            Play(g.Player2, Hand(g.Player2, "EX1_287")); // Counterspell
+            EndTurn(g);
+            Play(g.Player1, Hand(g.Player1, "CS2_032")); // 7 Mana spent, Counterspelled!
+            Check(g.Player1.Hero.Weapon.Durability == 1 && discountedTarget.Cost == 2,
+                $"R11b: Counterspelled Mana-paid spell still advanced Celestial Ink Set (dur={g.Player1.Hero.Weapon.Durability}, cost={discountedTarget.Cost})");
+        }
+
+        // 12. Anetheron & Need for Greed use conditional SET (never go below 1 / 3 from prior discounts)
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+            var anetheron = Hand(g.Player1, "SW_092");
+            Generic.AddEnchantmentBlock(g, Cards.FromId("SW_003e"), anetheron, anetheron); // -1 from Mithril Rod
+            while (!g.Player1.HandZone.IsFull) Hand(g.Player1, "CS2_182");
+            g.AuraUpdate();
+            Check(anetheron.Cost == 1, $"R12a: Anetheron stays 1 with full hand even after Mithril Rod (got {anetheron.Cost})");
+
+            var g2 = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE, p1Deck: new[] { "DED_506" });
+            Play(g2.Player1, Hand(g2.Player1, "SW_039t3_t")); // Kurtrus (-2 on drawn cards)
+            var greed = Generic.Draw(g2.Player1);
+            g2.ProcessTasks();
+            g2.AuraUpdate();
+            Check(greed.Cost == 3, $"R12b: Need for Greed stays 3 when drawn this turn even after Kurtrus (got {greed.Cost})");
+        }
+
+        // 13. Sunwing Squawker skips countered friendly-minion spells
+        {
+            var g = NewGame(CardClass.PALADIN, CardClass.MAGE);
+            var target = Board(g.Player1, "CS2_182");
+            Play(g.Player1, Hand(g.Player1, "CS2_092"), target); // Blessing of Kings (+4/+4, Completed)
+            EndTurn(g);
+            Play(g.Player2, Hand(g.Player2, "EX1_287")); // Counterspell
+            EndTurn(g);
+            Play(g.Player1, Hand(g.Player1, "CS2_087"), target); // Blessing of Might (+3 Atk, Countered!)
+            var squawker = Hand(g.Player1, "DED_501"); // 3/4
+            Play(g.Player1, squawker);
+            Check(((Minion)squawker).AttackDamage == 7 && ((Minion)squawker).BaseHealth == 8,
+                $"R13: Sunwing Squawker repeated Blessing of Kings (+4/+4), skipping countered Blessing of Might (got {((Minion)squawker).AttackDamage}/{((Minion)squawker).BaseHealth})");
+        }
+
+        // 14. SI:7 Informant counts its own earlier play after Shadowstep + replay
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.MAGE);
+            var inf = Hand(g.Player1, "SW_411"); // 3/3
+            Play(g.Player1, inf);
+            Check(((Minion)inf).AttackDamage == 3, "R14: First SI:7 Informant play is 3/3");
+            Play(g.Player1, Hand(g.Player1, "EX1_144"), (Minion)inf); // Shadowstep
+            Play(g.Player1, inf); // Replayed same entity
+            Check(((Minion)inf).AttackDamage == 4 && ((Minion)inf).BaseHealth == 4,
+                $"R14: Replayed SI:7 Informant counted its prior play -> 4/4 (got {((Minion)inf).AttackDamage}/{((Minion)inf).BaseHealth})");
+        }
+
+        // 15. Tamsin's Dreadsteed delayed trigger is consumed even when board is full
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+            var steed = Board(g.Player1, "SW_087t");
+            steed.Destroy(); g.DeathProcessingAndAuraUpdate();
+            for (int i = 0; i < 7; i++) Board(g.Player1, "CS2_182");
+            EndTurn(g); // Board full -> cannot summon, trigger MUST be consumed
+            foreach (var m in g.Player1.BoardZone.Interactable.ToList()) m.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            EndTurn(g); // Must NOT retry on later turn
+            Check(!g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "SW_087t"),
+                "R15: Tamsin's Dreadsteed did not retry on a later turn after full-board end turn");
+        }
+
+        // 16. Stockades Prisoner counts committed countered plays
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.MAGE);
+            var prisoner = Hand(g.Player1, "SW_077");
+            Play(g.Player1, prisoner);
+            EndTurn(g);
+            Play(g.Player2, Hand(g.Player2, "EX1_287")); // Counterspell
+            EndTurn(g);
+            Play(g.Player1, Hand(g.Player1, "GAME_005")); // Countered Coin (still a committed play!)
+            Play(g.Player1, Hand(g.Player1, "GAME_005")); // 2nd play
+            Play(g.Player1, Hand(g.Player1, "GAME_005")); // 3rd play -> awakens!
+            Check(!((Minion)prisoner).IsDormant, "R16: Stockades Prisoner awakened including Counterspelled play");
         }
     }
 }

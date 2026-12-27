@@ -131,7 +131,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             Trigger PlayOverload() => new Trigger(TriggerType.AFTER_PLAY_CARD)
             {
                 TriggerSource = TriggerSource.FRIENDLY,
-                Condition = new SelfCondition(p => HasOverload(p.Card)),
+                Condition = new SelfCondition(PlayedHadOverload),
                 SingleTask = new CustomTask((g, c, s, t, stack) => QuestRules.Advance((Spell)s))
             };
 
@@ -153,21 +153,18 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         // ---------------------------------------------------------------- Demon Hunter: Final Showdown (SW_039)
         private static void RegisterDemonHunterQuestline(Action<int, string, Action<Card>> register)
         {
-            Trigger DrawsThisTurn() => new MultiTrigger(
-                new Trigger(TriggerType.DRAW)
-                {
-                    TriggerSource = TriggerSource.FRIENDLY,
-                    SingleTask = new CustomTask(FinalShowdownOnDraw)
-                },
-                new Trigger(TriggerType.TURN_END)
-                {
-                    EitherTurn = true,
-                    SingleTask = new CustomTask(FinalShowdownResetTurn)
-                });
+            Trigger DrawsThisTurn() => new Trigger(TriggerType.DRAW)
+            {
+                TriggerSource = TriggerSource.FRIENDLY,
+                SingleTask = new CustomTask(FinalShowdownOnDraw)
+            };
 
             RegisterStage(register, 64375, "SW_039", DrawsThisTurn(), FinalShowdownDiscountDrawn);
             RegisterStage(register, 64376, "SW_039t", DrawsThisTurn(), FinalShowdownDiscountDrawn);
             RegisterStage(register, 65243, "SW_039t3", DrawsThisTurn());
+            QuestRules.RegisterTurnEndReset(64375, FinalShowdownResetTurn);
+            QuestRules.RegisterTurnEndReset(64376, FinalShowdownResetTurn);
+            QuestRules.RegisterTurnEndReset(65243, FinalShowdownResetTurn);
 
             RegEnchant(register, 65244, "SW_039te", Effects.ReduceCost(1));   // Fast Moves
             RegEnchant(register, 67557, "SW_039t3_te", Effects.ReduceCost(2)); // Ludicrous Speed
@@ -200,9 +197,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             QuestRules.Advance(stage, 1);
         }
 
-        private static void FinalShowdownResetTurn(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
+        private static void FinalShowdownResetTurn(Spell stage)
         {
-            if (!(s is Spell stage) || stage.QuestProgress == 0) return;
+            if (stage == null || stage.QuestProgress == 0) return;
             stage.QuestProgress = 0;
             for (int i = 0; i < 5; i++)
                 stage.NativeTags.Remove((GameTag)((int)TrackSlot0 + i));
@@ -413,7 +410,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                 {
                     Aura = new Aura(AuraType.BOARD, "SW_313t4ee")
                     {
-                        Condition = new SelfCondition(p => p.Card.Id == "CS2_101t")
+                        Condition = SelfCondition.IsSilverHandRecruit
                     }
                 };
             });
@@ -426,15 +423,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             IPlayable played = t ?? g.CurrentEventData?.EventSource as IPlayable;
             if (played == null || played.Id == stage.Id) return;
             if (PlayedCostOf(g, played) != 1) return;
-            int dbf = played.Card.AssetId;
+            int identity = played.Card.Identity;
             for (int i = 0; i < 3; i++)
             {
                 var tag = (GameTag)((int)TrackSlot0 + i);
                 int existing = stage[tag];
-                if (existing == dbf) return;
+                if (existing == identity) return;
                 if (existing == 0)
                 {
-                    stage[tag] = dbf;
+                    stage[tag] = identity;
                     QuestRules.Advance(stage, 1);
                     return;
                 }
@@ -448,8 +445,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             {
                 if (!(listener is Spell stage) || fact.Amount <= 0) return null;
                 if (!(stage.Game.CurrentEventData?.EventSource is Spell src)) return null;
-                if (stage[LastSpellId] == src.Id) return null;
-                stage[LastSpellId] = src.Id;
+                var lastDamage = stage.Game.HistoryFacts.Query.Damage().LastOrDefault();
+                int castKey = lastDamage != null && lastDamage.CastId > 0 ? (int)lastDamage.CastId : src.Id;
+                if (stage.Controller[LastSpellId] == castKey) return null;
+                stage.Controller[LastSpellId] = castKey;
                 return new CustomTask((g, c, s, t, stack) => QuestRules.Advance((Spell)s, 1));
             }
 
@@ -525,23 +524,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         }
 
         // ---------------------------------------------------------------- Priest: Seek Guidance (SW_433)
-        private static readonly ISimpleTask DrawChosenDeckCard = new CustomTask(DrawChosenFromDeck);
-
-        private static void DrawChosenFromDeck(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
-        {
-            if (t == null) return;
-            var match = c.DeckZone.FirstOrDefault(p => p.Card.IsSameCardAs(t.Card));
-            if (match != null) Generic.Draw(c, match);
-        }
-
         private static void DiscoverFromYourDeck(Spell spell)
         {
-            var g = spell.Game;
-            var c = spell.Controller;
-            var offers = PickDistinct(g, c.DeckZone.Select(p => p.Card), 3);
-            if (offers.Length == 0) return;
-            if (Generic.CreateChoiceCards(c, spell, null, ChoiceType.GENERAL, ChoiceAction.STACK, offers, DrawChosenDeckCard))
-                g.Facts.MarkDiscover(c.Choice);
+            SabberStoneCore.CardSets.Client.Core2026.Tracking.DiscoverFromDeck.Process(spell.Game, spell.Controller, spell, null);
+            if (spell.Controller.Choice != null)
+                spell.Game.Facts.MarkDiscover(spell.Controller.Choice);
         }
 
         private static void RegisterPriestQuestline(Action<int, string, Action<Card>> register)

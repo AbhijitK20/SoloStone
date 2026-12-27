@@ -382,9 +382,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     Trigger = new Trigger(TriggerType.AFTER_PLAY_CARD)
                     {
                         TriggerSource = TriggerSource.FRIENDLY,
+                        DormantHelperAfterCounteredPlay = true,
                         SingleTask = new CustomTask((g, c, s, t, stack) =>
                         {
-                            if (!(s is Enchantment e) || !(e.Target is Minion prisoner)) return;
+                            if (!(s is Enchantment e) || !(e.Target is Minion prisoner)
+                                || prisoner.Zone != c.BoardZone || !prisoner.IsDormant || prisoner.IsSilenced
+                                || t?.Id == prisoner.Id) return;
                             int rem = e[GameTag.TAG_SCRIPT_DATA_NUM_1];
                             if (rem <= 0) rem = 3;
                             rem--;
@@ -467,12 +470,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                             if (DrawMatching(g, c, p => p is Minion && p.Card[kw] > 0) != null
                                 && s is Minion me && me.Zone == c.BoardZone)
                             {
-                                me[kw] = 1;
-                                if (kw == GameTag.RUSH)
-                                {
-                                    me.IsExhausted = false;
-                                    me.AttackableByRush = true;
-                                }
+                                if (kw == GameTag.RUSH) me.IsRush = true;
+                                else if (kw == GameTag.TAUNT) me.HasTaunt = true;
+                                else if (kw == GameTag.DIVINE_SHIELD) me.HasDivineShield = true;
                             }
                         }
                     })

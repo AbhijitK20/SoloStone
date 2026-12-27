@@ -22,6 +22,8 @@ namespace SabberStoneCore.Actions
             new Dictionary<int, Action<IPlayable, int>>();
         private static readonly Dictionary<int, Action<Spell, int>> HeroDamageListeners =
             new Dictionary<int, Action<Spell, int>>();
+        private static readonly Dictionary<int, Action<Spell>> TurnEndResets =
+            new Dictionary<int, Action<Spell>>();
 
         public static void RegisterDamageListener(int dbfId, Func<IPlayable, DamageResolvedFact, ISimpleTask> recipe) =>
             DamageListeners.Add(dbfId, recipe);
@@ -31,6 +33,18 @@ namespace SabberStoneCore.Actions
 
         public static void RegisterHeroDamageListener(int dbfId, Action<Spell, int> listener) =>
             HeroDamageListeners[dbfId] = listener ?? throw new ArgumentNullException(nameof(listener));
+
+        public static void RegisterTurnEndReset(int dbfId, Action<Spell> reset) =>
+            TurnEndResets[dbfId] = reset ?? throw new ArgumentNullException(nameof(reset));
+
+        internal static void OnTurnEndAfterEffects(Game game)
+        {
+            if (game == null || TurnEndResets.Count == 0) return;
+            foreach (var controller in new[] { game.Player1, game.Player2 })
+                foreach (var quest in controller.SecretZone.ModernQuests.ToArray())
+                    if (TurnEndResets.TryGetValue(quest.Card.AssetId, out var reset))
+                        reset(quest);
+        }
 
         internal static void NotifyHeroAttackGained(Hero hero, int amount)
         {

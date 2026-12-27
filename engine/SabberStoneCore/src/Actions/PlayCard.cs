@@ -760,6 +760,7 @@ namespace SabberStoneCore.Actions
 				}
 
                 spell.NativeTags.Remove(FriendlyMinionSpellTarget);
+                CostRules.OnSpellPaymentFinished(c, spell);
 				c.NumSpellsPlayedThisGame++;
 				if (spell.IsSecret)
 					c.NumSecretsPlayedThisGame++;

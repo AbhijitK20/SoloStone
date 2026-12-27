@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SabberStoneCore.Actions;
 using SabberStoneCore.Auras;
+using SabberStoneCore.Conditions;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
@@ -36,12 +37,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     var board = c.BoardZone.Interactable.Where(m => !m.IsDead && !m.ToBeDestroyed).ToList();
                     if (board.Count == 0) return;
                     var pick = board[g.Random.Next(board.Count)];
-                    pick[GameTag.RUSH] = 1;
-                    if (pick.Zone == c.BoardZone && pick.NumAttacksThisTurn == 0 && !pick.IsFrozen)
-                    {
-                        pick.IsExhausted = false;
-                        pick.AttackableByRush = true;
-                    }
+                    pick.IsRush = true;
                 });
             });
             RegEnchant(register, 66653, "DED_009e", Effects.Attack_N(2), Effects.Health_N(3));
@@ -79,7 +75,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     {
                         for (int i = 0; i < 3; i++) Generic.Draw(c);
                     }),
-                    Aura = new AdaptiveCostEffect(p => WasDrawnThisTurn(p) ? Math.Max(0, p.Card.Cost - 3) : 0)
+                    Aura = new AdaptiveCostEffect(_ => 3, EffectOperator.SET, new SelfCondition(WasDrawnThisTurn))
                 };
             });
 
@@ -262,7 +258,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     Trigger = new Trigger(TriggerType.TURN_END)
                     {
                         EitherTurn = true,
-                        SingleTask = ComplexTask.Create(new SummonTask("SW_087t"), RemoveEnchantmentTask.Task)
+                        SingleTask = new CustomTask(TamsinDreadsteedEndTurn)
                     }
                 };
             });
@@ -289,6 +285,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             MountEnchant(64967, "SW_458e", "SW_458t", Effects.Attack_N(2), Effects.Health_N(2),
                 new Effect(GameTag.IMMUNE_WHILE_ATTACKING, EffectOperator.SET, 1));
             Reg(register, 64966, "SW_458t");
+        }
+
+        private static void TamsinDreadsteedEndTurn(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
+        {
+            if (s is Enchantment e) e.Remove();
+            if (!c.BoardZone.IsFull) Summon(g, c, Cards.FromId("SW_087t"), s);
         }
 
         private static bool WasDrawnThisTurn(IPlayable p)

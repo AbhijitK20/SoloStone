@@ -1409,6 +1409,7 @@ namespace SabberStoneCore.Model
 			DeathProcessingAndAuraUpdate();
             Actions.CardStateBoundary.ControllerEnd(CurrentPlayer);
             Actions.AuraSpellRules.ExpireEnd(this);
+            Actions.QuestRules.OnTurnEndAfterEffects(this);
 
 			if (History)
 				PowerHistory.Add(PowerHistoryBuilder.BlockEnd());

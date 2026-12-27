@@ -82,7 +82,32 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
         internal static bool IsPirate(Card card) => card != null && card.IsRace(Race.PIRATE);
         internal static bool IsPirate(IPlayable p) => p != null && IsPirate(p.Card);
         internal static bool IsSI7(Card card) => card?.Name != null && card.Name.IndexOf("SI:7", StringComparison.Ordinal) >= 0;
-        internal static bool HasOverload(Card card) => card != null && (card.HasOverload || card[GameTag.OVERLOAD] > 0);
+        internal static bool HasOverload(Card card) => card != null && card.HasOverload;
+        internal static bool PlayedHadOverload(IPlayable played)
+        {
+            if (played?.Card == null) return false;
+            if (played.Card.HasOverload) return true;
+            if (!played.ChooseOne || played.ChooseOnePlayables == null) return false;
+            var c = played.Controller;
+            if (Generic.UsesChooseBoth(played, c))
+                return played.ChooseOnePlayables.Any(b => b != null && b.Card.HasOverload);
+            int subOption = 0;
+            for (int i = c.PlayHistory.Count - 1; i >= 0; i--)
+                if (c.PlayHistory[i].SourceId == played.Id) { subOption = c.PlayHistory[i].SubOption; break; }
+            return subOption > 0 && subOption <= played.ChooseOnePlayables.Length
+                && played.ChooseOnePlayables[subOption - 1]?.Card.HasOverload == true;
+        }
+        internal static bool PlayEntryHadOverload(Controller c, PlayHistoryEntry entry)
+        {
+            if (entry.SourceCard == null) return false;
+            if (entry.SourceCard.HasOverload) return true;
+            if (!entry.SourceCard.ChooseOne) return false;
+            var branches = Loader.ChooseOneOptions.Resolve(entry.SourceCard);
+            if (branches == null || branches.Length == 0) return false;
+            if (entry.SubOption > 0 && entry.SubOption <= branches.Length)
+                return branches[entry.SubOption - 1]?.HasOverload == true;
+            return entry.SubOption <= 0 && branches.Any(b => b != null && b.HasOverload);
+        }
         internal static bool IsDeathrattleMinion(Card card) => card != null && card.Type == CardType.MINION && card[GameTag.DEATHRATTLE] > 0;
         internal static bool IsBattlecryMinion(Card card) => card != null && card.Type == CardType.MINION && card[GameTag.BATTLECRY] > 0;
 

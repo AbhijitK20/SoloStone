@@ -99,19 +99,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             {
                 card.Power = new Power
                 {
-                    PowerTask = new CustomTask((g, c, s, t, stack) =>
+                    Trigger = new Trigger(TriggerType.TURN_START)
                     {
-                        new Trigger(TriggerType.TURN_START)
-                        {
-                            RemoveAfterTriggered = true,
-                            SingleTask = new CustomTask((g2, c2, s2, t2, st2) =>
-                            {
-                                var drawn = Generic.Draw(c2);
-                                if (drawn != null && drawn.Zone == c2.HandZone)
-                                    Give(g2, s2, drawn, "SW_041e2");
-                            })
-                        }.Activate((IPlayable)s, asAncillary: ((IPlayable)s).ActivatedTrigger != null);
-                    })
+                        RemoveAfterTriggered = true,
+                        SingleTask = new CustomTask(SigilOfAlacrityTrigger)
+                    }
                 };
             });
             RegEnchant(register, 71167, "SW_041e2", Effects.ReduceCost(1));
@@ -564,29 +556,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             // Celestial Ink Set (SW_001) — After you spend 5 Mana on spells, reduce the Cost of a spell in your hand by (5). Lose 1 Durability.
             Reg(register, 63673, "SW_001", card =>
             {
-                card.Power = new Power
-                {
-                    Trigger = new Trigger(TriggerType.AFTER_CAST)
-                    {
-                        TriggerSource = TriggerSource.FRIENDLY,
-                        SingleTask = new CustomTask((g, c, s, t, stack) =>
-                        {
-                            IPlayable cast = t ?? g.CurrentEventData?.EventSource as IPlayable;
-                            if (cast == null) return;
-                            int spent = PlayedCostOf(g, cast);
-                            if (spent <= 0) return;
-                            int progress = s[GameTag.TAG_SCRIPT_DATA_NUM_1] + spent;
-                            if (progress < 5)
-                            {
-                                s[GameTag.TAG_SCRIPT_DATA_NUM_1] = progress;
-                                return;
-                            }
-                            s[GameTag.TAG_SCRIPT_DATA_NUM_1] = progress - 5;
-                            BuffRandomInHand(g, c, s, p => p is Spell, "SW_001e2");
-                            LoseDurability(s);
-                        })
-                    }
-                };
+                card.ConsumesHistory = true;
+                CostRules.RegisterWeaponSpellManaListener(63673, CelestialInkSetOnSpellMana);
             });
             RegEnchant(register, 63674, "SW_001e", Effects.ReduceCost(5));
             RegEnchant(register, 63675, "SW_001e2", Effects.ReduceCost(5));
@@ -755,17 +726,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             // Sunwing Squawker (DED_501) — Battlecry: Repeat the last spell you've cast on a friendly minion on this.
             Reg(register, 65590, "DED_501", card =>
             {
+                card.ConsumesHistory = true;
                 card.Power = new Power
                 {
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
                     {
                         if (!(s is Minion me) || me.Zone != c.BoardZone) return;
-                        var last = c.PlayHistory.LastOrDefault(h =>
-                            h.SourceCard?.Type == CardType.SPELL
-                            && h.TargetCard?.Type == CardType.MINION
-                            && h.TargetController == c.PlayerId);
-                        if (last.SourceCard != null)
-                            CastAutoSpell(g, c, s, last.SourceCard, forcedTarget: me);
+                        Card chosenSpell = LastCompletedFriendlyMinionSpell(g, c);
+                        if (chosenSpell != null)
+                            CastAutoSpell(g, c, s, chosenSpell, forcedTarget: me);
                     })
                 };
             });
@@ -839,11 +808,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
                     {
                         if (s is Minion m && m.AttackDamage >= 4)
-                        {
-                            m[GameTag.RUSH] = 1;
-                            m.IsExhausted = false;
-                            m.AttackableByRush = true;
-                        }
+                            m.IsRush = true;
                     })
                 };
             });
@@ -882,6 +847,55 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                     })
                 };
             });
+        }
+
+        private static void SigilOfAlacrityTrigger(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
+        {
+            var drawn = Generic.Draw(c);
+            if (drawn != null && drawn.Zone == c.HandZone)
+                Give(g, s, drawn, "SW_041e2");
+        }
+
+        private static void CelestialInkSetOnSpellMana(Game g, Controller c, Weapon weapon, Spell spell, int manaSpent)
+        {
+            if (manaSpent <= 0 || weapon == null || weapon.ToBeDestroyed) return;
+            int progress = weapon[GameTag.TAG_SCRIPT_DATA_NUM_1] + manaSpent;
+            if (progress < 5)
+            {
+                weapon[GameTag.TAG_SCRIPT_DATA_NUM_1] = progress;
+                return;
+            }
+            weapon[GameTag.TAG_SCRIPT_DATA_NUM_1] = progress - 5;
+            BuffRandomInHand(g, c, weapon, p => p is Spell, "SW_001e2");
+            LoseDurability(weapon);
+        }
+
+        private static Card LastCompletedFriendlyMinionSpell(Game g, Controller c)
+        {
+            var playerCastsByEntity = new Dictionary<int, List<SpellCastFact>>();
+            foreach (var cast in g.HistoryFacts.Query.Casts())
+            {
+                if (cast.ControllerId != c.Id || cast.CasterKind != HistoryCastKind.Player
+                    || cast.Outcome == HistoryCastOutcome.Started) continue;
+                if (!playerCastsByEntity.TryGetValue(cast.EntityId, out var list))
+                    playerCastsByEntity[cast.EntityId] = list = new List<SpellCastFact>();
+                list.Add(cast);
+            }
+
+            var seenCount = new Dictionary<int, int>();
+            Card last = null;
+            for (int i = 0; i < c.PlayHistory.Count; i++)
+            {
+                var h = c.PlayHistory[i];
+                if (h.SourceCard?.Type != CardType.SPELL || h.SourceController != c.PlayerId) continue;
+                seenCount.TryGetValue(h.SourceId, out int occ);
+                seenCount[h.SourceId] = occ + 1;
+                if (!playerCastsByEntity.TryGetValue(h.SourceId, out var casts) || occ >= casts.Count) continue;
+                if (casts[occ].Outcome != HistoryCastOutcome.Completed) continue;
+                if (h.TargetCard?.Type == CardType.MINION && h.TargetController == c.PlayerId)
+                    last = h.SourceCard;
+            }
+            return last;
         }
 
         private static bool FirstBladeReady(IPlayable p) => p is Minion m && m.AttackDamage >= 4;

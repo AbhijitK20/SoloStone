@@ -47,14 +47,8 @@ namespace SabberStoneCore.Actions
         private static void DrawChosenFromDeck(Game game, Controller controller, IEntity source, IPlayable target, TaskStack stack)
         {
             IPlayable traded = stack?.Playables?.FirstOrDefault();
-            if (target != null)
-            {
-                IPlayable match = controller.DeckZone.FirstOrDefault(p =>
-                    (traded == null || p.Id != traded.Id) && p.Card.IsSameCardAs(target.Card))
-                    ?? controller.DeckZone.FirstOrDefault(p => p.Card.IsSameCardAs(target.Card));
-                if (match != null)
-                    Generic.Draw(controller, match);
-            }
+            if (target != null && target.Zone == controller.DeckZone)
+                Generic.Draw(controller, target);
             OnTradedAfterDraw(game, controller, traded);
             game.DeathProcessingAndAuraUpdate();
         }
@@ -66,28 +60,24 @@ namespace SabberStoneCore.Actions
                 !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && TradeDiscoverMinions.Contains(m.Card.AssetId));
             if (jaxon == null) return false;
 
-            var distinct = new List<Card>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var card in controller.DeckZone)
-            {
-                if (card.Id == source.Id) continue;
-                if (seen.Add(card.Card.Id)) distinct.Add(card.Card);
-            }
-            if (distinct.Count == 0 && controller.DeckZone.Count > 0)
-                distinct.Add(controller.DeckZone[0].Card);
-            if (distinct.Count == 0) return false;
+            var remaining = controller.DeckZone.Where(p => p.Id != source.Id).ToList();
+            if (remaining.Count == 0 && controller.DeckZone.Count > 0)
+                remaining.Add(controller.DeckZone[0]);
+            if (remaining.Count == 0) return false;
 
-            var offers = new List<Card>(Math.Min(3, distinct.Count));
-            while (offers.Count < 3 && distinct.Count > 0)
+            var picks = new List<int>(Math.Min(3, remaining.Count));
+            while (picks.Count < 3 && remaining.Count > 0)
             {
-                int idx = game.Random.Next(distinct.Count);
-                offers.Add(distinct[idx]);
-                distinct.RemoveAt(idx);
+                var pick = remaining[game.Random.Next(remaining.Count)];
+                picks.Add(pick.Id);
+                remaining.RemoveAll(p => p.Card.Identity == pick.Card.Identity);
             }
 
-            if (!Generic.CreateChoiceCards(controller, jaxon, new[] { source }, ChoiceType.GENERAL, ChoiceAction.STACK,
-                offers.ToArray(), JaxonDrawChosen))
+            Generic.CreateChoice(controller, jaxon, ChoiceType.GENERAL, ChoiceAction.STACK, picks);
+            if (controller.Choice == null)
                 return false;
+            controller.Choice.AddToStack(source.Id);
+            controller.Choice.AfterChooseTask = JaxonDrawChosen;
             game.Facts.MarkDiscover(controller.Choice);
             return true;
         }
