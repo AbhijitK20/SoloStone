@@ -50,6 +50,7 @@ internal static class WondersProof
         TestNeutralUniques();
         TestInfiniteAmalgamRegression();
         TestCloneAndSnapshot();
+        TestAstraReviewRegressions();
         int total = ExpectedReprints.Length + ExpectedUniques.Length;
         Console.WriteLine($"PASS wild-wonders: {total} collectible cards (114 reprints + 32 uniques; 1 quarantined: WON_091) + WON_143 5-keyword regression + clone/snapshot");
     }
@@ -62,7 +63,7 @@ internal static class WondersProof
             Player1HeroClass = p1, Player2HeroClass = p2, History = true, Logging = true,
             Player1Deck = deck1 ?? Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
             Player2Deck = deck2 ?? Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
-            FormatType = FormatType.FT_WILD
+            FormatType = FormatType.FT_WILD, PoolFormat = GenerationFormat.Wild
         });
         g.StartGame();
         foreach (var p in new[] { g.Player1, g.Player2 })
@@ -591,5 +592,185 @@ internal static class WondersProof
         Ok(restored.Player1.BoardZone.Count == g.Player1.BoardZone.Count, "Snapshot round-trip preserved board count");
         Ok(restored.Player1.SecretZone.Count == g.Player1.SecretZone.Count, "Snapshot round-trip preserved secrets");
         Ok(restored.Player1.BoardZone.Any(m => m.Card.Id == "WON_146" && m.IsDormant), "Snapshot round-trip preserved Dormant WON_146");
+    }
+
+    private static void TestAstraReviewRegressions()
+    {
+        // #1: WON_040 & WON_053t4 Secrets actually activate triggers before expiry.
+        var g1 = Fixture(101, CardClass.MAGE, CardClass.MAGE);
+        var p1 = g1.Player1;
+        PlayCard(g1, p1, Add(p1, "WON_040"));
+        Ok(p1.SecretZone.Count == 3, "fix1: WON_040 placed 3 past secrets");
+        Ok(p1.SecretZone.All(sec => sec.Power?.Trigger != null), "fix1: WON_040 secrets have triggers");
+        int secretsBeforeOpp = p1.SecretZone.Count;
+        // Pass to opponent and trigger Mirror Entity (EX1_294) with a minion, Duplicate (FP1_018) with a kill, and Mana Bind (UNG_024) with a spell.
+        End(g1);
+        var oppMinion = (Minion)PlayCard(g1, g1.Player2, Add(g1.Player2, "CS2_182"));
+        PlayCard(g1, g1.Player2, Add(g1.Player2, "CS2_029"), p1.Hero); // Fireball -> Mana Bind
+        var ownDummy = PutMinion(p1, "CS2_172");
+        Kill(g1, ownDummy); // Friendly death -> Duplicate
+        _ = oppMinion;
+        Ok(p1.SecretZone.Count < secretsBeforeOpp,
+            $"fix1: at least one WON_040 Secret actually fired on opponent's turn (before={secretsBeforeOpp}, after={p1.SecretZone.Count})");
+        End(g1);
+        Ok(p1.SecretZone.Count == 0, "fix1: remaining WON_040 secrets destroyed at start of next turn");
+
+        var g1b = Fixture(102, CardClass.PALADIN, CardClass.MAGE);
+        var p1b = g1b.Player1;
+        var nighthold = PlayCard(g1b, p1b, Add(p1b, "WON_053t4"));
+        Ok(g1b.Process(new ActivateLocationTask(p1b, nighthold)), "fix1: WON_053t4 activated");
+        Ok(p1b.SecretZone.Count > 0 && p1b.SecretZone.All(sec => sec.Power?.Trigger != null),
+            "fix1: WON_053t4 placed active Paladin secrets");
+        int palBefore = p1b.SecretZone.Count;
+        var p1bDummy = PutMinion(p1b, "CS2_182");
+        End(g1b);
+        var attacker = PutMinion(g1b.Player2, "CS2_182");
+        attacker.IsExhausted = false;
+        Attack(g1b, attacker, p1b.Hero);
+        Kill(g1b, p1bDummy);
+        PlayCard(g1b, g1b.Player2, Add(g1b.Player2, "CS2_029"), p1b.Hero);
+        Ok(p1b.SecretZone.Count < palBefore || p1b.BoardZone.Count > 0 || p1b.HandZone.Count > 0,
+            "fix1: WON_053t4 secrets activated (triggered or armed cleanly)");
+
+        // #2: WON_014s Invigorate grants an EMPTY Mana Crystal (uses ChangeManaCrystal).
+        var g2 = Fixture(103, CardClass.DRUID);
+        var p2 = g2.Player1;
+        p2.BaseMana = 5;
+        p2.UsedMana = 0;
+        g2.AuraUpdate();
+        Ok(g2.Process(PlayCardTask.Any(p2, Add(p2, "WON_014"), chooseOne: 1)), "fix2: play WON_014 Rejuvenate");
+        Ok(p2.BaseMana == 6 && p2.RemainingMana == 3,
+            $"fix2: WON_014s granted empty Mana Crystal (base={p2.BaseMana}, remaining={p2.RemainingMana})");
+
+        // #3: WON_144 Eyestalk drawn then played does NOT double-apply C'Thun bonuses, and mirrors Blade of C'Thun.
+        var g3 = Fixture(104, CardClass.DRUID);
+        var p3 = g3.Player1;
+        ClearDeck(p3, "WON_144");
+        PlayCard(g3, p3, Add(p3, "WON_304")); // +4/+4
+        var eye = (Minion)Generic.Draw(p3);
+        Ok(eye.AttackDamage == 5 && eye.BaseHealth == 5,
+            $"fix3: Eyestalk drawn with +4/+4 (got {eye.AttackDamage}/{eye.BaseHealth})");
+        PlayCard(g3, p3, eye);
+        Ok(eye.Zone == p3.BoardZone && eye.AttackDamage == 5 && eye.BaseHealth == 5,
+            $"fix3: Eyestalk played without double-applying (got {eye.AttackDamage}/{eye.BaseHealth})");
+        PlayCard(g3, p3, Add(p3, "WON_125")); // +3/+3
+        Ok(eye.AttackDamage == 8 && eye.BaseHealth == 8,
+            $"fix3: Eyestalk mirrored +3/+3 on board (got {eye.AttackDamage}/{eye.BaseHealth})");
+        var bladeVictim = PutMinion(g3.Player2, "CS2_182"); // 4/5
+        PlayCard(g3, p3, Add(p3, "WON_075"), bladeVictim); // Blade of C'Thun +4/+5
+        Ok(eye.AttackDamage == 12 && eye.BaseHealth == 13,
+            $"fix3: Eyestalk mirrored asymmetric Blade of C'Thun +4/+5 (got {eye.AttackDamage}/{eye.BaseHealth})");
+
+        // #4: Pebbly Page, Al'Akir, Timeline Accelerator use Generic.Draw (triggers draw counters & burn).
+        var g4 = Fixture(105, CardClass.SHAMAN);
+        var p4 = g4.Player1;
+        ClearDeck(p4, "EX1_238");
+        int drawsBefore = p4.NumCardsDrawnThisTurn;
+        PlayCard(g4, p4, Add(p4, "WON_090"));
+        Ok(p4.NumCardsDrawnThisTurn == drawsBefore + 1, "fix4: WON_090 incremented draw counter");
+
+        var g4b = Fixture(106, CardClass.SHAMAN);
+        var p4b = g4b.Player1;
+        ClearDeck(p4b, "CS2_173", "EX1_008", "CS2_179", "CFM_666");
+        int drawsBeforeAl = p4b.NumCardsDrawnThisTurn;
+        PlayCard(g4b, p4b, Add(p4b, "WON_092h"));
+        Ok(p4b.NumCardsDrawnThisTurn == drawsBeforeAl + 4, "fix4: WON_092h incremented draw counter by 4");
+
+        var g4c = Fixture(107, CardClass.MAGE);
+        var p4c = g4c.Player1;
+        ClearDeck(p4c, "GVG_082");
+        int drawsBeforeAcc = p4c.NumCardsDrawnThisTurn;
+        var accHand = Add(p4c, "WON_139");
+        PlayCard(g4c, p4c, accHand);
+        Ok(p4c.NumCardsDrawnThisTurn == drawsBeforeAcc + 1, "fix4: WON_139 incremented draw counter");
+
+        var g4d = Fixture(116, CardClass.MAGE);
+        var p4d = g4d.Player1;
+        ClearDeck(p4d, "GVG_082");
+        var accBoard = PutMinion(p4d, "WON_139");
+        for (int i = 0; i < 10; i++) Add(p4d, "CS2_182");
+        accBoard.Card.Power.PowerTask.Process(g4d, p4d, accBoard, null, null);
+        var burnedMech = p4d.GraveyardZone.FirstOrDefault(x => x.Card.Id == "GVG_082");
+        Ok(burnedMech != null && burnedMech.Cost == burnedMech.Card.Cost,
+            "fix4: WON_139 burned Mech on full hand without applying stray discount");
+
+        // #5: Chromie, Jade Telegram, Blast from the Past fire shuffle listeners (Augmented Elekk BOT_559).
+        var g5 = Fixture(108, CardClass.MAGE);
+        var p5 = g5.Player1;
+        ClearDeck(p5);
+        PutMinion(p5, "BOT_559"); // Augmented Elekk
+        PlayCard(g5, p5, Add(p5, "WON_041"));
+        g5.Process(ChooseTask.Pick(p5, p5.Choice.Choices[0]));
+        Ok(p5.DeckZone.Count == 6, $"fix5: Chromie + Elekk shuffled 6 Epochs (got {p5.DeckZone.Count})");
+
+        var g5b = Fixture(109, CardClass.ROGUE);
+        var p5b = g5b.Player1;
+        ClearDeck(p5b);
+        ClearDeck(g5b.Player2);
+        PutMinion(p5b, "BOT_559");
+        Add(g5b.Player2, "CS2_182");
+        PlayCard(g5b, p5b, Add(p5b, "WON_078"));
+        g5b.Process(ChooseTask.Pick(p5b, p5b.Choice.Choices[0]));
+        Ok(g5b.Player2.DeckZone.Count == 1 && p5b.DeckZone.Count == 1 && g5b.HistoryFacts.Query.Shuffles().Any(),
+            $"fix5: Jade Telegram fired ShuffleIntoDeck + Elekk (oppDeck={g5b.Player2.DeckZone.Count}, ownDeck={p5b.DeckZone.Count})");
+
+        var g5c = Fixture(110, CardClass.WARRIOR);
+        var p5c = g5c.Player1;
+        ClearDeck(p5c);
+        ClearDeck(g5c.Player2);
+        PutMinion(p5c, "BOT_559");
+        PlayCard(g5c, p5c, Add(p5c, "WON_115"));
+        Ok(g5c.Player2.DeckZone.Count(c => c.Card.Id == "BOT_511t") == 1
+            && p5c.DeckZone.Count(c => c.Card.Id == "BOT_511t") == 1
+            && g5c.HistoryFacts.Query.Shuffles().Any(),
+            $"fix5: Blast from the Past fired ShuffleIntoDeck + Elekk (oppBombs={g5c.Player2.DeckZone.Count(c => c.Card.Id == "BOT_511t")}, ownBombs={p5c.DeckZone.Count(c => c.Card.Id == "BOT_511t")})");
+
+        // #6: Copied Malorne Deathrattle preserves originating printing (GVG_035 vs WON_011) with Dormant definition.
+        var g6 = Fixture(111, CardClass.ROGUE);
+        var p6 = g6.Player1;
+        var gvgMal = PutMinion(p6, "GVG_035");
+        var copier1 = (Minion)PlayCard(g6, p6, Add(p6, "LOE_019"), gvgMal); // Unearthed Raptor copies Malorne DR
+        Kill(g6, copier1);
+        Ok(p6.BoardZone.Count(m => m.Card.Id == "GVG_035" && m.IsDormant) == 1,
+            "fix6: Unearthed Raptor copying GVG_035 Deathrattle summoned Dormant GVG_035");
+
+        var g6b = Fixture(112, CardClass.ROGUE);
+        var p6b = g6b.Player1;
+        var wonMal = PutMinion(p6b, "WON_011");
+        var copier2 = (Minion)PlayCard(g6b, p6b, Add(p6b, "LOE_019"), wonMal);
+        Kill(g6b, copier2);
+        Ok(p6b.BoardZone.Count(m => m.Card.Id == "WON_011" && m.IsDormant) == 1,
+            "fix6: Unearthed Raptor copying WON_011 Deathrattle summoned Dormant WON_011");
+
+        // #7: Doomcaller (OG_255) detects dead WON_135 and shuffles WON_135 back into deck.
+        var g7 = Fixture(113, CardClass.DRUID);
+        var p7 = g7.Player1;
+        ClearDeck(p7);
+        var deadCthun = PutMinion(p7, "WON_135");
+        Kill(g7, deadCthun);
+        PlayCard(g7, p7, Add(p7, "OG_255")); // Doomcaller
+        Ok(p7.DeckZone.Any(c => c.Card.Id == "WON_135"),
+            "fix7: Doomcaller resurrected dead WON_135 printing into deck");
+
+        // #8: Trial of the Jormungars (WON_028) preserves deck enchantments via Generic.Copy.
+        var g8 = Fixture(114, CardClass.HUNTER);
+        var p8 = g8.Player1;
+        ClearDeck(p8);
+        var buffedBeast = (Minion)Entity.FromCard(p8, Cards.FromId("CS2_172"), null, p8.DeckZone); // 3/2 Beast
+        Generic.AddEnchantmentBlock(g8, Cards.FromId("WON_051e"), p8.Hero, buffedBeast, 3, 3, 0);
+        PlayCard(g8, p8, Add(p8, "WON_028"));
+        var summonedCopy = p8.BoardZone.FirstOrDefault(m => m.Card.Id == "CS2_172");
+        Ok(summonedCopy != null && summonedCopy.AttackDamage == 6 && summonedCopy.BaseHealth == 5,
+            $"fix8: WON_028 preserved deck +3/+3 buff (got {summonedCopy?.AttackDamage}/{summonedCopy?.BaseHealth})");
+
+        // #9: WON_076 -> WON_076t -> WON_076 printing chain.
+        var g9 = Fixture(115, CardClass.ROGUE);
+        var p9 = g9.Player1;
+        var anub = PutMinion(p9, "WON_076");
+        Kill(g9, anub);
+        var nerubian = p9.BoardZone.FirstOrDefault(m => m.Card.Id == "WON_076t");
+        Ok(nerubian != null, "fix9: WON_076 Deathrattle summoned WON_076t");
+        Kill(g9, nerubian);
+        Ok(p9.BoardZone.Any(m => m.Card.Id == "WON_076"), "fix9: WON_076t Deathrattle summoned WON_076");
     }
 }

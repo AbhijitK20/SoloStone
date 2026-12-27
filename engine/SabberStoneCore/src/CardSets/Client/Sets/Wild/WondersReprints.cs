@@ -1,5 +1,11 @@
 using System;
+using SabberStoneCore.Actions;
+using SabberStoneCore.Enchants;
+using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
+using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Tasks;
+using SabberStoneCore.Tasks.SimpleTasks;
 
 namespace SabberStoneCore.CardSets.Client.Sets.Wild
 {
@@ -140,8 +146,31 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     if (original.ConsumesHistory) card.ConsumesHistory = true;
                     // Street Trickster's frozen tag stays Spell Damage +1; 27.2/37.0 text is +2.
                     if (wonId == "WON_365") card.SetPrintedSpellPower(2);
+                    // Malorne (WON_011): preserve originating WON_011 printing (incl. when copied by another minion).
+                    if (wonId == "WON_011")
+                        card.Power = new Power
+                        {
+                            DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
+                            {
+                                if (c.BoardZone.IsFull) return;
+                                var dormant = (Minion)Entity.FromCard(c, Cards.FromId("WON_011"));
+                                DormantRules.PrepareConditionalEntry(dormant);
+                                Generic.SummonEntry(g, dormant, ((Minion)s).LastBoardPosition, s);
+                            })
+                        };
+                    // Anub'arak (WON_076): preserve WON_076 -> WON_076t -> WON_076 printing chain.
+                    if (wonId == "WON_076")
+                        card.Power = new Power { DeathrattleTask = new SummonTask("WON_076t", SummonSide.DEATHRATTLE) };
                 });
             }
+
+            // WON_076t (Nerubian): Deathrattle summons WON_076 Anub'arak.
+            register(102751, "WON_076t", card =>
+            {
+                card.Implemented = true;
+                card.ExcludeFromLegacyRandomPools = true;
+                card.Power = new Power { DeathrattleTask = new SummonTask("WON_076", SummonSide.DEATHRATTLE) };
+            });
 
             // Mire Keeper (WON_302) shares OG_202's Choose One options explicitly (id suffix differs).
             Loader.ChooseOneOptions.Overrides["WON_302"] = new[] { "OG_202a", "OG_202b" };

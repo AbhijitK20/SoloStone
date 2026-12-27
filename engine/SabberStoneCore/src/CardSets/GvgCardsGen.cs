@@ -95,7 +95,7 @@ namespace SabberStoneCore.CardSets
 			{
 				DeathrattleTask = new CustomTask((g, c, s, t, stack) => {
 					if (c.BoardZone.IsFull) return;
-					var dormant = (Minion)Entity.FromCard(c, ((IPlayable)s).Card);
+					var dormant = (Minion)Entity.FromCard(c, Cards.FromId("GVG_035"));
 					DormantRules.PrepareConditionalEntry(dormant);
 					Generic.SummonEntry(g, dormant, ((Minion)s).LastBoardPosition, s);
 				})

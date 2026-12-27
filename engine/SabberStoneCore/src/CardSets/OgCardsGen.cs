@@ -2302,7 +2302,13 @@ namespace SabberStoneCore.CardSets
 				PowerTask = ComplexTask.Create(
 					new RitualTask(2),
 					new ConditionTask(EntityType.SOURCE, SelfCondition.IsCthunDead),
-					new FlagTask(true, new AddCardTo("OG_280", EntityType.DECK)))
+					new FlagTask(true, new CustomTask((g, c, s, t, stack) =>
+					{
+						var cthunCard = c.GraveyardZone.LastOrDefault(p => p.Card.IsSameCardAs(Cards.FromId("OG_280")))?.Card
+							?? Cards.FromId("OG_280");
+						var copy = Entity.FromCard(c, cthunCard, new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id });
+						Generic.ShuffleIntoDeck(c, s, copy, revealGenerated: true);
+					})))
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL

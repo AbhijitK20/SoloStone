@@ -68,8 +68,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             Add(102537, "WON_014", card => card.Power = new Power());
             Add(102994, "WON_014s", card => card.Power = new Power { PowerTask = new CustomTask((g, c, s, t, stack) =>
             {
-                int max = c[GameTag.MAXRESOURCES] > 0 ? c[GameTag.MAXRESOURCES] : 10;
-                if (c.BaseMana < max) c.BaseMana++;
+                Generic.ChangeManaCrystal(c, 1, false);
             }) });
             Add(102996, "WON_014s2", card => card.Power = new Power { PowerTask = new DrawTask(1) });
 
@@ -137,8 +136,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             int idx = g.Random.Next(candidates.Count);
                             var pick = candidates[idx];
                             candidates.RemoveAt(idx);
-                            Generic.SummonEntry(g, (Minion)Entity.FromCard(c, pick.Card,
-                                new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }), -1, s);
+                            Generic.Copy(c, s, pick, Zone.PLAY);
                         }
                     })
                 };
@@ -168,8 +166,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         pool.RemoveAt(idx);
                         if (c.SecretZone.HasSameCard(secretDef)) continue;
                         var secret = (Spell)Entity.FromCard(c, secretDef,
-                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.SecretZone);
-                        Generic.AddEnchantmentBlock(g, Cards.FromId("WON_040e"), (IPlayable)s, c, secret.Id, 0, 0);
+                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.SetasideZone);
+                        ComplexTask.PlaceSecret(secret);
+                        if (secret.Zone == c.SecretZone)
+                            Generic.AddEnchantmentBlock(g, Cards.FromId("WON_040e"), (IPlayable)s, c, secret.Id, 0, 0);
                     }
                 })
             });
@@ -207,10 +207,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             {
                                 if (eid == picked.Card.Id) continue;
                                 var cardInDeck = Entity.FromCard(c2, Cards.FromId(eid),
-                                    new EntityData { [GameTag.DISPLAYED_CREATOR] = s2.Id }, c2.DeckZone);
-                                g2.OnRandomHappened(true);
-                                c2.DeckZone.Shuffle();
-                                _ = cardInDeck;
+                                    new EntityData { [GameTag.DISPLAYED_CREATOR] = s2.Id });
+                                Generic.ShuffleIntoDeck(c2, s2, cardInDeck, revealGenerated: true);
                             }
                         }));
                 })
@@ -390,7 +388,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             var def = pool[idx];
                             pool.RemoveAt(idx);
                             if (c.SecretZone.HasSameCard(def)) continue;
-                            Entity.FromCard(c, def, new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.SecretZone);
+                            var secret = (Spell)Entity.FromCard(c, def,
+                                new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.SetasideZone);
+                            ComplexTask.PlaceSecret(secret);
                         }
                         s[GameTag.LOCATION_ACTION_COOLDOWN] = 1;
                     })
@@ -570,9 +570,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             if (picked != null && picked.Zone == c2.Opponent.HandZone)
                             {
                                 c2.Opponent.HandZone.Remove(picked);
-                                c2.Opponent.DeckZone.Add(picked);
-                                g2.OnRandomHappened(true);
-                                c2.Opponent.DeckZone.Shuffle();
+                                Generic.ShuffleIntoDeck(c2.Opponent, s2, picked);
                             }
                             ComplexTask.SummonJadeGolem(SummonSide.SPELL).Process(g2, c2, s2, null, st2);
                         })
@@ -622,8 +620,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     {
                         g.OnRandomHappened(true);
                         var pick = overloadCards[g.Random.Next(overloadCards.Length)];
-                        c.DeckZone.Remove(pick);
-                        Generic.AddHandPhase(c, pick);
+                        Generic.Draw(c, pick);
                     }
                     Generic.AddEnchantmentBlock(g, Cards.FromId("WON_090e"), (IPlayable)s, c, 0, 0, 0);
                 })
@@ -649,8 +646,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         if (matches.Length == 0) continue;
                         g.OnRandomHappened(true);
                         var pick = matches[g.Random.Next(matches.Length)];
-                        c.DeckZone.Remove(pick);
-                        Generic.AddHandPhase(c, pick);
+                        Generic.Draw(c, pick);
                     }
                 })
             });
@@ -744,10 +740,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     for (int i = 0; i < 2 && !c.BoardZone.IsFull; i++)
                         Generic.SummonEntry(g, (Minion)Entity.FromCard(c, Cards.FromId("GVG_110t"),
                             new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }), -1, s);
-                    Entity.FromCard(c.Opponent, Cards.FromId("BOT_511t"),
-                        new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.Opponent.DeckZone);
-                    g.OnRandomHappened(true);
-                    c.Opponent.DeckZone.Shuffle();
+                    var bomb = Entity.FromCard(c.Opponent, Cards.FromId("BOT_511t"),
+                        new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id });
+                    Generic.ShuffleIntoDeck(c.Opponent, s, bomb, revealGenerated: true);
                 })
             });
 
@@ -784,8 +779,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     if (mechs.Length == 0) return;
                     g.OnRandomHappened(true);
                     var pick = mechs[g.Random.Next(mechs.Length)];
-                    c.DeckZone.Remove(pick);
-                    if (Generic.AddHandPhase(c, pick) && pick is Playable playable)
+                    var drawn = Generic.Draw(c, pick);
+                    if (drawn != null && drawn.Zone == c.HandZone && drawn is Playable playable)
                         CostRules.AddModifier(playable, EffectOperator.SUB, 2);
                 })
             });
@@ -835,12 +830,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     FastExecution = true,
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (c.ProxyCthun == 0 || !(t is Minion eye)) return;
-                        if (!(g.IdEntityDic[c.ProxyCthun] is Minion proxy)) return;
-                        int atkGain = proxy.AttackDamage - proxy.Card.ATK;
-                        int hpGain = proxy.BaseHealth - proxy.Card.Health;
-                        if (atkGain > 0 || hpGain > 0)
-                            Generic.AddEnchantmentBlock(g, Cards.FromId("OG_282e"), (IPlayable)s, eye, atkGain, hpGain, 0);
+                        if (!(t is Minion eye)) return;
+                        CthunRules.SyncEyestalk(g, c, (IPlayable)s, eye);
                     })
                 }
             });
