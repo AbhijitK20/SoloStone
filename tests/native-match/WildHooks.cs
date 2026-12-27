@@ -103,6 +103,35 @@ internal static partial class PoweredUpGlowTests
             && rush.Entries.Any(e => e.HasTagChange && e.TagChange.Entity == brewer.Id
                 && e.TagChange.Tag == (int)GameTag.ATTACKABLE_BY_RUSH && e.TagChange.Value == 1),
             "Kindred publishes Rush with a legal minion attack");
-        Console.WriteLine("PASS Wild replay and Storm admission, dynamic Highlander hand glow");
+
+        // All 13 Tourists pass native PLAY admission rule R7 (including Vol'jin 2-target, Maestra Discover, Mistah Vistah Objective).
+        string[] tourists = {
+            "VAC_336", "VAC_340", "VAC_413", "VAC_424", "VAC_437", "VAC_450", "VAC_501",
+            "VAC_503", "VAC_507", "VAC_519", "VAC_957", "WORK_013", "WORK_063"
+        };
+        foreach (string touristId in tourists)
+        {
+            var tf = new Fixture();
+            var tp = tf.Player;
+            tf.Mana(10);
+            if (touristId == "VAC_957")
+            {
+                tf.Summon("CS2_231", tp);
+                tf.Summon("CS2_200", tp.Opponent);
+            }
+            if (touristId == "WORK_063")
+            {
+                tf.Draw("CS2_024");
+                tf.Draw("CS2_032");
+            }
+            tf.Process(PlayCardTask.Any(tp, tf.Draw(touristId)));
+            int guard = 0;
+            while (tp.Choice != null && guard++ < 4)
+                tf.Process(ChooseTask.Pick(tp, tp.Choice.Choices[0]));
+            Check(tp.Choice == null, touristId + " completes all choices");
+            Check(!NativeAdmission.ValidatePackets(tf.Packets.Select(packet => packet.List)).Any(f => f.Rule == "R7"),
+                touristId + " passes native PLAY admission rule R7");
+        }
+        Console.WriteLine("PASS Wild replay, Storm admission, dynamic Highlander hand glow, and all 13 Tourists R7");
     }
 }
