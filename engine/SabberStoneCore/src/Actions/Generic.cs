@@ -879,12 +879,19 @@ namespace SabberStoneCore.Actions
 				return p;
 			}
 
+        private static readonly CardDefinitionSet OverloadSuppressorEnchantments = new CardDefinitionSet();
+        public static void DeclareOverloadSuppressorEnchantment(Card card) => OverloadSuppressorEnchantments.Add(card);
+
 		public static void OverloadBlock(Controller controller, IPlayable source, bool history)
 		{
 			if (!source.Card.HasOverload || source.Card.IsOverloadExempt(source))
 				return;
 
 			if (source is Spell s && s.IsCountered)
+				return;
+
+			if (!OverloadSuppressorEnchantments.IsEmpty && controller.AppliedEnchantments != null
+				&& controller.AppliedEnchantments.Any(e => OverloadSuppressorEnchantments.Includes(e.Card)))
 				return;
 
 			if (history)

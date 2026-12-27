@@ -193,6 +193,8 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.WhizbangModules.Apply(register);
             Sets.Wild.Festival.FestivalModules.Apply(register);
             Sets.Wild.Paradise.ParadiseModules.Apply(register);
+            Sets.Wild.WondersReprints.Apply(register);
+            Sets.Wild.WondersCards.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
     }

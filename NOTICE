@@ -196,6 +196,13 @@ SoloStone contributors adapted these card scripts to native SoloStone APIs (Boar
 LocationRules, StayInHandRules, CombatRules, PayloadRules, DecisionBattlecryTask, DecisionSpellTask,
 and WildEffectHooks.OnAuraUpdate). Files inside engine/ are licensed under AGPL-3.0.
 
+Caverns of Time (WONDERS, set 1898) card scripts in engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/
+(WondersCards.cs, WondersReprints.cs) reference OpenHS-Server commit 0907834 (AGPL-3.0, engine/ reference only):
+  HsServer/WondersCardsGenHs2.cs, HsServer/WondersCardsGenHs3.cs, HsServer/WondersCardsGenHs4.cs,
+  HsServer/WondersCardsGenHs5.cs, HsServer/HeroCardsGenHs.cs.
+All implementations were written natively against SoloStone's engine APIs. Files inside engine/ are AGPL-3.0.
+
+
 
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
