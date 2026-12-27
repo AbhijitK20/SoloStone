@@ -20,7 +20,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
     internal static class LegacyGiftsCards
     {
         // Internal controller tag marking that Harth Stonebrew's once-per-game Battlecry already fired.
-        internal const GameTag HarthUsedTag = (GameTag)31495;
+        internal const GameTag HarthUsedTag = Generic.OncePerGameHandSwapTag;
 
         internal static readonly (CardClass HeroClass, string Key, string[] CardIds)[] HarthHands =
         {
