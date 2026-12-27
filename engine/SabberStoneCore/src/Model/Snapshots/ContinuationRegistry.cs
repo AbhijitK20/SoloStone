@@ -51,6 +51,11 @@ namespace SabberStoneCore.Model.Snapshots
                 _keys.Add(recipe.Run, recipe.Key);
                 _definitions.Add(recipe.Key, recipe.Run);
             }
+            foreach (var recipe in CardSets.Client.WildModules.ExtraBattlecryRecipes)
+            {
+                _keys.Add(recipe.Run, recipe.Key);
+                _definitions.Add(recipe.Key, recipe.Run);
+            }
             // Both historical taught tokens used the same callback, first encountered on the Treant.
             const string taughtCastKey = "card/MEND_046t/v1/<Power>k__BackingField/<PowerTask>k__BackingField/_func";
             Action<Game, Controller, IEntity, IPlayable, TaskStack> taughtCast = Actions.TaughtSpellRules.LegacyCast;

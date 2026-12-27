@@ -371,7 +371,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
             Reg(register, 67548, "SW_091t5", card =>
             {
                 card.Power = new Power { RetainEnchantmentActor = true };
-                CombatRules.DeclareHeroDamageRedirect(card);
+                CombatRules.DeclareHeroDamageRedirectToOpponentHero(card);
             });
         }
 
