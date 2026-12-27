@@ -25,11 +25,22 @@ namespace SabberStoneCore.Actions
 
         private static readonly ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>> Effects =
             new ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>> ExactLethalEffects =
+            new ConcurrentDictionary<string, Action<Game, Controller, IPlayable, ICharacter>>(StringComparer.Ordinal);
 
         public static void Register(Card card, Action<Game, Controller, IPlayable, ICharacter> effect)
         {
             if (card == null) throw new ArgumentNullException(nameof(card));
             Register(card.Id, effect);
+        }
+
+        public static void RegisterExactLethal(Card card, Action<Game, Controller, IPlayable, ICharacter> effect)
+        {
+            if (card == null) throw new ArgumentNullException(nameof(card));
+            if (effect == null) throw new ArgumentNullException(nameof(effect));
+            if (effect.Target != null)
+                throw new ArgumentException("Exact lethal effects must be pure static methods.", nameof(effect));
+            ExactLethalEffects[card.Id] = effect;
         }
 
         public static void Register(string cardId, Action<Game, Controller, IPlayable, ICharacter> effect)
@@ -87,8 +98,16 @@ namespace SabberStoneCore.Actions
             bool nativeSilenced = keywordSource is Minion m && m.IsSilenced;
 
             var controller = keywordSource.Controller;
-            if (!nativeSilenced && keywordSource[HonorableKillTag] == 1 && Effects.TryGetValue(keywordSource.Card.Id, out var effect))
-                Fire(game, controller, keywordSource, target, effect);
+            if (!nativeSilenced)
+            {
+                Action<Game, Controller, IPlayable, ICharacter> effect = null;
+                if (keywordSource[HonorableKillTag] == 1)
+                    Effects.TryGetValue(keywordSource.Card.Id, out effect);
+                if (effect == null)
+                    ExactLethalEffects.TryGetValue(keywordSource.Card.Id, out effect);
+                if (effect != null)
+                    Fire(game, controller, keywordSource, target, effect);
+            }
 
             var enchants = keywordSource.AppliedEnchantments;
             if (enchants != null && enchants.Count > 0)
