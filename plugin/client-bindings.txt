@@ -29,6 +29,7 @@ C	Assembly-CSharp	CollectionManager+TemplateDeck	.ctor	System.Void()
 C	Assembly-CSharp	DbfLocValue	.ctor	System.Void()
 C	Assembly-CSharp	DbfLocValue	.ctor	System.Void(System.Boolean)
 C	Assembly-CSharp	DeckHelper+DelCompleteCallback	.ctor	System.Void(System.Object,System.IntPtr)
+C	Assembly-CSharp	DeckRule	.ctor	System.Void()
 C	Assembly-CSharp	DeckRuleViolation	.ctor	System.Void(DeckRule,System.String)
 C	Assembly-CSharp	DialogBase+HideCallback	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	DialogManager+DialogProcessCallback	.ctor	System.Void(System.Object,System.IntPtr)
@@ -468,6 +469,7 @@ F	Assembly-CSharp	DeckPickerTrayDisplay	m_xpBar	*
 F	Assembly-CSharp	DeckRule	m_appliesToIsNot	*
 F	Assembly-CSharp	DeckRule	m_appliesToSubset	*
 F	Assembly-CSharp	DeckRule	m_appliesToSubsetId	*
+F	Assembly-CSharp	DeckRule	m_ruleType	DeckRule+RuleType
 F	Assembly-CSharp	DeckRule_TouristLimit	MaxTourists	System.Int32
 F	Assembly-CSharp	DeckTemplatePicker	m_chooseButton	PlayButton
 F	Assembly-CSharp	DeckTemplatePicker	m_currentSelectedDeck	*
@@ -1576,6 +1578,7 @@ M	Assembly-CSharp	DeckPickerTrayDisplay	SetupDeckPages	*
 M	Assembly-CSharp	DeckPickerTrayDisplay	ShowFormatTypePickerPopup	()
 M	Assembly-CSharp	DeckPickerTrayDisplay	SwitchFormatTypeAndRankedPlayMode	(VisualsFormatType)
 M	Assembly-CSharp	DeckPickerTrayDisplay	get_IsModeSwitchShowing	System.Boolean()
+M	Assembly-CSharp	DeckRule	DefaultYes	System.Boolean(RuleInvalidReason&)
 M	Assembly-CSharp	DeckRule	get_RuleIsNot	System.Boolean()
 M	Assembly-CSharp	DeckRule	get_ShowInvalidCards	System.Boolean()
 M	Assembly-CSharp	DeckRule	get_Type	DeckRule+RuleType()

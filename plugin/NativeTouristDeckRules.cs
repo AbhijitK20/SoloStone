@@ -11,6 +11,16 @@ using HarmonyLib;
 // and Brawl decks untouched.
 internal static class NativeTouristDeckRules
 {
+    private sealed class FallbackDeckRule : DeckRule
+    {
+        public FallbackDeckRule(RuleType ruleType) { m_ruleType = ruleType; }
+        public override bool IsDeckValid(CollectionDeck deck, List<RuleType> ignoreRules, out RuleInvalidReason reason) =>
+            DefaultYes(out reason);
+    }
+
+    private static readonly DeckRule FallbackClassRule = new FallbackDeckRule(DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL);
+    private static readonly DeckRule FallbackTouristLimitRule = new FallbackDeckRule(DeckRule.RuleType.TOURIST_LIMIT);
+
     private static Func<bool> isActive;
     private static Func<long, bool> hasPersonalDraft;
     private static Action<string> logInfo;
@@ -228,20 +238,23 @@ internal static class NativeTouristDeckRules
         catch (Exception error) { UnityEngine.Debug.LogError("NATIVE_DECK tourist limit validation failed: " + error); return true; }
     }
 
-    private static void LocalRulesetFilter(EntityDef entity, CollectionDeck deck, DeckRule.RuleType[] ignoreRules, ref bool __result)
+    private static void LocalRulesetFilter(EntityDef entity, CollectionDeck deck, ref DeckRule brokenRule, DeckRule.RuleType[] ignoreRules, ref bool __result)
     {
         try
         {
             if (!__result || entity == null || !IsPersonalMainDeck(deck)) return;
             if (IsIgnored(ignoreRules, DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL)) return;
             if (!CardAllowedByClassRule(entity, deck, allowOffClassTouristForFilter: true))
+            {
+                brokenRule = FallbackClassRule;
                 __result = false;
+            }
         }
         catch (Exception error) { UnityEngine.Debug.LogError("NATIVE_DECK ruleset filter check failed: " + error); }
     }
 
     private static void LocalRulesetCanAddSingle(DeckRuleset __instance, EntityDef def, CollectionDeck deck,
-        ref RuleInvalidReason reason, DeckRule.RuleType[] ignoreRules, ref bool __result)
+        ref RuleInvalidReason reason, ref DeckRule brokenRule, DeckRule.RuleType[] ignoreRules, ref bool __result)
     {
         try
         {
@@ -250,6 +263,7 @@ internal static class NativeTouristDeckRules
                 && !CardAllowedByClassRule(def, deck, allowOffClassTouristForFilter: false))
             {
                 reason = new RuleInvalidReason(RuleMessage("GLUE_COLLECTION_LOCK_CARD_INVALID_CLASS", "Card does not belong to this class."), 0, false);
+                brokenRule = FallbackClassRule;
                 __result = false;
                 return;
             }
@@ -257,6 +271,7 @@ internal static class NativeTouristDeckRules
                 && ExceedsTouristLimit(def, deck))
             {
                 reason = new RuleInvalidReason(RuleMessage("GLUE_COLLECTION_DECK_RULE_TOO_MANY_TOURIST", "A deck may contain at most one Tourist card."), 0, false);
+                brokenRule = FallbackTouristLimitRule;
                 __result = false;
             }
         }
@@ -276,7 +291,7 @@ internal static class NativeTouristDeckRules
                 reasons ??= new List<RuleInvalidReason>();
                 brokenRules ??= new List<DeckRule>();
                 reasons.Add(new RuleInvalidReason(RuleMessage("GLUE_COLLECTION_LOCK_CARD_INVALID_CLASS", "Card does not belong to this class."), 0, false));
-                brokenRules.Add(null);
+                brokenRules.Add(FallbackClassRule);
                 __result = false;
             }
             if (!IsIgnored(ignoreRules, DeckRule.RuleType.TOURIST_LIMIT)
@@ -286,7 +301,7 @@ internal static class NativeTouristDeckRules
                 reasons ??= new List<RuleInvalidReason>();
                 brokenRules ??= new List<DeckRule>();
                 reasons.Add(new RuleInvalidReason(RuleMessage("GLUE_COLLECTION_DECK_RULE_TOO_MANY_TOURIST", "A deck may contain at most one Tourist card."), 0, false));
-                brokenRules.Add(null);
+                brokenRules.Add(FallbackTouristLimitRule);
                 __result = false;
             }
         }
@@ -306,7 +321,7 @@ internal static class NativeTouristDeckRules
                 if (invalidCount > 0)
                 {
                     violations ??= new List<DeckRuleViolation>();
-                    violations.Add(new DeckRuleViolation(null, RuleMessage("GLUE_COLLECTION_DECK_RULE_INVALID_CLASS_CARD", "Invalid class cards in deck.", invalidCount)));
+                    violations.Add(new DeckRuleViolation(FallbackClassRule, RuleMessage("GLUE_COLLECTION_DECK_RULE_INVALID_CLASS_CARD", "Invalid class cards in deck.", invalidCount)));
                     __result = false;
                 }
             }
@@ -315,7 +330,7 @@ internal static class NativeTouristDeckRules
                 && CountDeckTourists(deck) > 1)
             {
                 violations ??= new List<DeckRuleViolation>();
-                violations.Add(new DeckRuleViolation(null, RuleMessage("GLUE_COLLECTION_DECK_RULE_TOO_MANY_TOURIST", "A deck may contain at most one Tourist card.")));
+                violations.Add(new DeckRuleViolation(FallbackTouristLimitRule, RuleMessage("GLUE_COLLECTION_DECK_RULE_TOO_MANY_TOURIST", "A deck may contain at most one Tourist card.")));
                 __result = false;
             }
         }

@@ -1641,7 +1641,12 @@ public sealed partial class LocalProfile : IDisposable
         Commit(next);
     }
 
-    public bool HasDraft(long id) => data.CustomDecks.Any(deck => deck.Id == id);
+    public bool HasDraft(long id)
+    {
+        for (int i = 0; i < data.CustomDecks.Count; i++)
+            if (data.CustomDecks[i].Id == id) return true;
+        return false;
+    }
 
     public LocalCustomDeck GetDraft(long id) => Copy(data.CustomDecks.SingleOrDefault(deck => deck.Id == id));
 
