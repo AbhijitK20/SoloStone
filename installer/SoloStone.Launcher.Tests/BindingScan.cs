@@ -1120,7 +1120,6 @@ static partial class BindingScan
             }
             if(slot.Consts!=null) foreach(long v in slot.Consts) record(rawType,v,site);
         };
-        Action<string,HashSet<long>,string> recordAll=(rawType,vals,site)=>{ if(vals!=null) foreach(long v in vals) record(rawType,v,site); };
         Func<EnumSlot,EnumSlot,string,string,bool> checkRange=(lhs,rhs,opName,site)=>{
             if(rhs.Consts==null || rhs.Consts.Count!=1) return false;
             long bound=rhs.Consts.First();
@@ -1285,9 +1284,9 @@ static partial class BindingScan
                 }
                 else if(name=="and" || name=="or" || name=="xor") {
                     var b=pop(); var a=pop();
-                    if(a.Type!=null) recordAll(a.Type,b.Consts,site);
-                    if(b.Type!=null) recordAll(b.Type,a.Consts,site);
-                    push(new EnumSlot { Type=a.Type??b.Type, FromBitOp=true });
+                    if(a.Type!=null) recordSlot(a.Type,b,site);
+                    if(b.Type!=null) recordSlot(b.Type,a,site);
+                    push(new EnumSlot { Type=a.Type??b.Type, FromBitOp=true, Overflow=a.Overflow || b.Overflow });
                 }
                 else if(name=="ceq" || name=="clt" || name=="clt.un" || name=="cgt" || name=="cgt.un") {
                     var b=pop(); var a=pop(); recordCompare(a,b,name,site);
@@ -1296,15 +1295,16 @@ static partial class BindingScan
                 else if(name.StartsWith("conv.",StringComparison.Ordinal)) {
                     var top=pop();
                     HashSet<long> converted=null; bool wide=top.Wide;
-                    if(top.Consts!=null) {
+                    if(!top.Overflow && top.Consts!=null && name!="conv.r4" && name!="conv.r8" && name!="conv.r.un") {
                         converted=new HashSet<long>();
                         foreach(long v in top.Consts) {
                             var cv=ConvertConst(name,v,top.Wide);
-                            if(cv==null) { converted=null; break; }
+                            if(cv==null) continue;
                             converted.Add(cv.Value.val); wide=cv.Value.wide;
                         }
+                        if(converted.Count==0) converted=null;
                     }
-                    push(new EnumSlot { Type=top.Type, Consts=converted, Wide=wide });
+                    push(new EnumSlot { Type=top.Type, Consts=converted, Wide=wide, Overflow=top.Overflow });
                 }
                 else if(name.StartsWith("ldc.i4",StringComparison.Ordinal)) {
                     int val=name=="ldc.i4"?ins.Operand:name=="ldc.i4.s"?(sbyte)ins.Operand:name=="ldc.i4.m1"?-1:name.Length>7?name[7]-'0':0;
@@ -1325,26 +1325,26 @@ static partial class BindingScan
                     int aidx=ins.Operand; int slot=aidx-(instance?1:0);
                     var v=pop();
                     string pt=slot>=0 && slot<paramTypes.Length?paramTypes[slot]:null;
-                    if(pt!=null) recordAll(pt,v.Consts,site);
-                    args[aidx]=new EnumSlot { Type=pt??v.Type, Consts=v.Consts==null?null:new HashSet<long>(v.Consts), SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset, OutParam=slot>=0 && slot<outParams.Length && outParams[slot], Wide=v.Wide, FromBitOp=v.FromBitOp };
+                    if(pt!=null) recordSlot(pt,v,site);
+                    args[aidx]=new EnumSlot { Type=pt??v.Type, Consts=v.Consts==null?null:new HashSet<long>(v.Consts), SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset, OutParam=slot>=0 && slot<outParams.Length && outParams[slot], Wide=v.Wide, FromBitOp=v.FromBitOp, Overflow=v.Overflow };
                 }
                 else if(name.StartsWith("stloc",StringComparison.Ordinal)) {
                     int lidx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':ins.Operand;
                     var v=pop();
                     string lt=lidx<localTypes.Length?localTypes[lidx]:null;
-                    if(lt!=null) recordAll(lt,v.Consts,site);
-                    locals[lidx]=new EnumSlot { Type=lt??v.Type, Consts=v.Consts==null?null:new HashSet<long>(v.Consts), SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset, Wide=v.Wide, FromBitOp=v.FromBitOp };
+                    if(lt!=null) recordSlot(lt,v,site);
+                    locals[lidx]=new EnumSlot { Type=lt??v.Type, Consts=v.Consts==null?null:new HashSet<long>(v.Consts), SwitchType=v.SwitchType, SwitchOffset=v.SwitchOffset, Wide=v.Wide, FromBitOp=v.FromBitOp, Overflow=v.Overflow };
                 }
                 else if(name.StartsWith("ldloc",StringComparison.Ordinal) && !name.StartsWith("ldloca",StringComparison.Ordinal)) {
                     int lidx=name.Length>6 && name[5]=='.' && char.IsDigit(name[6])?name[6]-'0':ins.Operand;
                     string lt=lidx<localTypes.Length?localTypes[lidx]:null;
-                    if(locals.TryGetValue(lidx,out var lv)) push(new EnumSlot { Type=lt??lv.Type, Consts=lv.Consts==null?null:new HashSet<long>(lv.Consts), SwitchType=lv.SwitchType, SwitchOffset=lv.SwitchOffset, Wide=lv.Wide, FromBitOp=lv.FromBitOp });
+                    if(locals.TryGetValue(lidx,out var lv)) push(new EnumSlot { Type=lt??lv.Type, Consts=lv.Consts==null?null:new HashSet<long>(lv.Consts), SwitchType=lv.SwitchType, SwitchOffset=lv.SwitchOffset, Wide=lv.Wide, FromBitOp=lv.FromBitOp, Overflow=lv.Overflow });
                     else push(new EnumSlot { Type=lt });
                 }
                 else if(name=="box") {
                     var top=pop();
                     string bt=ScopedTypeOf(md,(EntityHandle)MetadataTokens.Handle(ins.Operand));
-                    if(bt!=null) recordAll(bt,top.Consts,site);
+                    if(bt!=null) recordSlot(bt,top,site);
                     push(new EnumSlot { Type=bt });
                 }
                 else if(name=="stfld" || name=="stsfld") {
@@ -1353,7 +1353,7 @@ static partial class BindingScan
                     var handle=(EntityHandle)MetadataTokens.Handle(ins.Operand);
                     string ft=handle.Kind==HandleKind.FieldDefinition?md.GetFieldDefinition((FieldDefinitionHandle)handle).DecodeSignature(ScopedSignatures,null)
                         :handle.Kind==HandleKind.MemberReference?md.GetMemberReference((MemberReferenceHandle)handle).DecodeFieldSignature(ScopedSignatures,null):null;
-                    if(ft!=null) recordAll(ft,val.Consts,site);
+                    if(ft!=null) recordSlot(ft,val,site);
                 }
                 else if(name=="ldfld" || name=="ldsfld") {
                     if(name=="ldfld") pop();
@@ -1370,7 +1370,7 @@ static partial class BindingScan
                 else if(name.StartsWith("stelem",StringComparison.Ordinal)) {
                     var val=pop(); pop(); var arr=pop();
                     string et=ArrayElement(arr.Type);
-                    if(et!=null) recordAll(et,val.Consts,site);
+                    if(et!=null) recordSlot(et,val,site);
                 }
                 else if(name.StartsWith("ldelem",StringComparison.Ordinal)) {
                     pop(); var arr=pop(); push(new EnumSlot { Type=ArrayElement(arr.Type) });
@@ -1429,11 +1429,14 @@ static partial class BindingScan
                 }
                 else if(name=="stind.i4" || name=="stind.i2" || name=="stind.i1" || name=="stind.i8") {
                     var val=pop(); var addr=pop();
-                    if(addr.Type!=null && addr.Type.EndsWith("&",StringComparison.Ordinal) && val.Consts!=null) {
+                    if(addr.Type!=null && addr.Type.EndsWith("&",StringComparison.Ordinal)) {
                         string target=addr.Type.Substring(0,addr.Type.Length-1);
-                        foreach(long v in val.Consts) {
-                            if(addr.OutParam && v==0 && skipOutZero!=null && skipOutZero.Contains(site)) { scan.UsedSkipOutZero.Add(site); continue; }
-                            record(target,v,site);
+                        if(val.Overflow) recordSlot(target,val,site);
+                        else if(val.Consts!=null) {
+                            foreach(long v in val.Consts) {
+                                if(addr.OutParam && v==0 && skipOutZero!=null && skipOutZero.Contains(site)) { scan.UsedSkipOutZero.Add(site); continue; }
+                                record(target,v,site);
+                            }
                         }
                     }
                 }

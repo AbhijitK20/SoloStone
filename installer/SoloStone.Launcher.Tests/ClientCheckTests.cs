@@ -624,6 +624,14 @@ static partial class Program
         // conv.u native 64-bit widening: ldc.i4.m1; conv.u; conv.i8 -> 4294967295UL (Finding #7)
         var convU=ctype.DefineMethod("ConvUNative",MethodAttributes.Public|MethodAttributes.Static,typeof(void),Type.EmptyTypes).GetILGenerator();
         convU.Emit(OpCodes.Ldc_I4_M1); convU.Emit(OpCodes.Conv_U); convU.Emit(OpCodes.Conv_I8); convU.Emit(OpCodes.Call,takeWide); convU.Emit(OpCodes.Ret);
+        // Mixed-validity checked conversion: {1, -1} merged then conv.ovf.u1 retains Game.Box.One=1
+        var convOvf=ctype.DefineMethod("MixedConvOvf",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(bool)});
+        var coil=convOvf.GetILGenerator();
+        var coNeg=coil.DefineLabel(); var coJoin=coil.DefineLabel();
+        coil.Emit(OpCodes.Ldarg_0); coil.Emit(OpCodes.Brtrue_S,coNeg);
+        coil.Emit(OpCodes.Ldc_I4_1); coil.Emit(OpCodes.Br_S,coJoin);
+        coil.MarkLabel(coNeg); coil.Emit(OpCodes.Ldc_I4_M1);
+        coil.MarkLabel(coJoin); coil.Emit(OpCodes.Conv_Ovf_U1); coil.Emit(OpCodes.Box,gBox); coil.Emit(OpCodes.Call,takeObj); coil.Emit(OpCodes.Ret);
         // Back-edge loop propagating local into TakeMode (Finding #8)
         var loopM=ctype.DefineMethod("LoopMode",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(bool)});
         var lil=loopM.GetILGenerator();
@@ -651,6 +659,8 @@ static partial class Program
             "exclusive zero-based < 5 emits S0..S4 without pinning excluded bound 5");
         Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Wide\tMax32\t4294967295") && !cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Wide\tAllBits\t18446744073709551615"),
             "ldc.i4.m1; conv.u; conv.i8 widens to 4294967295");
+        Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Box\tOne\t1"),
+            "mixed-validity conv.ovf.u1 retains valid constant Game.Box.One=1");
         Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Mode\tHub\t3") && cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Mode\tAdventure\t13"),
             "back-edge loop propagates both Hub and Adventure into TakeMode");
         Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Mode\tDraft\t10"),
@@ -666,6 +676,19 @@ static partial class Program
         wideRange.MarkLabel(lw); wideRange.Emit(OpCodes.Ldc_I4_1); wideRange.Emit(OpCodes.Ret);
         var badMask=etype.DefineMethod("BadMask",MethodAttributes.Public|MethodAttributes.Static,typeof(void),Type.EmptyTypes).GetILGenerator();
         badMask.Emit(OpCodes.Ldc_I4,16); badMask.Emit(OpCodes.Call,takeFlags); badMask.Emit(OpCodes.Ret);
+        // > 64 distinct constants merged into an int local must propagate Overflow through ldloc to TakeMode.
+        var ovfM=etype.DefineMethod("OverflowLocal",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(int)});
+        var ovfil=ovfM.GetILGenerator();
+        var oLocal=ovfil.DeclareLocal(typeof(int));
+        var oJoin=ovfil.DefineLabel();
+        for(int i=0;i<65;i++) {
+            var oNext=ovfil.DefineLabel();
+            ovfil.Emit(OpCodes.Ldarg_0); ovfil.Emit(OpCodes.Ldc_I4,i); ovfil.Emit(OpCodes.Bne_Un,oNext);
+            ovfil.Emit(OpCodes.Ldc_I4,i); ovfil.Emit(OpCodes.Stloc,oLocal); ovfil.Emit(OpCodes.Br,oJoin);
+            ovfil.MarkLabel(oNext);
+        }
+        ovfil.Emit(OpCodes.Ldc_I4_0); ovfil.Emit(OpCodes.Stloc,oLocal);
+        ovfil.MarkLabel(oJoin); ovfil.Emit(OpCodes.Ldloc,oLocal); ovfil.Emit(OpCodes.Call,takeMode); ovfil.Emit(OpCodes.Ret);
         etype.CreateType();
         string edgeDll=Path.Combine(dir,"edge-plugin.dll"); edgeAsm.Save(edgeDll);
         var edgeBuild=BindingScan.Build(new[]{edgeDll},clientMeta,Path.Combine(dir,"no-extra"));
@@ -673,6 +696,8 @@ static partial class Program
             "wide enum range > 32 reports a failure instead of dropping silently");
         Check(edgeBuild.Failures.Any(f=>f.Contains("unresolved flags mask") && f.Contains("Game.Flags=16")),
             "unresolved [Flags] mask reports a failure instead of dropping silently");
+        Check(edgeBuild.Failures.Any(f=>f.Contains("enum constant set overflow") && f.Contains("Game.Mode")),
+            "overflowing constant set propagated through local fails Build: "+string.Join("; ",edgeBuild.Failures));
         // Duplicate enum name across two client DLLs resolves to the referenced assembly.
         string dllA=Path.Combine(dupDir,"Client.A.dll"), dllB=Path.Combine(dupDir,"Client.B.dll");
         Action<string,string,int> saveDup=(path,asmName,val)=>{
