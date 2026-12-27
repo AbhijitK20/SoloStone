@@ -592,23 +592,81 @@ internal static class LegacyCoreGiftsProof
         var immune = Board(g.Player2, "CS2_182");
         immune.IsImmune = true;
         Play(g, Give(g.Player1, "TOY_101"));
-        Check(g.Player1.Choice.Choices.Count == 3, "TOY_101 skips Stealthed and Immune enemy minions");
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET, "TOY_101 pick 1 uses TARGET choice");
+        Check(g.Player1.Choice.Choices.Count == 3 &&
+              g.Player1.Choice.Choices.Contains(e1.Id) &&
+              g.Player1.Choice.Choices.Contains(e2.Id) &&
+              g.Player1.Choice.Choices.Contains(g.Player2.Hero.Id),
+            "TOY_101 skips Stealthed and Immune enemy minions");
+        int pick1 = g.Player1.Choice.Choices[0];
         Choose(g, g.Player1, 0);
+        Check(((ICharacter)g.IdEntityDic[pick1]).Damage == 3, "TOY_101 pick 1 deals 3 to chosen target");
         g = Game.LoadSnapshotWithPools(g.SaveSnapshot(), g.OfflinePools);
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET &&
+              g.Player1.Choice.Choices.Count == 2 &&
+              !g.Player1.Choice.Choices.Contains(pick1),
+            "TOY_101 pick 2 uses TARGET choice and excludes pick 1 (post-snapshot)");
+        int pick2 = g.Player1.Choice.Choices[0];
         Choose(g, g.Player1, 0);
+        Check(((ICharacter)g.IdEntityDic[pick2]).Damage == 3, "TOY_101 pick 2 deals 3 to chosen target");
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET &&
+              g.Player1.Choice.Choices.Count == 1 &&
+              !g.Player1.Choice.Choices.Contains(pick1) &&
+              !g.Player1.Choice.Choices.Contains(pick2),
+            "TOY_101 pick 3 uses TARGET choice and excludes earlier picks");
+        int pick3 = g.Player1.Choice.Choices[0];
         Choose(g, g.Player1, 0);
-        int totalEnemyDmg = g.Player2.BoardZone.Sum(m => m.Damage) + g.Player2.Hero.Damage;
-        Check(totalEnemyDmg == 9, "TOY_101 deals 9 total across 3 different enemies (got " + totalEnemyDmg + ")");
+        Check(((ICharacter)g.IdEntityDic[pick1]).Damage == 3 &&
+              ((ICharacter)g.IdEntityDic[pick2]).Damage == 3 &&
+              ((ICharacter)g.IdEntityDic[pick3]).Damage == 3 &&
+              g.Player2.BoardZone.Sum(m => m.Damage) + g.Player2.Hero.Damage == 9,
+            "TOY_101 deals 3 damage individually to 3 distinct enemies");
+
+        // TOY_101 automatic replay randomizes targets across seeds (not stuck on Choices[0])
+        var huntressAutoTargets = new HashSet<int>();
+        for (int seed = 1; seed <= 20; seed++)
+        {
+            var autoGame = NewGame(seed: seed * 73 + 11);
+            var mA = Board(autoGame.Player2, "CS2_182");
+            var mB = Board(autoGame.Player2, "CS2_182");
+            var mC = Board(autoGame.Player2, "CS2_182");
+            autoGame.Player1[Generic.AutomaticDecisionTag] = 1;
+            var autoHuntress = Give(autoGame.Player1, "TOY_101");
+            Play(autoGame, autoHuntress);
+            int hitsThisSeed = 0;
+            if (autoGame.Player2.Hero.Damage == 3) { huntressAutoTargets.Add(autoGame.Player2.Hero.Id); hitsThisSeed++; }
+            if (mA.Damage == 3) { huntressAutoTargets.Add(mA.Id); hitsThisSeed++; }
+            if (mB.Damage == 3) { huntressAutoTargets.Add(mB.Id); hitsThisSeed++; }
+            if (mC.Damage == 3) { huntressAutoTargets.Add(mC.Id); hitsThisSeed++; }
+            Check(hitsThisSeed == 3 && autoGame.Player2.BoardZone.Sum(m => m.Damage) + autoGame.Player2.Hero.Damage == 9,
+                "TOY_101 automatic replay hits 3 distinct targets for 3 each");
+        }
+        Check(huntressAutoTargets.Count == 4,
+            "TOY_101 automatic replay randomizes across all 4 valid targets (got " + huntressAutoTargets.Count + ")");
 
         // TOY_101 also skips Immune/Stealthed enemy hero
         g = NewGame();
         g.Player2.Hero.IsImmune = true;
         var validOnly = Board(g.Player2, "CS2_182");
         Play(g, Give(g.Player1, "TOY_101"));
-        Check(g.Player1.Choice.Choices.Count == 1, "TOY_101 skips Immune enemy hero");
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET && g.Player1.Choice.Choices.Count == 1,
+            "TOY_101 skips Immune enemy hero with TARGET choice");
         Choose(g, g.Player1, 0);
         Check(validOnly.Damage == 3 && g.Player2.Hero.Damage == 0 && g.Player1.Choice == null,
             "TOY_101 hits only valid target once without double-hit or softlock");
+
+        // TOY_101 stops cleanly if lethal happens mid-battlecry
+        g = NewGame();
+        g.Player2.Hero.Damage = g.Player2.Hero.Health - 3;
+        Board(g.Player2, "CS2_182");
+        Board(g.Player2, "CS2_120");
+        Play(g, Give(g.Player1, "TOY_101"));
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET, "TOY_101 lethal case opens TARGET choice");
+        int oppHeroId = g.Player2.Hero.Id;
+        Check(g.Player1.Choice.Choices.Contains(oppHeroId), "TOY_101 offers enemy hero directly");
+        Choose(g, g.Player1, g.Player1.Choice.Choices.IndexOf(oppHeroId));
+        Check(g.Player2.Hero.IsDead && g.Player1.Choice == null,
+            "TOY_101 kills enemy hero mid-battlecry without crash or softlock");
 
         // TOY_102 Footman
         g = NewGame();
@@ -664,25 +722,79 @@ internal static class LegacyCoreGiftsProof
         ChooseById(cloned, cloned.Player1, "BG31_BOBt");
         Check(cloned.Player2.BoardZone.Single().IsFrozen, "BG31_BOBt freezes enemy minions (post-clone)");
 
-        // Action 2: Recruit a Minion (+3 Coins to opponent; skips Stealth/Immune)
+        // Action 2: Recruit a Minion (+3 Coins to opponent; skips Stealth/Immune; TARGET choice + mid-choice snapshot)
         g = NewGame();
         Board(g.Player2, "CS2_182");
         var hiddenOp = Board(g.Player2, "CS2_200");
         hiddenOp.HasStealth = true;
         Play(g, Give(g.Player1, "BG31_BOB"));
         ChooseById(g, g.Player1, "BG31_BOBt2");
-        Check(g.Player1.Choice.Choices.Count == 1 && g.IdEntityDic[g.Player1.Choice.Choices[0]].Card.Id == "CS2_182",
-            "BG31_BOBt2 skips Stealthed enemy minions");
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET &&
+              g.Player1.Choice.Choices.Count == 1 &&
+              g.IdEntityDic[g.Player1.Choice.Choices[0]].Card.Id == "CS2_182",
+            "BG31_BOBt2 skips Stealthed enemy minions and uses TARGET choice");
+        g = Game.LoadSnapshotWithPools(g.SaveSnapshot(), g.OfflinePools);
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET, "BG31_BOBt2 retains TARGET choice post-snapshot");
         Choose(g, g.Player1, 0);
         Check(g.Player1.HandZone.Any(p => p.Card.Id == "CS2_182") &&
               g.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3,
             "BG31_BOBt2 copies enemy minion to hand and gives opponent 3 Coins");
+
+        // Action 2: Recruit offers duplicate enemy minions by distinct entity IDs (before and after snapshot)
+        g = NewGame();
+        var dup1 = Board(g.Player2, "CS2_182");
+        var dup2 = Board(g.Player2, "CS2_182");
+        Play(g, Give(g.Player1, "BG31_BOB"));
+        ChooseById(g, g.Player1, "BG31_BOBt2");
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET &&
+              g.Player1.Choice.Choices.Count == 2 &&
+              g.Player1.Choice.Choices.Contains(dup1.Id) &&
+              g.Player1.Choice.Choices.Contains(dup2.Id),
+            "BG31_BOBt2 offers both identical enemy minions by distinct entity IDs");
+        g = Game.LoadSnapshotWithPools(g.SaveSnapshot(), g.OfflinePools);
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET &&
+              g.Player1.Choice.Choices.Count == 2 &&
+              g.Player1.Choice.Choices.Contains(dup1.Id) &&
+              g.Player1.Choice.Choices.Contains(dup2.Id),
+            "BG31_BOBt2 retains both distinct duplicate entity IDs post-snapshot");
+        Choose(g, g.Player1, 1);
+        Check(g.Player1.HandZone.Any(p => p.Card.Id == "CS2_182") &&
+              g.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3,
+            "BG31_BOBt2 picking second duplicate copies minion and gives opponent 3 Coins");
+
+        // Action 2: Recruit automatic replay randomizes target across seeds (real BG31_BOB recipe)
+        var bobRecruitPicks = new HashSet<string>();
+        for (int seed = 1; seed <= 80 && bobRecruitPicks.Count < 3; seed++)
+        {
+            var autoBob = NewGame(seed: seed * 97 + 5);
+            Board(autoBob.Player2, "CS2_182");
+            Board(autoBob.Player2, "CS2_120");
+            Board(autoBob.Player2, "CS2_200");
+            autoBob.Player1[Generic.AutomaticDecisionTag] = 1;
+            Play(autoBob, Give(autoBob.Player1, "BG31_BOB"));
+            if (autoBob.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3)
+            {
+                foreach (var h in autoBob.Player1.HandZone)
+                    if (h.Card.Id == "CS2_182" || h.Card.Id == "CS2_120" || h.Card.Id == "CS2_200")
+                        bobRecruitPicks.Add(h.Card.Id);
+            }
+        }
+        Check(bobRecruitPicks.Count == 3,
+            "BG31_BOBt2 automatic replay randomizes across all 3 enemy minions (got " + bobRecruitPicks.Count + ")");
+
+        // Action 2: Recruit with empty enemy board (0 Coins, no softlock)
+        g = NewGame();
+        Play(g, Give(g.Player1, "BG31_BOB"));
+        ChooseById(g, g.Player1, "BG31_BOBt2");
+        Check(g.Player1.Choice == null && g.Player2.HandZone.Count == 0,
+            "BG31_BOBt2 on empty enemy board gives 0 Coins and does not softlock");
 
         // Action 2: Recruit an enemy Bob the Bartender (no BG31_BOB prefix rejection)
         g = NewGame();
         Board(g.Player2, "BG31_BOB");
         Play(g, Give(g.Player1, "BG31_BOB"));
         ChooseById(g, g.Player1, "BG31_BOBt2");
+        Check(g.Player1.Choice.ChoiceType == ChoiceType.TARGET, "BG31_BOBt2 enemy Bob uses TARGET choice");
         ChooseById(g, g.Player1, "BG31_BOB");
         Check(g.Player1.HandZone.Any(p => p.Card.Id == "BG31_BOB") &&
               g.Player2.HandZone.Count(p => p.Card.Id == "GAME_005") == 3,

@@ -7,6 +7,7 @@ using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Identity;
 using SabberStoneCore.Model;
+using SabberStoneCore.Model.Effects;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
 using SabberStoneCore.Tasks.SimpleTasks;
@@ -119,15 +120,19 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             });
 
             // [TOY_101] Night Elf Huntress — Battlecry: Deal 3 damage to three different enemies. (You pick the targets!)
+            var huntressTarget = new SelectorSpec(
+                SelectorSource.Board, SelectorSide.Enemy, includeHeroes: true,
+                groupKey: "toy101-huntress", excludeEarlierPicks: true,
+                ifEmpty: EmptySelectorAction.StopRecipe, randomizeAutomatic: true);
             Reg(109165, "TOY_101", card => card.Power = new Power
             {
                 PowerTask = new DecisionBattlecryTask("client/TOY_101/v1",
-                    new DiscoverThenContinueTask(HuntressOffers),
-                    new CustomTask((g, c, s, t, stack) => HuntressHit(g, c, s, stack, 1)),
-                    new DiscoverThenContinueTask(HuntressOffers),
-                    new CustomTask((g, c, s, t, stack) => HuntressHit(g, c, s, stack, 2)),
-                    new DiscoverThenContinueTask(HuntressOffers),
-                    new CustomTask((g, c, s, t, stack) => HuntressHit(g, c, s, stack, 3)))
+                    new SelectEntityThenContinueTask(huntressTarget),
+                    new CustomTask(HuntressHit),
+                    new SelectEntityThenContinueTask(huntressTarget),
+                    new CustomTask(HuntressHit),
+                    new SelectEntityThenContinueTask(huntressTarget),
+                    new CustomTask(HuntressHit))
             });
 
             // [TOY_102] Footman — Taunt. Adjacent minions are Immune while attacking.
@@ -185,7 +190,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 PowerTask = new DecisionBattlecryTask("client/BG31_BOB/v1",
                     new DiscoverThenContinueTask((g, c, s, stack) => BobActionCards.Value),
                     new CustomTask(BobResolveAction),
-                    new DiscoverThenContinueTask(BobRecruitOffers),
+                    new SelectEntityThenContinueTask(new SelectorSpec(
+                        SelectorSource.CapturedBoard, SelectorSide.Enemy, cardType: CardType.MINION,
+                        ifEmpty: EmptySelectorAction.Continue, randomizeAutomatic: true)),
                     new CustomTask(BobResolveRecruit),
                     new DiscoverThenContinueTask(BobRefreshOffers, DiscoverRealRules.PrepareDiscover),
                     new CustomTask(BobResolveRefresh))
@@ -217,52 +224,20 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         private static bool IsTargetableEnemyMinion(Minion minion) =>
             minion != null && !minion.IsDead && !minion.ToBeDestroyed && !minion.HasStealth && !minion.IsImmune && !minion.Untouchable;
 
-        private static bool IsTargetableEnemyHero(Hero hero) =>
-            hero != null && !hero.IsDead && !hero.IsImmune && !hero.HasStealth;
-
-        private static Card[] HuntressOffers(Game g, Controller c, IEntity source, TaskStack stack)
+        private static void HuntressHit(Game g, Controller c, IEntity source, IPlayable target, TaskStack stack)
         {
-            var candidates = c.Opponent.BoardZone.Interactable
-                .Where(IsTargetableEnemyMinion)
-                .Cast<ICharacter>()
-                .Concat(IsTargetableEnemyHero(c.Opponent.Hero) ? new ICharacter[] { c.Opponent.Hero } : Array.Empty<ICharacter>())
-                .Where(ch => ch.Id != stack.Number1 && ch.Id != stack.Number2 && ch.Id != stack.Number3)
-                .ToArray();
-            // Encode target entity id in a synthetic card copy's TAG_SCRIPT_DATA_NUM_1 so duplicates on board stay distinct.
-            return candidates.Select(ch =>
-            {
-                var raw = ch.Card.Tags
-                    .Where(kv => kv.Key != GameTag.COLLECTIBLE)
-                    .ToDictionary(kv => kv.Key, kv => kv.Value);
-                raw[GameTag.TAG_SCRIPT_DATA_NUM_1] = ch.Id;
-                var card = new Card(ch.Card.Id, ch.Card.AssetId,
-                    raw.Select(kv => new Tag(kv.Key, kv.Value))
-                        .Append(new Tag(GameTag.CARDNAME, ch.Card.Name ?? ch.Card.Id))
-                        .Append(new Tag(GameTag.CARDTEXT, "Deal 3 damage to this enemy."))
-                        .ToArray(),
-                    new Dictionary<PlayReq, int>(), Array.Empty<string>(), Array.Empty<Tag>(), preserveText: true);
-                card.Implemented = true;
-                card.ExcludeFromLegacyRandomPools = true;
-                return card;
-            }).ToArray();
-        }
-
-        private static void HuntressHit(Game g, Controller c, IEntity source, TaskStack stack, int slot)
-        {
-            var chosen = stack.Playables?.LastOrDefault();
-            if (chosen == null) return;
-            int targetId = chosen.Card[GameTag.TAG_SCRIPT_DATA_NUM_1];
-            if (targetId == 0 || targetId == stack.Number1 || targetId == stack.Number2 || targetId == stack.Number3) return;
-            if (slot == 1) stack.Number1 = targetId;
-            else if (slot == 2) stack.Number2 = targetId;
-            else stack.Number3 = targetId;
-            if (g.IdEntityDic.TryGetValue(targetId, out IPlayable entity) && entity is ICharacter target && !target.IsDead)
-                Generic.DamageCharFunc((IPlayable)source, target, 3, false);
+            if (g.State != State.RUNNING) return;
+            int targetId = g.Resolution.CurrentEffect?.LastSelectionEntityId ?? 0;
+            if (targetId == 0) return;
+            if (g.IdEntityDic.TryGetValue(targetId, out IPlayable entity) && entity is ICharacter victim && !victim.IsDead)
+                Generic.DamageCharFunc((IPlayable)source, victim, 3, false);
             g.DeathProcessingAndAuraUpdate();
         }
 
         private static void BobResolveAction(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
+            if (g.Resolution.CurrentEffect != null)
+                g.Resolution.CurrentEffect.CapturedCandidateIds = Array.Empty<int>();
             var chosen = stack.Playables?.LastOrDefault();
             if (chosen == null) { stack.Number = 0; return; }
             switch (chosen.Card.Id)
@@ -274,6 +249,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                     break;
                 case "BG31_BOBt2":
                     stack.Number = 2;
+                    if (g.Resolution.CurrentEffect != null)
+                        g.Resolution.CurrentEffect.CapturedCandidateIds = c.Opponent.BoardZone.Interactable
+                            .Where(IsTargetableEnemyMinion)
+                            .Select(m => m.Id)
+                            .Distinct()
+                            .OrderBy(id => id)
+                            .ToArray();
                     break;
                 case "BG31_BOBt3":
                     stack.Number = 3;
@@ -301,23 +283,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             }
         }
 
-        private static Card[] BobRecruitOffers(Game g, Controller c, IEntity s, TaskStack stack)
-        {
-            if (stack.Number != 2) return Array.Empty<Card>();
-            return c.Opponent.BoardZone.Interactable
-                .Where(IsTargetableEnemyMinion)
-                .Select(m => m.Card)
-                .Distinct(CardIdentity.Comparer)
-                .ToArray();
-        }
-
         private static void BobResolveRecruit(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
             if (stack.Number != 2) return;
-            var chosen = stack.Playables?.LastOrDefault();
-            if (chosen == null) return;
-            Generic.RemoveFromZone(c, chosen);
-            Generic.AddHandPhase.Invoke(c, chosen);
+            int targetId = g.Resolution.CurrentEffect?.LastSelectionEntityId ?? 0;
+            if (targetId == 0 || !g.IdEntityDic.TryGetValue(targetId, out IPlayable picked) || !(picked is Minion minion))
+                return;
+            if (!c.HandZone.IsFull)
+                Generic.AddHandPhase.Invoke(c, Entity.FromCard(c, minion.Card,
+                    new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }));
             Card coin = Cards.FromId("GAME_005");
             if (coin != null)
             {
