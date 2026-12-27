@@ -447,7 +447,8 @@ namespace SabberStoneCore.Actions
                     if (HeraldRules.SoldierFactor(minion) > 1)
                         minion.SetCostValue(HeraldRules.TierCost(minion), persistent: false);
                 }
-                if (playedFromHand && CardSets.Client.Sets.Wild.SunkenCity.TryCounterPlayedMinion(c, minion, out Minion okani))
+                Minion okani = null;
+                if (playedFromHand && CardSets.Client.WildEffectHooks.TryCounterPlayedMinion?.Invoke(c, minion, out okani) == true)
                 {
                     if (game.History)
                     {

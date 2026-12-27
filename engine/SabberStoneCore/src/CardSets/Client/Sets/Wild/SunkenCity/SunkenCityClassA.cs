@@ -29,6 +29,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         private static void Druid(Action<int, string, Action<Card>> r)
         {
             // [TSC_650] Flipper Friends (5) — Choose One (tokens TSC_650a/d/t/t4 live in CoreFlipperFriends.cs).
+            SabberStoneCore.Loader.ChooseOneOptions.Overrides["TSC_650"] = new[] { "TSC_650a", "TSC_650d" };
             R(r, 73462, "TSC_650");
 
             // [TSC_651] Seaweed Strike (3) — Deal 4 damage to a minion. If you played a Naga while holding this, also give your hero +4 Attack this turn.
