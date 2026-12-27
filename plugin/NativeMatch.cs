@@ -9102,7 +9102,10 @@ public sealed class NativeMatch
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
             || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
-            || SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || tag == SabberStoneCore.Actions.CannonRules.FiresThisGame;
+            || SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || tag == SabberStoneCore.Actions.CannonRules.FiresThisGame
+            || tag == SabberStoneCore.Model.Entities.Playable.SequentialChooseBothTag
+            || SabberStoneCore.Actions.SpellDamageRules.IsInternalTag(tag)
+            || SabberStoneCore.CardSets.Client.Adventures.Duels.DuelsHeroesBatch1.IsInternalTag(tag);
 #else
         return false;
 #endif

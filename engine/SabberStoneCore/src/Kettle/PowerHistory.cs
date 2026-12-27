@@ -34,6 +34,8 @@ namespace SabberStoneCore.Kettle
             Actions.TitansAnomalyRules.IsInternalTag(tag) || Actions.TitanRules.IsInternalTag(tag) || Actions.StarshipRules.IsInternalTag(tag) || Actions.PlagueRules.IsInternalTag(tag)
             || Actions.CombatRules.IsInternalTag(tag) || Actions.TurnQueueRules.IsInternalTag(tag) || Actions.RepeatRules.IsInternalTag(tag)
             || tag == Actions.OutcastRules.PlayedFromEdgeTag || tag == Actions.QuickdrawRules.PrimaryTag || tag == Actions.WeaponBorrowRules.BindingState || tag == Actions.StartOfTurnDecisionRules.LastTickTurnTag || Actions.ExcavateRules.IsInternalTag(tag) || Actions.LeylineRules.IsInternalTag(tag) || Actions.ShatterRules.IsInternalTag(tag)
+            || tag == Model.Entities.Playable.SequentialChooseBothTag || Actions.SpellDamageRules.IsInternalTag(tag)
+            || CardSets.Client.Adventures.Duels.DuelsHeroesBatch1.IsInternalTag(tag)
             || Actions.HandProgressRules.IsInternalTag(tag) || Actions.InfuseRules.IsInternalTag(tag) || Actions.SecretRules.IsInternalTag(tag) || Actions.CardClassRules.IsInternalTag(tag) || Actions.HonorableKillRules.IsInternalTag(tag) || IsPrivateAdventureTag(tag);
 
         internal static Dictionary<GameTag, int> SnapshotTags(IDictionary<GameTag, int> tags) =>

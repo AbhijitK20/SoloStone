@@ -45,6 +45,10 @@ if (args.Contains("--wild-greatest-hits")) { WildGreatestHitsProof.Run(); return
 if (args.Contains("--stormwind-low-risk-only")) { StormwindLowRiskProof.Run(); return; }
 if (args.Contains("--barrens-ranked-only")) { BarrensRankedSpellsProof.Run(); return; }
 if (args.Contains("--black-temple")) { BlackTempleProof.Run(); return; }
+if (args.Contains("--duels-primitives")) { DuelsEnginePrimitivesProof.Run(); return; }
+if (args.Contains("--duels-heroes")) { DuelsHeroesProof.Run(); return; }
+if (args.Contains("--duels-treasures")) { DuelsTreasuresProof.Run(); return; }
+if (args.Contains("--duels-season1")) { DuelsSeason1Proof.Run(); return; }
 if (args.Contains("--darkmoon")) { DarkmoonFaireProof.Run(); return; }
 if (args.Contains("--dragons")) { DragonsProof.Run(); return; }
 if (args.Contains("--wild-quick-wins")) { WildQuickWinsProof.Run(); return; }
@@ -723,6 +727,10 @@ UldumProof.Run();
 WildSetsProof.Run();
 WildGreatestHitsProof.Run();
 BlackTempleProof.Run();
+DuelsEnginePrimitivesProof.Run();
+DuelsHeroesProof.Run();
+DuelsTreasuresProof.Run();
+DuelsSeason1Proof.Run();
 DarkmoonFaireProof.Run();
 DragonsProof.Run();
 WildQuickWinsProof.Run();
