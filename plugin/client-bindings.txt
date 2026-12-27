@@ -1676,7 +1676,8 @@ M	Assembly-CSharp	DeckRule_SideboardSubset	IsDeckValid	*
 M	Assembly-CSharp	DeckRule_SideboardSubset	IsInAllowedSubset	*
 M	Assembly-CSharp	DeckRule_TouristLimit	CanAddToDeck	*
 M	Assembly-CSharp	DeckRule_TouristLimit	IsDeckValid	*
-M	Assembly-CSharp	DeckRuleset	CanAddToDeck	*
+M	Assembly-CSharp	DeckRuleset	CanAddToDeck	System.Boolean(EntityDef,TAG_PREMIUM,CollectionDeck,RuleInvalidReason&,DeckRule&,DeckRule+RuleType[]) | M	Assembly-CSharp	DeckRuleset	CanAddToDeck	System.Boolean(EntityDef,TAG_PREMIUM,System.Int32,CollectionDeck,RuleInvalidReason&,DeckRule&,DeckRule+RuleType[])
+M	Assembly-CSharp	DeckRuleset	CanAddToDeck	System.Boolean(EntityDef,TAG_PREMIUM,CollectionDeck,System.Collections.Generic.List`1<RuleInvalidReason>&,System.Collections.Generic.List`1<DeckRule>&,DeckRule+RuleType[]) | M	Assembly-CSharp	DeckRuleset	CanAddToDeck	System.Boolean(EntityDef,TAG_PREMIUM,System.Int32,CollectionDeck,System.Collections.Generic.List`1<RuleInvalidReason>&,System.Collections.Generic.List`1<DeckRule>&,DeckRule+RuleType[])
 M	Assembly-CSharp	DeckRuleset	Filter	*
 M	Assembly-CSharp	DeckRuleset	GetDeckSize	*
 M	Assembly-CSharp	DeckRuleset	GetDeckSizeWhileEditing	*

@@ -30,36 +30,42 @@ internal static partial class PoweredUpGlowTests
         var harmony = new Harmony("offline.tests.wild.tourists.deckrules");
         try
         {
-            // Verify every Tourist rule Harmony prefix/postfix binds cleanly to the pinned 37.0 method parameters.
-            foreach (var check in new[] {
-                (typeof(DeckRule_IsClassCardOrNeutral), nameof(DeckRule_IsClassCardOrNeutral.Filter),
-                    new[] { typeof(EntityDef), typeof(CollectionDeck), typeof(List<DeckRule.RuleType>) }, "LocalClassRuleFilter"),
-                (typeof(DeckRule_IsClassCardOrNeutral), nameof(DeckRule_IsClassCardOrNeutral.CanAddToDeck),
-                    new[] { typeof(EntityDef), typeof(TAG_PREMIUM), typeof(CollectionDeck), typeof(List<DeckRule.RuleType>), typeof(RuleInvalidReason).MakeByRefType() }, "LocalClassRuleCanAdd"),
-                (typeof(DeckRule_IsClassCardOrNeutral), nameof(DeckRule_IsClassCardOrNeutral.IsDeckValid),
-                    new[] { typeof(CollectionDeck), typeof(List<DeckRule.RuleType>), typeof(RuleInvalidReason).MakeByRefType() }, "LocalClassRuleDeckValid"),
-                (typeof(DeckRule_TouristLimit), nameof(DeckRule_TouristLimit.CanAddToDeck),
-                    new[] { typeof(EntityDef), typeof(TAG_PREMIUM), typeof(CollectionDeck), typeof(List<DeckRule.RuleType>), typeof(RuleInvalidReason).MakeByRefType() }, "LocalTouristLimitCanAdd"),
-                (typeof(DeckRule_TouristLimit), nameof(DeckRule_TouristLimit.IsDeckValid),
-                    new[] { typeof(CollectionDeck), typeof(List<DeckRule.RuleType>), typeof(RuleInvalidReason).MakeByRefType() }, "LocalTouristLimitDeckValid"),
-                (typeof(DeckRuleset), nameof(DeckRuleset.Filter),
-                    new[] { typeof(EntityDef), typeof(CollectionDeck), typeof(DeckRule).MakeByRefType(), typeof(DeckRule.RuleType[]) }, "LocalRulesetFilter"),
-                (typeof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck),
-                    new[] { typeof(EntityDef), typeof(TAG_PREMIUM), typeof(CollectionDeck), typeof(RuleInvalidReason).MakeByRefType(), typeof(DeckRule).MakeByRefType(), typeof(DeckRule.RuleType[]) }, "LocalRulesetCanAddSingle"),
-                (typeof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck),
-                    new[] { typeof(EntityDef), typeof(TAG_PREMIUM), typeof(CollectionDeck), typeof(List<RuleInvalidReason>).MakeByRefType(), typeof(List<DeckRule>).MakeByRefType(), typeof(DeckRule.RuleType[]) }, "LocalRulesetCanAddList"),
-                (typeof(DeckRuleset), nameof(DeckRuleset.IsDeckValid),
-                    new[] { typeof(CollectionDeck), typeof(IList<DeckRuleViolation>).MakeByRefType(), typeof(DeckRule.RuleType[]) }, "LocalRulesetDeckValid"),
-                (typeof(CollectionManager), nameof(CollectionManager.StartEditingDeck),
-                    new[] { typeof(CollectionDeck), typeof(object) }, "LogEditingDeckRuleset")
+            // Verify every Tourist rule Harmony prefix/postfix binds cleanly to both 37.0 and 37.2 method parameters.
+            foreach (var check in new (string Label, System.Reflection.MethodBase Target, string Hook)[] {
+                ("DeckRule_IsClassCardOrNeutral.Filter",
+                    AccessTools.Method(typeof(DeckRule_IsClassCardOrNeutral), nameof(DeckRule_IsClassCardOrNeutral.Filter),
+                        new[] { typeof(EntityDef), typeof(CollectionDeck), typeof(List<DeckRule.RuleType>) }), "LocalClassRuleFilter"),
+                ("DeckRule_IsClassCardOrNeutral.CanAddToDeck",
+                    AccessTools.Method(typeof(DeckRule_IsClassCardOrNeutral), nameof(DeckRule_IsClassCardOrNeutral.CanAddToDeck)), "LocalClassRuleCanAdd"),
+                ("DeckRule_IsClassCardOrNeutral.IsDeckValid",
+                    AccessTools.Method(typeof(DeckRule_IsClassCardOrNeutral), nameof(DeckRule_IsClassCardOrNeutral.IsDeckValid),
+                        new[] { typeof(CollectionDeck), typeof(List<DeckRule.RuleType>), typeof(RuleInvalidReason).MakeByRefType() }), "LocalClassRuleDeckValid"),
+                ("DeckRule_TouristLimit.CanAddToDeck",
+                    AccessTools.Method(typeof(DeckRule_TouristLimit), nameof(DeckRule_TouristLimit.CanAddToDeck)), "LocalTouristLimitCanAdd"),
+                ("DeckRule_TouristLimit.IsDeckValid",
+                    AccessTools.Method(typeof(DeckRule_TouristLimit), nameof(DeckRule_TouristLimit.IsDeckValid),
+                        new[] { typeof(CollectionDeck), typeof(List<DeckRule.RuleType>), typeof(RuleInvalidReason).MakeByRefType() }), "LocalTouristLimitDeckValid"),
+                ("DeckRuleset.Filter",
+                    AccessTools.Method(typeof(DeckRuleset), nameof(DeckRuleset.Filter),
+                        new[] { typeof(EntityDef), typeof(CollectionDeck), typeof(DeckRule).MakeByRefType(), typeof(DeckRule.RuleType[]) }), "LocalRulesetFilter"),
+                ("DeckRuleset.CanAddToDeck(single)",
+                    NativeClientApi.RulesetCanAddSingleMethod, "LocalRulesetCanAddSingle"),
+                ("DeckRuleset.CanAddToDeck(list)",
+                    NativeClientApi.RulesetCanAddListMethod, "LocalRulesetCanAddList"),
+                ("DeckRuleset.IsDeckValid",
+                    AccessTools.Method(typeof(DeckRuleset), nameof(DeckRuleset.IsDeckValid),
+                        new[] { typeof(CollectionDeck), typeof(IList<DeckRuleViolation>).MakeByRefType(), typeof(DeckRule.RuleType[]) }), "LocalRulesetDeckValid"),
+                ("CollectionManager.StartEditingDeck",
+                    AccessTools.Method(typeof(CollectionManager), nameof(CollectionManager.StartEditingDeck),
+                        new[] { typeof(CollectionDeck), typeof(object) }), "LogEditingDeckRuleset")
             })
             {
-                var target = AccessTools.Method(check.Item1, check.Item2, check.Item3);
-                var hook = AccessTools.Method(typeof(NativeTouristDeckRules), check.Item4);
-                Check(target != null && hook != null, "tourist rule hook target/method found: " + check.Item1.Name + "." + check.Item2);
+                var target = check.Target;
+                var hook = AccessTools.Method(typeof(NativeTouristDeckRules), check.Hook);
+                Check(target != null && hook != null, "tourist rule hook target/method found: " + check.Label);
                 var names = target.GetParameters().Select(p => p.Name).ToArray();
                 Check(hook.GetParameters().All(p => p.Name.StartsWith("__") || names.Contains(p.Name)),
-                    "tourist rule hook parameter names bind: " + check.Item4 + " -> " + string.Join(",", names));
+                    "tourist rule hook parameter names bind: " + check.Hook + " -> " + string.Join(",", names));
             }
 
             // Verify CollectionDeck.CanAddCard has the named ignoreRules parameter expected by EnforcePersonalCopyLimit.
