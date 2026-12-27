@@ -146,6 +146,7 @@ internal static class PluginSourcePins
         if (!disconnectBody.Contains("private static bool SuppressIdleKick() => false;"))
             failures.Add("the idle-kick guard must stay trivial and off (InactivePlayerKicker.Update calls it every frame, #185 review)");
         DeckImportPins(root, failures);
+        ClientEnumManifestPins(root, failures);
         RunModePins(root, failures);
         WeaponDurabilityAndHandPositionPins(root, failures);
         CollectionUiPins(root, failures);
@@ -752,5 +753,27 @@ internal static class PluginSourcePins
             "NativeWeaponDurabilityGate.ApplicationFocus(focused);" })
             if (!probe.Contains(required, StringComparison.Ordinal))
                 failures.Add("OfflineProbe lost weapon durability gate focus forwarding: " + required);
+    }
+
+    // #852: V rows pin baked client enum values so a shifted client enum fails V1 and native-bindings instead of silently drifting.
+    private static void ClientEnumManifestPins(string root, List<string> failures)
+    {
+        var rows = File.ReadAllLines(Path.Combine(root, "plugin/client-bindings.txt"))
+            .Where(line => line.StartsWith("V\t", StringComparison.Ordinal)).ToArray();
+        if (rows.Length == 0) { failures.Add("client-bindings.txt has no V rows pinning client enum values"); return; }
+        var pinnedTypes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string row in rows)
+        {
+            string[] parts = row.Split('\t');
+            if (parts.Length != 5 || parts[1].Length == 0 || parts[2].Length == 0 || parts[3].Length == 0
+                || !(long.TryParse(parts[4], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out _)
+                    || ulong.TryParse(parts[4], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)))
+                failures.Add("client-bindings.txt has a malformed V row: " + row);
+            else pinnedTypes.Add(parts[2]);
+        }
+        foreach (string requiredType in new[] { "Box+ButtonType", "Box+State", "SceneMgr+Mode", "GameEntityOption",
+            "CollectionUtils+ViewMode", "EmoteType", "CollectionDeck+ChangeSource", "DeckRule+RuleType", "UIEventType" })
+            if (!pinnedTypes.Contains(requiredType))
+                failures.Add("client-bindings.txt is missing V rows for fragile client enum: " + requiredType);
     }
 }
