@@ -172,7 +172,8 @@ internal static class CraftingChecks
             profile.CommitChange(next => { next.DustBalance = 10000; return true; });
             var ledger = new LocalCraftingLedger(profile);
 
-            foreach (string id in new[] { "CS2_181", "EX1_091", "EX1_402", "EX1_556" })
+            foreach (string id in new[] { "CS2_181", "EX1_091", "EX1_402", "EX1_556", "EX1_179", "EX1_186", "EX1_187", "EX1_190", "EX1_116", "CS2_028",
+                "CORE_CS2_231", "CORE_EDR_004", "CORE_FP1_011", "CORE_VAN_EX1_572" })
             {
                 Check(LocalCrafting.GetIneligibility(id) == CraftIneligibility.None, "admitted Wild pack card is eligible: " + id);
                 Check(LocalCrafting.TryGetPrice(id, out int buy, out int sell) && buy > 0 && sell > 0,

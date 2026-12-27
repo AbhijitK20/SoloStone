@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 31,
+  "currentPoolVersion": 32,
   "boosterId": 714,
   "expansions": [
     {
@@ -3046,6 +3046,13 @@
       "label": "wave-31-etc-zilliax",
       "cards": [
         "ETC_080", "TOY_330"
+      ]
+    },
+    {
+      "poolVersion": 32,
+      "label": "wave-32-classic-replacements",
+      "cards": [
+        "EX1_179", "EX1_186", "EX1_187", "EX1_190"
       ]
     }
   ]

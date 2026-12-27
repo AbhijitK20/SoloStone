@@ -42,7 +42,8 @@ public static class LocalCrafting
     private static readonly HashSet<string> CraftableIds = new HashSet<string>(
         // Fabled primaries and sideboard owners are ordinary legendaries here (owner 2026-10-30).
         LocalShop.StandardCollectionCards.Concat(LocalDecks.ClassicCards.Value).Concat(LocalDecks.WildCards.Value)
-            .Concat(LocalDecks.HallOfFameCollectionCards).Select(card => card.Id), StringComparer.Ordinal);
+            .Concat(LocalDecks.HallOfFameCollectionCards).Concat(LocalDecks.ExpertLegacyCollectionCards)
+            .Select(card => card.Id), StringComparer.Ordinal);
 
     private static readonly HashSet<string> GrantOnlyIds = new HashSet<string>(
         LocalWelcomeGift.HistoricalCardIds, StringComparer.Ordinal);
@@ -59,7 +60,7 @@ public static class LocalCrafting
     {
         if (string.IsNullOrEmpty(cardId)) return CraftIneligibility.UnknownCard;
         if (GrantOnlyIds.Contains(cardId)) return CraftIneligibility.GrantOnly;
-        if (LocalCardCatalog.IsCore(cardId)) return CraftIneligibility.CoreCard;
+        if (LocalCardCatalog.IsCore(cardId) && !LocalDecks.IsAdmittedWildCard(cardId)) return CraftIneligibility.CoreCard;
         if (!Definitions.TryGetValue(cardId, out var card)) return CraftIneligibility.UnknownCard;
         if (card[GameTag.PREMIUM] != 0) return CraftIneligibility.Premium;
         if (!PricedType(card)) return CraftIneligibility.HeroOrNonCard;
