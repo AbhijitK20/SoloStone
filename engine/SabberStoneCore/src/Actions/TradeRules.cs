@@ -15,7 +15,7 @@ namespace SabberStoneCore.Actions
             new Dictionary<int, Action<Game, Controller, IPlayable>>();
         private static readonly Dictionary<int, Action<Game, Controller, IPlayable>> AfterDrawHandlers =
             new Dictionary<int, Action<Game, Controller, IPlayable>>();
-        private static readonly HashSet<int> TradeDiscoverMinions = new HashSet<int>();
+        private static readonly CardDefinitionSet TradeDiscoverMinions = new CardDefinitionSet();
 
         public static void RegisterBeforeDraw(int dbfId, Action<Game, Controller, IPlayable> handler) =>
             BeforeDrawHandlers[dbfId] = handler ?? throw new ArgumentNullException(nameof(handler));
@@ -26,7 +26,7 @@ namespace SabberStoneCore.Actions
         public static void DeclareTradeDiscover(Card minionCard)
         {
             if (minionCard == null) throw new ArgumentNullException(nameof(minionCard));
-            TradeDiscoverMinions.Add(minionCard.AssetId);
+            TradeDiscoverMinions.Add(minionCard);
         }
 
         internal static void OnTradedBeforeDraw(Game game, Controller controller, IPlayable source)
@@ -55,9 +55,9 @@ namespace SabberStoneCore.Actions
 
         internal static bool TryDiscoverReplacement(Game game, Controller controller, IPlayable source)
         {
-            if (TradeDiscoverMinions.Count == 0 || controller.Choice != null) return false;
+            if (TradeDiscoverMinions.IsEmpty || controller.Choice != null) return false;
             var jaxon = controller.BoardZone.Interactable.FirstOrDefault(m =>
-                !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && TradeDiscoverMinions.Contains(m.Card.AssetId));
+                !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && TradeDiscoverMinions.Includes(m.Card));
             if (jaxon == null) return false;
 
             var remaining = controller.DeckZone.Where(p => p.Id != source.Id).ToList();

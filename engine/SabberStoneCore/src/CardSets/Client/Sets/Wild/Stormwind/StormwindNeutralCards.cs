@@ -387,6 +387,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Stormwind
                         SingleTask = new CustomTask((g, c, s, t, stack) =>
                         {
                             if (!(s is Enchantment e) || !(e.Target is Minion prisoner)
+                                // untouchable-ok: checks the enchantment's own dormant prisoner directly
                                 || prisoner.Zone != c.BoardZone || !prisoner.IsDormant || prisoner.IsSilenced
                                 || t?.Id == prisoner.Id) return;
                             int rem = e[GameTag.TAG_SCRIPT_DATA_NUM_1];

@@ -32,7 +32,7 @@ namespace SabberStoneCore.Actions
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
         private static readonly Dictionary<int, int> HeroExtraDamageSources = new Dictionary<int, int>();
-        private static readonly HashSet<int> HeroDamageRedirectEnchantments = new HashSet<int>();
+        private static readonly CardDefinitionSet HeroDamageRedirectEnchantments = new CardDefinitionSet();
 
         public static void DeclareHeroExtraDamage(Card minionCard, int amount)
         {
@@ -59,13 +59,13 @@ namespace SabberStoneCore.Actions
         public static void DeclareHeroDamageRedirect(Card playerEnchantment)
         {
             if (playerEnchantment == null) throw new ArgumentNullException(nameof(playerEnchantment));
-            HeroDamageRedirectEnchantments.Add(playerEnchantment.AssetId);
+            HeroDamageRedirectEnchantments.Add(playerEnchantment);
         }
 
         internal static bool HasHeroDamageRedirect(Hero hero) =>
-            hero != null && HeroDamageRedirectEnchantments.Count != 0
+            hero != null && !HeroDamageRedirectEnchantments.IsEmpty
             && hero.Game.CurrentPlayer == hero.Controller
-            && hero.Controller.AppliedEnchantments?.Any(e => HeroDamageRedirectEnchantments.Contains(e.Card.AssetId)) == true;
+            && hero.Controller.AppliedEnchantments?.Any(e => HeroDamageRedirectEnchantments.Includes(e.Card)) == true;
 
         internal static void PreventOutgoingAttackDamage(Card card) => NoOutgoingAttackDamage.Add(card);
         internal static int OutgoingAttackDamage(ICharacter source) =>

@@ -98,7 +98,7 @@ namespace SabberStoneCore.Actions
             !m.IsSilenced && !m.IsDormant && !m.ToBeDestroyed && Sources.TryGetValue(m.Card.AssetId,out var declared) && declared == kind);
 
         private static readonly Dictionary<int, int> OverloadPowerCasts = new Dictionary<int, int>();
-        private static readonly HashSet<int> AllSpellsTwiceEnchantments = new HashSet<int>();
+        private static readonly CardDefinitionSet AllSpellsTwiceEnchantments = new CardDefinitionSet();
         internal static void DeclareOverloadPower(Card heroPower, int extraCasts = 1)
         {
             if (extraCasts < 1) throw new System.ArgumentOutOfRangeException(nameof(extraCasts));
@@ -106,14 +106,14 @@ namespace SabberStoneCore.Actions
         }
 
         public static void DeclareAllSpellsTwice(Card playerEnchantment) =>
-            AllSpellsTwiceEnchantments.Add(playerEnchantment.AssetId);
+            AllSpellsTwiceEnchantments.Add(playerEnchantment);
 
         public static int QualifiedSource(IPlayable card, int cost)
         {
             if (!(card is Spell)) return 0;
-            if (AllSpellsTwiceEnchantments.Count != 0 && card.Controller.AppliedEnchantments != null)
+            if (!AllSpellsTwiceEnchantments.IsEmpty && card.Controller.AppliedEnchantments != null)
             {
-                var allTwice = card.Controller.AppliedEnchantments.FirstOrDefault(e => AllSpellsTwiceEnchantments.Contains(e.Card.AssetId));
+                var allTwice = card.Controller.AppliedEnchantments.FirstOrDefault(e => AllSpellsTwiceEnchantments.Includes(e.Card));
                 if (allTwice != null) return allTwice.Id;
             }
             if (OverloadPowerCasts.Count != 0 && card.Card.HasOverload && card.Controller.Hero?.HeroPower is HeroPower power
