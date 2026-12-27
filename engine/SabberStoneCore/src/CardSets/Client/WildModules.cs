@@ -18,6 +18,24 @@ namespace SabberStoneCore.CardSets.Client
     {
         /// <summary>True while the controller's spells hit Poisonous (Professor Slate, SCH_539).</summary>
         internal static Func<Controller, bool> PoisonousSpells;
+        /// <summary>Called after HandZone stabilizes (Add/Remove/DrainCardState) for hand-adjacency collisions.</summary>
+        internal static Action<Controller> OnHandStabilized;
+        /// <summary>Called when a card enters HandZone to reset hand-only adjacency counters.</summary>
+        internal static Action<IPlayable> OnCardEnteredHand;
+        /// <summary>Called in PlayCard before removing a hand card to record adjacent plays and adjoining runs.</summary>
+        internal static Action<IPlayable> OnCaptureHandPlay;
+        /// <summary>Called in FinishCardPlay to clean up temporary hand-play markers.</summary>
+        internal static Action<IPlayable> OnFinishHandPlay;
+        /// <summary>Called when a minion is overhealed (excess &gt; 0) with (minion, source, excess).</summary>
+        internal static Action<Minion, IPlayable, int> OnMinionOverhealed;
+        /// <summary>Returns extra damage-doubling count for a minion hit (e.g. undamaged enemy minion doublers).</summary>
+        internal static Func<Minion, IPlayable, int> MinionDamageDoubleCount;
+        /// <summary>Returns school-specific Spell Damage bonus for (controller, spellSchool).</summary>
+        internal static Func<Controller, int, int> SchoolSpellPower;
+        /// <summary>Returns true if a DiscoverThenContinueTask should repeat immediately after resolution.</summary>
+        internal static Func<Controller, IEntity, Choice, int, bool> OnDiscoverRepeatCheck;
+        /// <summary>Called when a Combo minion consumes a next-combo-twice charge to clear display enchantment.</summary>
+        internal static Action<Controller> OnConsumeNextComboTwice;
     }
 
     /// <summary>
@@ -112,6 +130,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
+            Sets.Wild.GreatDarkBeyond.GdbCards.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
     }

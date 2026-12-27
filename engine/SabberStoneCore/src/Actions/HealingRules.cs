@@ -91,8 +91,12 @@ namespace SabberStoneCore.Actions
                     if (wasFullHealth) continue;
                 }
                 if (SpellDamageRules.PreventsHealing(target)) continue;
+                int overhealExcess = target is Minion && heal > target.Damage ? heal - target.Damage : 0;
                 RecordHealing(source,target,Math.Min(target.Damage,heal));
                 ((Character)target).ApplyHeal(source, heal);
+                if (overhealExcess > 0 && target is Minion overhealed && overhealed.Zone == overhealed.Controller.BoardZone
+                    && !overhealed.IsDead && !overhealed.ToBeDestroyed)
+                    CardSets.Client.WildEffectHooks.OnMinionOverhealed?.Invoke(overhealed, source, overhealExcess);
             }
         }
 

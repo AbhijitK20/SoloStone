@@ -28,6 +28,7 @@ namespace SabberStoneCore.Actions
         private static readonly SelfCondition ListenerLive = new SelfCondition(owner =>
             owner[GameTag.SPELLBURST] <= 0 ? false
                 : owner is Minion m ? m.Zone == m.Controller.BoardZone && !m.ToBeDestroyed && !m.Untouchable && !m.IsSilenced
+                : owner is BoardObject loc ? loc.Zone == loc.Controller.BoardZone && !loc.ToBeDestroyed
                 : owner is Weapon w && w.Controller.Hero.Weapon == w);
 
         /// <summary>
@@ -46,6 +47,26 @@ namespace SabberStoneCore.Actions
                     // Spend before the effect: the glow clears even when the effect does nothing (full hand, no targets).
                     new CustomTask((g, c, s, t, stack) => s[GameTag.SPELLBURST] = 0),
                     effect)
+            };
+        }
+
+        /// <summary>
+        /// A Spellburst trigger that is NOT consumed by spells of <paramref name="keptSchool"/>.
+        /// For any other spell, SPELLBURST is spent before running <paramref name="effect"/> so reentrant casts cannot double-fire.
+        /// </summary>
+        internal static Trigger AfterSpellKeptBy(int keptSchool, ISimpleTask effect)
+        {
+            return new SpellburstTrigger
+            {
+                TriggerSource = TriggerSource.FRIENDLY,
+                RemoveAfterTriggered = false,
+                OwnerCondition = ListenerLive,
+                SingleTask = new CustomTask((g, c, s, t, stack) =>
+                {
+                    bool keep = t is Spell sp && sp.Card[GameTag.SPELL_SCHOOL] == keptSchool;
+                    if (!keep) s[GameTag.SPELLBURST] = 0;
+                    effect.Process(g, c, s, t, stack);
+                })
             };
         }
 

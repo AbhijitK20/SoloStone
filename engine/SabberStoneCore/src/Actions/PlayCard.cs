@@ -98,6 +98,7 @@ namespace SabberStoneCore.Actions
                 {
                     StayInHandRules.Capture(source);
                     PoweredAim.CapturePlay(source);
+                    CardSets.Client.WildEffectHooks.OnCaptureHandPlay?.Invoke(source);
                 }
                 var miniaturizeForms = playedFromHand && (source is Minion || source is Weapon)
                     ? MiniaturizeRules.FormsFor(source.Card.Id) : Array.Empty<string>();
@@ -197,6 +198,7 @@ namespace SabberStoneCore.Actions
             OutcastRules.EndPrimary(source);
             StayInHandRules.Finish(source);
             PoweredAim.FinishPlay(source);
+            CardSets.Client.WildEffectHooks.OnFinishHandPlay?.Invoke(source);
             source[RepeatRules.PlayedCost] = 0;
             var game = c.Game;
             bool history = game.History;
@@ -552,8 +554,14 @@ namespace SabberStoneCore.Actions
                         if (minion.Combo && c.IsComboActive)
                         {
                             game.Facts.ComboActivated(minion);
+                            bool comboTwice = c[(GameTag)35115] > 0;
+                            if (comboTwice)
+                            {
+                                c[(GameTag)35115] = c[(GameTag)35115] - 1;
+                                CardSets.Client.WildEffectHooks.OnConsumeNextComboTwice?.Invoke(c);
+                            }
                             minion.ActivateTask(PowerActivation.COMBO, target);
-                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1)
+                            if (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)
                                 minion.ActivateTask(PowerActivation.COMBO, target);
                         }
                         else

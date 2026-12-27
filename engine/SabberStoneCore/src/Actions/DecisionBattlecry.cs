@@ -20,6 +20,7 @@ namespace SabberStoneCore.Actions
         public const GameTag PrivateDecisionOfferTag = (GameTag)(31006);
         // 31008 is live Outcast state; 31009 is reserved for future secret-pick proxies.
         public static bool IsDecisionInternalTag(GameTag tag) => (int)tag >= 31001 && (int)tag <= 31009
+            || (int)tag >= 35100 && (int)tag <= 35139
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
             || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
