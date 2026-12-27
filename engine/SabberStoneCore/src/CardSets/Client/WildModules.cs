@@ -40,6 +40,8 @@ namespace SabberStoneCore.CardSets.Client
         internal static Action<Minion> OnRebornSummoned;
         /// <summary>Called in PreDrawPhase when a player's deck is empty before Fatigue (e.g. Kil'jaeden portal refill).</summary>
         internal static Action<Controller> OnPreDrawEmptyDeck;
+        /// <summary>Called at the end of cleanup/aura passes for Wild hand-reactive effects (e.g. Fortunes, Sandwich).</summary>
+        internal static Action<Game> OnAuraUpdate;
     }
 
     /// <summary>
@@ -190,6 +192,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.GreatDarkBeyond.GdbCards.Apply(register);
             Sets.Wild.WhizbangModules.Apply(register);
             Sets.Wild.Festival.FestivalModules.Apply(register);
+            Sets.Wild.Paradise.ParadiseModules.Apply(register);
             WildEffectHooks.PoisonousSpells = Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells;
         }
     }

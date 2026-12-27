@@ -24,6 +24,7 @@ namespace SabberStoneCore.Actions
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
             || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
+            || SabberStoneCore.Actions.LocationRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.ShudderblockRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.FinaleRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.OverhealRules.IsInternalTag(tag)

@@ -419,12 +419,12 @@ namespace SabberStoneCore.Actions
         }
 
         /// <summary>Retain an already detached original instead of capturing a copy.</summary>
-        internal static void Retain(IEntity owner, int key, IPlayable entry)
+        internal static void Retain(IEntity owner, int key, IPlayable entry, PayloadPolicy policy = 0)
         {
             Validate(owner, key);
             if (entry.Game != owner.Game || entry.Zone != null || entry.Controller != owner.Controller)
                 throw new System.ArgumentException("Retained payload must be detached and belong to its host controller.");
-            Attach(owner, key, entry, 0);
+            Attach(owner, key, entry, policy);
         }
 
         public static IPlayable StoreCard(IEntity owner, int key, Card card, PayloadPolicy policy = PayloadPolicy.Copy | PayloadPolicy.Silence)
@@ -495,7 +495,16 @@ namespace SabberStoneCore.Actions
             foreach (var entry in entries)
             {
                 if (((PayloadPolicy)entry[Policy] & PayloadPolicy.Copy) == 0) continue;
-                var duplicate = Generic.Copy(entry.Controller, copy, entry, Zone.SETASIDE, preserveCapturedState: true);
+                bool liveExpiry = entry.Game.OneTurnEffects.Any(e => e.entityId == entry.Id)
+                    || entry.AppliedEnchantments?.Any(a => a.IsOneTurnActive) == true;
+                var duplicate = Generic.Copy(copy.Controller, copy, entry,
+                    liveExpiry ? Zone.INVALID : Zone.SETASIDE, preserveCapturedState: true);
+                if (liveExpiry)
+                {
+                    if (entry[CopySourceController] != 0) duplicate[CopySourceController] = entry[CopySourceController];
+                    else duplicate.NativeTags.Remove(CopySourceController);
+                    copy.Controller.SetasideZone.Add(duplicate);
+                }
                 Attach(copy, entry[Key], duplicate, (PayloadPolicy)entry[Policy]);
                 foreach (var tag in new[] { Link, Generation, Value, Recipient }) duplicate[tag] = entry[tag];
                 if (entry[OriginPlayer] != 0) duplicate[OriginPlayer] = entry[OriginPlayer];
