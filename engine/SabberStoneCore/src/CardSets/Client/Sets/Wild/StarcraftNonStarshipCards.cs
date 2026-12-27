@@ -54,6 +54,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             entity is IPlayable p && (p.Card.Id == "SC_752" || p.Card.Id == "SC_765");
 
         private static bool AliveInteractable(Minion m) =>
+            // untouchable-ok: helper explicitly excludes Untouchable and IsDormant minions
             m != null && m.Zone == m.Controller.BoardZone && !m.IsDead && !m.ToBeDestroyed && !m.Untouchable && !m.IsDormant;
 
         private static ICharacter[] LivingEnemies(Controller c) =>
@@ -170,7 +171,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
         {
             if (!(s is IPlayable larva) || larva.Zone != c.HandZone) return;
             var next = PickFactionCard(g, c, larva, CardType.MINION,
-                card => IsZergCard(card) && card.Id != "SC_003" && card.Id != larva.Card.Id,
+                card => IsZergCard(card) && card.Id != "SC_003" && !card.IsSameCardAs(larva.Card),
                 PoolDestination.Hand);
             if (next == null) return;
             var shifted = Generic.ChangeEntityBlock(c, larva, next, false);
