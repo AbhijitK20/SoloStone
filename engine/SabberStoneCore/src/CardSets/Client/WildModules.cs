@@ -85,6 +85,9 @@ namespace SabberStoneCore.CardSets.Client
                     ["TOY_915"] = Array.AsReadOnly(new[] { "TOY_915t" }),
                 });
 
+        internal static readonly (string Key, Action<Game, Controller, IEntity, IPlayable, TaskStack> Run)[] ExtraBattlecryRecipes =
+            Sets.Wild.Barrens.BarrensKazakus.BattlecryRecipes;
+
         internal static void Apply(Action<int, string, Action<Card>> register)
         {
             Sets.Wild.UldQuests.Apply(register);

@@ -51,7 +51,7 @@ namespace SabberStoneCore.Model.Snapshots
                 _keys.Add(recipe.Run, recipe.Key);
                 _definitions.Add(recipe.Key, recipe.Run);
             }
-            foreach (var recipe in CardSets.Client.Sets.Wild.Barrens.BarrensKazakus.BattlecryRecipes)
+            foreach (var recipe in CardSets.Client.WildModules.ExtraBattlecryRecipes)
             {
                 _keys.Add(recipe.Run, recipe.Key);
                 _definitions.Add(recipe.Key, recipe.Run);

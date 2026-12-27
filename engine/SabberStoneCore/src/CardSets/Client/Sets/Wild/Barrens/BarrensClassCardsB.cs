@@ -647,7 +647,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                     Condition = new SelfCondition(p => p is Minion m && !m.IsDead && !m.ToBeDestroyed && m.Health > 0 && m.Zone == m.Controller.BoardZone),
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (g.CurrentEventData?.EventSource is Minion attacker)
+                        if (g.CurrentEventData?.EventSource is Minion attacker
+                            && attacker.Controller == c && !attacker.IsDead && !attacker.ToBeDestroyed
+                            && attacker.Health > 0 && attacker.Zone == c.BoardZone)
                             Generic.AddEnchantmentBlock(g, Cards.FromId("BAR_847e"), (IPlayable)s, attacker);
                     })
                 }
