@@ -82,13 +82,16 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             // [VAC_420] Narain Soothfancy (4) — Battlecry: Get two Fortunes that are copies of the top card of your deck.
             register(106713, "VAC_420", card => SetPower(card, (g, c, s, t, k) =>
             {
-                var marker = Cards.FromId("VAC_420e1");
-                var copyOf = c.DeckZone.Count > 0 ? c.DeckZone.TopCard.Card : Cards.FromId("VAC_420t");
-                for (int i = 0; i < 2; i++)
+                var topEntity = c.DeckZone.Count > 0 ? c.DeckZone.TopCard : null;
+                var blank = Cards.FromId("VAC_420t");
+                for (int i = 0; i < 2 && !c.HandZone.IsFull; i++)
                 {
-                    var fortune = AddToHand(c, s, copyOf);
-                    if (fortune == null) break;
-                    Generic.AddEnchantmentBlock(g, marker, (IPlayable)s, fortune);
+                    var fortune = topEntity != null
+                        ? Generic.Copy(c, s, topEntity, Zone.HAND)
+                        : AddToHand(c, s, blank);
+                    if (fortune == null || fortune.Zone != c.HandZone) break;
+                    CopyDeckScriptState(topEntity, fortune);
+                    MarkFortune(g, (IPlayable)s, fortune, topEntity);
                 }
             }));
             register(111585, "VAC_420e1", card => card.Power = new Power
@@ -262,8 +265,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 var pool = CollectiblePool(g, c, s, PoolDestination.Hand)
                     .Where(x => x.Type == CardType.SPELL && x.Cost == 1 && IsFromAnotherClass(c, x)).ToList();
-                if (pool.Count == 0)
-                    pool = Cards.All.Where(x => x.Collectible && x.Type == CardType.SPELL && x.Cost == 1 && IsFromAnotherClass(c, x)).ToList();
                 for (int i = 0; i < 2 && pool.Count > 0; i++)
                     AddToHand(c, s, Pick(g, pool));
             }));
@@ -396,6 +397,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
         private static bool HeroTookDamageThisTurn(IPlayable p) => p?.Controller != null && HeroDamageThisTurn(p.Controller) > 0;
         private static bool AtOrBelowTwentyHealth(IPlayable p) => p?.Controller?.Hero != null && p.Controller.Hero.Health <= 20;
 
+        private static void MarkTailChoiceAsDiscover(Controller c)
+        {
+            var choice = c.Choice;
+            while (choice?.NextChoice != null) choice = choice.NextChoice;
+            if (choice != null && choice.HistoryDiscoverId == 0) c.Game.Facts.MarkDiscover(choice);
+        }
+
         private static void EudoraSidequestReward(Spell sidequest)
         {
             var c = sidequest.Controller;
@@ -414,7 +422,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                     }
                     Generic.CreateChoiceCards(c2, s2, null, ChoiceType.GENERAL, ChoiceAction.HAND, secondOffers,
                         new CustomTask((g3, c3, s3, two, st2) => TryForgeQuelDelar(g3, c3, s3)));
+                    MarkTailChoiceAsDiscover(c2);
                 }));
+            MarkTailChoiceAsDiscover(c);
         }
 
         private static void TryForgeQuelDelar(Game g, Controller c, IEntity source)
@@ -518,20 +528,22 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             register(111948, "VAC_464t10", card => SetPower(card, (g, c, s, t, k) =>
             {
                 var enemy = Pick(g, c.Opponent.HandZone);
-                if (enemy == null) return;
-                var got = AddToHand(c, s, enemy.Card);
+                if (enemy == null || c.HandZone.IsFull) return;
+                var got = Generic.Copy(c, s, enemy, Zone.HAND);
                 if (got != null) GiveCostLess(g, s, got, 3);
             }));
             // [VAC_464t11] Clockwork Assistant (3) — Has +1/+1 for each spell you've cast this game.
             register(111949, "VAC_464t11", card =>
             {
                 card.ConsumesHistory = true;
-                SetPower(card, (g, c, s, t, k) =>
+                Func<Playable, int> spellsCast = p => p.Game.HistoryFacts.Query.Casts()
+                    .Count(f => f.ControllerId == p.Controller.Id && f.Outcome == HistoryCastOutcome.Completed);
+                card.Power = new Power
                 {
-                    if (s is not Minion me) return;
-                    int casts = g.HistoryFacts.Query.Casts().Count(f => f.ControllerId == c.Id);
-                    if (casts > 0) { me.AttackDamage += casts; me.BaseHealth += casts; }
-                });
+                    Aura = new MultiAura(
+                        new AdaptiveEffect(GameTag.ATK, EffectOperator.ADD, spellsCast),
+                        new AdaptiveEffect(GameTag.HEALTH, EffectOperator.ADD, spellsCast))
+                };
             });
             // [VAC_464t12] Puzzle Box (3) — Transform all minions into random ones that cost (3) more.
             register(111950, "VAC_464t12", card => SetPower(card, (g, c, s, t, k) =>

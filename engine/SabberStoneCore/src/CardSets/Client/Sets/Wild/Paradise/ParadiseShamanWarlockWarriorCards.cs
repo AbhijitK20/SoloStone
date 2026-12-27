@@ -409,8 +409,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 var minions = c.BoardZone.Interactable.Concat(c.Opponent.BoardZone.Interactable)
                     .Where(m => !m.IsDead && !m.ToBeDestroyed).ToList();
-                int excess = minions.Sum(m => ExcessDamage((IPlayable)s, m, 4, true));
-                new DamageTask(4, EntityType.ALLMINIONS, true).Process(g, c, s, t, k);
+                int excess = DealSpellDamageAndMeasureExcess(g, (IPlayable)s, minions, 4);
                 if (excess > 0) new DamageTask(excess, EntityType.HERO, false).Process(g, c, s, null, k);
             }));
 
@@ -503,8 +502,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                     foreach (var m in stuffed)
                     {
                         if (c.BoardZone.IsFull) break;
-                        if (m.Zone != c.SetasideZone) continue;
-                        c.SetasideZone.Remove(m);
+                        if (m.Zone?.Type != Zone.SETASIDE) continue;
+                        m.Zone.Remove(m);
+                        if (m.Controller != c) SwapRules.TransferController(m, c);
                         m[PayloadRules.Stored] = 0;
                         m[PayloadRules.Owner] = 0;
                         m[PayloadRules.Key] = 0;
@@ -521,8 +521,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 SetPower(card, (g, c, s, t, k) =>
                 {
                     if (t is not Minion m) return;
-                    int excess = ExcessDamage((IPlayable)s, m, 7, true);
-                    new DamageTask(7, EntityType.TARGET, true).Process(g, c, s, m, k);
+                    int excess = DealSpellDamageAndMeasureExcess(g, (IPlayable)s, new[] { m }, 7);
                     if (excess <= 0) return;
                     var inHand = Pick(g, c.HandZone.Where(p => p is Minion));
                     if (inHand != null) Buff(g, s, inHand, "VAC_526e", excess, excess);

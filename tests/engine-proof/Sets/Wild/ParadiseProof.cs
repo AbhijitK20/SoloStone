@@ -293,6 +293,51 @@ internal static class ParadiseProof
             Check(enemy.Health == 11 && g.Player1.Hero.Damage == 1 && !g.Player1.HandZone.Any(x => x.Card.Id.StartsWith("VAC_951")), "VAC_951 all 3 charges");
             Mark("VAC_951");
         }
+
+        // Drink regression 1: Conductivity (YOG_522) executes spell body for adjacent targets -> MUST yield only 1 next Drink!
+        {
+            var g = NewGame(CardClass.SHAMAN);
+            var e1 = AddBoard(g.Player2, "CS2_200"); // 6/7
+            var e2 = AddBoard(g.Player2, "CS2_200"); // 6/7 (primary target)
+            var e3 = AddBoard(g.Player2, "CS2_200"); // 6/7
+            Play(g, g.Player1, AddHand(g.Player1, "YOG_522")); // Conductivity
+            Play(g, g.Player1, AddHand(g.Player1, "VAC_951"), e2); // "Health" Drink
+            Check(e1.Health == 4 && e2.Health == 4 && e3.Health == 4, "Conductivity hit all 3 adjacent enemy minions");
+            Check(g.Player1.HandZone.Count(x => x.Card.Id == "VAC_951t") == 1,
+                "Conductivity yielded exactly 1 replacement Drink (not 3)");
+        }
+
+        // Drink regression 2: Countered Drink (EX1_287 Counterspell) -> 0 replacement Drinks!
+        {
+            var g = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+            var cs = (Spell)Entity.FromCard(g.Player2, Cards.FromId("EX1_287"));
+            g.Player2.SecretZone.Add(cs);
+            cs.Power.Trigger.Activate(cs);
+            Play(g, g.Player1, AddHand(g.Player1, "VAC_323"));
+            Check(!g.Player1.HandZone.Any(x => x.Card.Id.StartsWith("VAC_323")),
+                "Countered Drink returned 0 replacement Drinks");
+        }
+
+        // Drink regression 3: Hand fills to 10 before spell body resolves (Gadgetzan Auctioneer) -> 0 replacement Drinks!
+        {
+            var g = NewGame(CardClass.PRIEST);
+            AddBoard(g.Player1, "EX1_095"); // Gadgetzan Auctioneer draws on CAST_SPELL
+            for (int i = 0; i < 9; i++) AddHand(g.Player1, "CS2_182");
+            var drink = AddHand(g.Player1, "VAC_404"); // 10th card; playing leaves 9, Auctioneer refills to 10
+            var enemy = AddBoard(g.Player2, "CS2_182");
+            Play(g, g.Player1, drink, enemy);
+            Check(g.Player1.HandZone.Count == 10 && !g.Player1.HandZone.Any(x => x.Card.Id.StartsWith("VAC_404")),
+                "Full hand prevented Drink replacement without overflow");
+        }
+
+        // Drink regression 4: Automatic cast (not played from hand) still grants 1 next Drink if hand has room!
+        {
+            var g = NewGame(CardClass.SHAMAN);
+            var fresh = Entity.FromCard(g.Player1, Cards.FromId("VAC_323"), zone: g.Player1.SetasideZone);
+            AutoPlayRules.Play(fresh, g.Player1.Hero);
+            Check(g.Player1.HandZone.Count(x => x.Card.Id == "VAC_323t") == 1,
+                "Automatic Drink cast granted exactly 1 replacement Drink");
+        }
     }
 
     private static void TestRealRyecleaverSandwich()
@@ -320,85 +365,169 @@ internal static class ParadiseProof
         var sandwich = g.Player1.HandZone.FirstOrDefault(c => c.Card.Id == "VAC_525t2");
         Check(sandwich != null && sandwich[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2, "Minion Sandwich created with count=2");
 
+        // Duplicate Sandwich in hand and verify BOTH copies carry independent stuffed minions!
+        var copiedSandwich = Generic.Copy(g.Player1, g.Player1.Hero, sandwich, Zone.HAND);
+        Check(copiedSandwich != null && copiedSandwich[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2, "Copied Sandwich kept count=2");
+
         Play(g, g.Player1, sandwich);
         var board = g.Player1.BoardZone.Interactable.ToArray();
         Check(board.Length == 2 && board[0].Id == meat1.Id && board[1].Id == meat2.Id,
-            "Minion Sandwich summoned the exact stuffed minion entities in hand order");
+            "Original Minion Sandwich summoned the exact stuffed minion entities in hand order");
+
+        Play(g, g.Player1, copiedSandwich);
+        var boardAfterBoth = g.Player1.BoardZone.Interactable.ToArray();
+        Check(boardAfterBoth.Length == 4
+            && boardAfterBoth[2].Card.Id == "CS2_182" && boardAfterBoth[3].Card.Id == "CS2_200"
+            && boardAfterBoth[2].Id != meat1.Id && boardAfterBoth[3].Id != meat2.Id,
+            "Copied Minion Sandwich independently summoned its own stuffed copies");
+
+        // Cross-controller Sandwich copy (e.g. Thoughtsteal / Mind Vision) AND cross-controller transfer (e.g. Mindrender Illucia):
+        {
+            var g2 = NewGame(CardClass.WARRIOR, CardClass.PRIEST);
+            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_525")); // Slice #1
+            AddHand(g2.Player1, "CS2_182");
+            AddHand(g2.Player1, "CS2_200");
+            g2.Player1.Hero.Weapon.Destroy();
+            g2.DeathProcessingAndAuraUpdate();
+            var orig = g2.Player1.HandZone.First(c => c.Card.Id == "VAC_525t2");
+
+            // 1) Cross-controller copy into opponent's hand:
+            var stolenCopy = Generic.Copy(g2.Player2, g2.Player2.Hero, orig, Zone.HAND);
+            // 2) Direct cross-controller hand transfer of original sandwich (like Mindrender Illucia):
+            g2.Player1.HandZone.Remove(orig);
+            SwapRules.TransferController(orig, g2.Player2);
+            Generic.AddHandPhase(g2.Player2, orig);
+
+            g2.Process(EndTurnTask.Any(g2.Player1)); // Now Player2's turn
+            Play(g2, g2.Player2, stolenCopy);
+            Check(g2.Player2.BoardZone.CountInteractable(m => m.Card.Id == "CS2_182") == 1
+                && g2.Player2.BoardZone.CountInteractable(m => m.Card.Id == "CS2_200") == 1,
+                "Cross-controller copied Sandwich summoned stuffed minions under recipient controller");
+            Play(g2, g2.Player2, orig);
+            Check(g2.Player2.BoardZone.CountInteractable(m => m.Card.Id == "CS2_182") == 2
+                && g2.Player2.BoardZone.CountInteractable(m => m.Card.Id == "CS2_200") == 2,
+                "Cross-controller transferred Sandwich summoned stuffed minions under recipient controller");
+        }
         Mark("VAC_525");
     }
 
     private static void TestRealGriftahAmulets()
     {
         var g = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+        int discoversBefore = g.HistoryFacts.Query.Discoveries().Count();
         var griftah = AddHand(g.Player1, "VAC_959");
         Play(g, g.Player1, griftah);
-        Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count == 3, "VAC_959 offered 3 distinct Amulets");
+        Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count == 3 && g.Player1.Choice.HistoryDiscoverId != 0,
+            "VAC_959 opened a marked Discover of 3 distinct Amulets");
         var offeredIds = g.Player1.Choice.Choices.Select(id => g.IdEntityDic[id].Card.Id).ToArray();
         Check(offeredIds.Distinct().Count() == 3 && offeredIds.All(id => id.StartsWith("VAC_959t") && id.EndsWith("t")),
             "VAC_959 offered 3 unique real Amulets");
         PickChoice(g, g.Player1, 0);
+        Check(g.HistoryFacts.Query.Discoveries().Count() == discoversBefore + 1,
+            "VAC_959 recorded exactly 1 Discover completion");
 
         var realAmulet = g.Player1.HandZone.FirstOrDefault(c => c.Card.Id == offeredIds[0]);
-        Check(realAmulet != null, "Controller received chosen real Amulet");
+        Check(realAmulet != null && realAmulet.Cost == 1, "Controller received chosen 1-Cost real Amulet");
         int expectedPhonyDbf = realAmulet.Card[GameTag.TAG_SCRIPT_DATA_NUM_1];
         var phonyAmulet = g.Player2.HandZone.FirstOrDefault(c => c.Card.AssetId == expectedPhonyDbf);
         Check(phonyAmulet != null && phonyAmulet.Cost == 1, "Opponent received matching 1-Cost phony Amulet");
 
-        // Verify all 7 real vs phony Amulet behaviors explicitly:
-        // 1. Passions (real vs phony sets attack to 1, returns at end of turn)
+        // Parameterized verification of ALL 7 real/phony Amulet pairs (pairing, 1-Cost, targeting, and resolved effects):
+        var amuletPairs = new (string Name, string RealId, string PhonyId, Action VerifyPair)[]
         {
-            var g2 = NewGame();
-            var enemy = AddBoard(g2.Player2, "CS2_182"); // 4/5
-            var phony = AddHand(g2.Player1, "VAC_959t01");
-            Play(g2, g2.Player1, phony, enemy);
-            Check(enemy.Controller == g2.Player1 && enemy.AttackDamage == 1, "Phony Passions stole enemy with 1 Attack");
-            g2.Process(EndTurnTask.Any(g2.Player1));
-            Check(enemy.Controller == g2.Player2 && enemy.AttackDamage == 4, "Phony Passions returned enemy at end of turn");
-        }
-        // 2. Tracking (real = 3 Legendaries; phony = 3 Commons)
+            ("Passions", "VAC_959t01t", "VAC_959t01", () =>
+            {
+                // Real steals without Attack debuff and returns at end of turn.
+                var gReal = NewGame();
+                var eReal = AddBoard(gReal.Player2, "CS2_182"); // 4/5
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t01t"), eReal);
+                Check(eReal.Controller == gReal.Player1 && eReal.AttackDamage == 4, "Real Passions stole enemy keeping 4 Attack");
+                gReal.Process(EndTurnTask.Any(gReal.Player1));
+                Check(eReal.Controller == gReal.Player2 && eReal.AttackDamage == 4, "Real Passions returned enemy at end of turn");
+
+                // Phony steals with Attack set to 1, restoring Attack on return.
+                var gPhony = NewGame();
+                var ePhony = AddBoard(gPhony.Player2, "CS2_182"); // 4/5
+                Play(gPhony, gPhony.Player1, AddHand(gPhony.Player1, "VAC_959t01"), ePhony);
+                Check(ePhony.Controller == gPhony.Player1 && ePhony.AttackDamage == 1, "Phony Passions stole enemy with 1 Attack");
+                gPhony.Process(EndTurnTask.Any(gPhony.Player1));
+                Check(ePhony.Controller == gPhony.Player2 && ePhony.AttackDamage == 4, "Phony Passions returned enemy restoring 4 Attack");
+            }),
+            ("Tracking", "VAC_959t05t", "VAC_959t05", () =>
+            {
+                var gReal = NewGame();
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t05t"));
+                Check(gReal.Player1.HandZone.Count == 3 && gReal.Player1.HandZone.All(x => x.Card.Rarity == Rarity.LEGENDARY), "Real Tracking gave 3 Legendaries");
+                var gPhony = NewGame();
+                Play(gPhony, gPhony.Player1, AddHand(gPhony.Player1, "VAC_959t05"));
+                Check(gPhony.Player1.HandZone.Count == 3 && gPhony.Player1.HandZone.All(x => x.Card.Rarity == Rarity.COMMON), "Phony Tracking transformed them to Commons");
+            }),
+            ("Critters", "VAC_959t06t", "VAC_959t06", () =>
+            {
+                var gReal = NewGame();
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t06t"));
+                var mReal = gReal.Player1.BoardZone.Interactable.FirstOrDefault();
+                Check(mReal != null && mReal.Card.Cost == 4 && mReal.HasTaunt && mReal[GameTag.CANT_ATTACK] == 0, "Real Critters summoned 4-Cost Taunt able to attack");
+                var gPhony = NewGame();
+                Play(gPhony, gPhony.Player1, AddHand(gPhony.Player1, "VAC_959t06"));
+                var mPhony = gPhony.Player1.BoardZone.Interactable.FirstOrDefault();
+                Check(mPhony != null && mPhony.Card.Cost == 4 && mPhony.HasTaunt && mPhony[GameTag.CANT_ATTACK] == 1, "Phony Critters has Taunt and Can't Attack");
+            }),
+            ("Warding", "VAC_959t07t", "VAC_959t07", () =>
+            {
+                var gReal = NewGame();
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t07t"), gReal.Player2.Hero);
+                Check(gReal.Player2.Hero.Damage == 6, "Real Warding hit enemy hero for 6");
+                var gPhony = NewGame();
+                var enemy = AddBoard(gPhony.Player2, "CS2_200"); // 6/7
+                var phonyWarding = AddHand(gPhony.Player1, "VAC_959t07");
+                Check(!phonyWarding.IsValidPlayTarget(gPhony.Player2.Hero) && phonyWarding.IsValidPlayTarget(enemy),
+                    "Phony Warding rejects hero and targets minions");
+                Play(gPhony, gPhony.Player1, phonyWarding, enemy);
+                Check(enemy.Health == 1, "Phony Warding dealt 6 damage to target minion");
+            }),
+            ("Energy", "VAC_959t08t", "VAC_959t08", () =>
+            {
+                var gReal = NewGame();
+                gReal.Player1.Hero.Damage = 15;
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t08t"));
+                Check(gReal.Player1.Hero.Damage == 3, "Real Energy restored 12 Health with no self-damage");
+                var gPhony = NewGame();
+                gPhony.Player1.Hero.Damage = 15;
+                Play(gPhony, gPhony.Player1, AddHand(gPhony.Player1, "VAC_959t08"));
+                Check(gPhony.Player1.Hero.Damage == 9, "Phony Energy healed 12 then dealt 6 damage");
+            }),
+            ("Mobility", "VAC_959t09t", "VAC_959t09", () =>
+            {
+                var gReal = NewGame();
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t09t"));
+                Check(gReal.Player1.HandZone.Count == 3, "Real Mobility drew 3 cards");
+                var gPhony = NewGame();
+                Play(gPhony, gPhony.Player1, AddHand(gPhony.Player1, "VAC_959t09"));
+                Check(gPhony.Player1.HandZone.Count == 1, "Phony Mobility drew 3 and discarded 2");
+            }),
+            ("Strides", "VAC_959t10t", "VAC_959t10", () =>
+            {
+                var gReal = NewGame();
+                var mr = AddHand(gReal.Player1, "CS2_182"); // 4
+                var sr = AddHand(gReal.Player1, "CS2_029"); // 4
+                Play(gReal, gReal.Player1, AddHand(gReal.Player1, "VAC_959t10t"));
+                Check(mr.Cost == 3 && sr.Cost == 3, "Real Strides discounted both minions and spells by 1");
+                var gPhony = NewGame();
+                var mp = AddHand(gPhony.Player1, "CS2_182"); // 4
+                var sp = AddHand(gPhony.Player1, "CS2_029"); // 4
+                Play(gPhony, gPhony.Player1, AddHand(gPhony.Player1, "VAC_959t10"));
+                Check(mp.Cost == 3 && sp.Cost == 4, "Phony Strides discounted minion but not spell");
+            }),
+        };
+
+        foreach (var (name, realId, phonyId, verifyPair) in amuletPairs)
         {
-            var g2 = NewGame();
-            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_959t05t"));
-            Check(g2.Player1.HandZone.Count == 3 && g2.Player1.HandZone.All(x => x.Card.Rarity == Rarity.LEGENDARY), "Real Tracking gave 3 Legendaries");
-            var g3 = NewGame();
-            Play(g3, g3.Player1, AddHand(g3.Player1, "VAC_959t05"));
-            Check(g3.Player1.HandZone.Count == 3 && g3.Player1.HandZone.All(x => x.Card.Rarity == Rarity.COMMON), "Phony Tracking transformed them to Commons");
-        }
-        // 3. Critters (phony has Can't Attack)
-        {
-            var g2 = NewGame();
-            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_959t06"));
-            var m = g2.Player1.BoardZone.Interactable.FirstOrDefault();
-            Check(m != null && m.HasTaunt && m[GameTag.CANT_ATTACK] == 1, "Phony Critters has Taunt and Can't Attack");
-        }
-        // 4. Warding (real hits hero, phony restricted to minions)
-        {
-            var g2 = NewGame();
-            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_959t07t"), g2.Player2.Hero);
-            Check(g2.Player2.Hero.Damage == 6, "Real Warding hit enemy hero for 6");
-            var phonyWarding = AddHand(g2.Player1, "VAC_959t07");
-            Check(!phonyWarding.IsValidPlayTarget(g2.Player2.Hero), "Phony Warding cannot target hero");
-        }
-        // 5. Energy (real heals 12, phony heals 12 then deals 6)
-        {
-            var g2 = NewGame();
-            g2.Player1.Hero.Damage = 15;
-            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_959t08"));
-            Check(g2.Player1.Hero.Damage == 9, "Phony Energy healed 12 then dealt 6 damage");
-        }
-        // 6. Mobility (real draws 3, phony draws 3 discards 2)
-        {
-            var g2 = NewGame();
-            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_959t09"));
-            Check(g2.Player1.HandZone.Count == 1, "Phony Mobility drew 3 and discarded 2");
-        }
-        // 7. Strides (phony reduces non-spells only)
-        {
-            var g2 = NewGame();
-            var m = AddHand(g2.Player1, "CS2_182"); // 4
-            var sp = AddHand(g2.Player1, "CS2_029"); // 4
-            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_959t10"));
-            Check(m.Cost == 3 && sp.Cost == 4, "Phony Strides discounted minion but not spell");
+            var realCard = Cards.FromId(realId);
+            var phonyCard = Cards.FromId(phonyId);
+            Check(realCard.Cost == 1 && phonyCard.Cost == 1 && realCard[GameTag.TAG_SCRIPT_DATA_NUM_1] == phonyCard.AssetId,
+                $"Griftah {name} pair ({realId}/{phonyId}) has 1-Cost and matching phony pairing tag");
+            verifyPair();
         }
         Mark("VAC_959");
     }
@@ -515,29 +644,60 @@ internal static class ParadiseProof
             Mark("VAC_421");
         }
 
-        // VAC_430 Bloodsail Recruiter, VAC_432 Resort Valet, VAC_438 Travel Agent
+        // VAC_430 Bloodsail Recruiter, VAC_432 Resort Valet, VAC_438 Travel Agent (marked Discovers + format-aware implemented locations)
         foreach (var id in new[] { "VAC_430", "VAC_432", "VAC_438" })
         {
             var g = NewGame(CardClass.ROGUE);
+            int before = g.HistoryFacts.Query.Discoveries().Count();
             Play(g, g.Player1, AddHand(g.Player1, id));
-            Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count > 0, $"{id} opened Discover choice");
+            Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Count > 0 && g.Player1.Choice.HistoryDiscoverId != 0,
+                $"{id} opened marked Discover choice");
+            if (id == "VAC_438")
+            {
+                var offered = g.Player1.Choice.Choices.Select(cid => g.IdEntityDic[cid].Card).ToArray();
+                Check(offered.All(c => c.Type == CardType.LOCATION && c.Implemented && c.Power?.LocationActivation?.Task != null),
+                    "VAC_438 only offered implemented locations with activation tasks");
+            }
             PickChoice(g, g.Player1, 0);
-            Check(g.Player1.HandZone.Count == 1, $"{id} added discovered card to hand");
+            Check(g.Player1.HandZone.Count == 1 && g.HistoryFacts.Query.Discoveries().Count() == before + 1,
+                $"{id} added discovered card to hand and recorded exactly 1 Discover completion");
             Mark(id);
         }
 
-        // VAC_439 Seaside Giant + VAC_956 XB-931 Housekeeper + VAC_529 Scrapbooking Student
+        // VAC_439 Seaside Giant + VAC_956 XB-931 Housekeeper + VAC_529 Scrapbooking Student (damaged location copy!)
         {
             var g = NewGame(CardClass.DEATHKNIGHT);
             var giant = AddHand(g.Player1, "VAC_439");
             var hk = AddBoard(g.Player1, "VAC_956");
-            var loc = AddLocation(g.Player1, "VAC_425");
+            var loc = AddLocation(g.Player1, "VAC_425"); // 5 Durability
             Check(LocationRules.Activate(g.Player1, loc), "Activated location VAC_425");
+            Check(loc[GameTag.DAMAGE] == 1 && loc.Durability == loc[GameTag.HEALTH] - 1, "VAC_425 took 1 durability damage");
             Check(giant.Cost == 8 && g.Player1.Hero.Armor == 3 && hk.Zone == g.Player1.BoardZone,
                 "VAC_439 cost reduced by 2 and VAC_956 gained 3 Armor");
             Play(g, g.Player1, AddHand(g.Player1, "VAC_529"), loc);
             var locs = g.Player1.BoardZone.GetLocations().ToArray();
-            Check(locs.Length == 2 && !locs[1].IsExhausted, "VAC_529 copied friendly location ready to use");
+            Check(locs.Length == 2 && !locs[1].IsExhausted
+                && locs[1][GameTag.HEALTH] == loc[GameTag.HEALTH]
+                && locs[1][GameTag.DAMAGE] == 1 && locs[1].Durability == loc.Durability,
+                "VAC_529 copied damaged friendly location preserving remaining Durability and ready to use");
+
+            // VAC_529 regression: copying previously used Amirdrassil (FIR_907) preserves LocationState (tier 2 scaling)!
+            {
+                var gAmir = NewGame(CardClass.DRUID);
+                var amir = AddLocation(gAmir.Player1, "FIR_907");
+                Check(LocationRules.Activate(gAmir.Player1, amir), "Activated FIR_907 (tier 1)");
+                Check(amir.Location.UsesCompleted == 1 && gAmir.Player1.Hero.Armor == 1, "FIR_907 tier 1 gave 1 Armor");
+                Play(gAmir, gAmir.Player1, AddHand(gAmir.Player1, "VAC_529"), amir);
+                var amirCopy = gAmir.Player1.BoardZone.GetLocations().FirstOrDefault(l => l.Card.Id == "FIR_907" && l.Id != amir.Id);
+                Check(amirCopy != null && amirCopy.Location.UsesCompleted == 1 && amirCopy.Durability == amir.Durability,
+                    "VAC_529 cloned LocationState.UsesCompleted=1 and preserved Durability on FIR_907 copy");
+                int armorBefore = gAmir.Player1.Hero.Armor;
+                int handBefore = gAmir.Player1.HandZone.Count;
+                Check(LocationRules.Activate(gAmir.Player1, amirCopy), "Activated copied FIR_907");
+                Check(gAmir.Player1.Hero.Armor == armorBefore + 2 && gAmir.Player1.HandZone.Count == handBefore + 2
+                    && amirCopy.Location.UsesCompleted == 2,
+                    "Copied FIR_907 scaled to tier 2 (+2 Armor, draw 2)");
+            }
             Mark("VAC_439", "VAC_956", "VAC_529");
         }
 
@@ -685,6 +845,16 @@ internal static class ParadiseProof
             PickChoice(g, g.Player1, 0);
             Check(g.Player1.HandZone.Count == 1 && g.Player1.DeckZone.Count == deck0 + 3,
                 "VAC_702 added 1 treasure to hand and shuffled other 3 into deck");
+
+            // VAC_702t2 Tolin's Goblet preserves buffs & discounts on all filled hand copies!
+            var gGob = NewGame(CardClass.WARRIOR, CardClass.MAGE, p1Deck: new[] { "CS2_182" });
+            var deckTop = (Minion)gGob.Player1.DeckZone[0];
+            Generic.AddEnchantmentBlock(gGob, Cards.FromId("VAC_915e"), gGob.Player1.Hero, deckTop); // +4/+4 -> 8/9
+            Generic.AddEnchantmentBlock(gGob, Cards.FromId("VAC_518e"), gGob.Player1.Hero, deckTop); // Cost -2 -> 2
+            Play(gGob, gGob.Player1, AddHand(gGob.Player1, "VAC_702t2"));
+            Check(gGob.Player1.HandZone.Count == 10
+                && gGob.Player1.HandZone.OfType<Minion>().All(m => m.Card.Id == "CS2_182" && m.AttackDamage == 8 && m.Health == 9 && m.Cost == 2),
+                "VAC_702t2 filled hand with buffed/discounted copies of drawn entity");
             Mark("VAC_702");
         }
 
@@ -706,15 +876,36 @@ internal static class ParadiseProof
             Mark("VAC_934");
         }
 
-        // VAC_935 Carry-On Grub
+        // VAC_935 Carry-On Grub (buffed payloads preserved in original, copied VAC_935t, AND 1-card VAC_935t2!)
         {
             var g = NewGame(CardClass.WARRIOR, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_200" });
+            foreach (var deckCard in g.Player1.DeckZone.ToArray())
+                Generic.AddEnchantmentBlock(g, Cards.FromId("VAC_915e"), g.Player1.Hero, deckCard); // +4/+4
             Play(g, g.Player1, AddHand(g.Player1, "VAC_935"));
             Check(g.Player1.DeckZone.Count == 0, "VAC_935 packed top 2 cards out of deck");
             var suitcase = g.Player1.HandZone.FirstOrDefault(c => c.Card.Id == "VAC_935t");
             Check(suitcase != null, "VAC_935 gave Carry-On Suitcase");
+            var copiedSuitcase = Generic.Copy(g.Player1, g.Player1.Hero, suitcase, Zone.HAND);
+            Check(copiedSuitcase != null, "Copied Carry-On Suitcase into hand");
             Play(g, g.Player1, suitcase);
-            Check(g.Player1.HandZone.Count == 2, "VAC_935t unpacked both cards into hand");
+            Check(g.Player1.HandZone.Count == 3, "Original VAC_935t unpacked 2 cards (plus copied suitcase)");
+            Play(g, g.Player1, copiedSuitcase);
+            var yetis = g.Player1.HandZone.OfType<Minion>().Where(c => c.Card.Id == "CS2_182").ToArray();
+            var ogres = g.Player1.HandZone.OfType<Minion>().Where(c => c.Card.Id == "CS2_200").ToArray();
+            Check(yetis.Length == 2 && yetis.All(m => m.AttackDamage == 8 && m.Health == 9)
+                && ogres.Length == 2 && ogres.All(m => m.AttackDamage == 10 && m.Health == 11),
+                "Original and copied VAC_935t both preserved +4/+4 deck enchantments on unpacked cards");
+
+            // Single-card VAC_935t2 variant also preserves buffed payload!
+            var gSingle = NewGame(CardClass.WARRIOR, CardClass.MAGE, p1Deck: new[] { "CS2_182" });
+            Generic.AddEnchantmentBlock(gSingle, Cards.FromId("VAC_915e"), gSingle.Player1.Hero, gSingle.Player1.DeckZone[0]);
+            Play(gSingle, gSingle.Player1, AddHand(gSingle.Player1, "VAC_935"));
+            var singleSuitcase = gSingle.Player1.HandZone.FirstOrDefault(c => c.Card.Id == "VAC_935t2");
+            Check(singleSuitcase != null, "VAC_935 gave 1-card Carry-On Suitcase VAC_935t2");
+            Play(gSingle, gSingle.Player1, singleSuitcase);
+            var unpacked = gSingle.Player1.HandZone.OfType<Minion>().FirstOrDefault(c => c.Card.Id == "CS2_182");
+            Check(unpacked != null && unpacked.AttackDamage == 8 && unpacked.Health == 9,
+                "VAC_935t2 preserved +4/+4 enchantment on unpacked card");
             Mark("VAC_935");
         }
 
@@ -830,14 +1021,17 @@ internal static class ParadiseProof
             Mark("WORK_041");
         }
 
-        // WORK_042 Carnivorous Cubicle
+        // WORK_042 Carnivorous Cubicle (board copy preserves stored victim via copyable payload!)
         {
             var g = NewGame();
             var ally = AddBoard(g.Player1, "CS2_182");
             Play(g, g.Player1, AddHand(g.Player1, "WORK_042"), ally);
             Check(ally.Zone == g.Player1.GraveyardZone, "WORK_042 destroyed friendly minion");
+            var cubicle = g.Player1.BoardZone.Interactable.First(m => m.Card.Id == "WORK_042");
+            Generic.Copy(g.Player1, g.Player1.Hero, cubicle, Zone.PLAY);
             g.Process(EndTurnTask.Any(g.Player1));
-            Check(g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "CS2_182"), "WORK_042 summoned copy at end of turn");
+            Check(g.Player1.BoardZone.CountInteractable(m => m.Card.Id == "CS2_182") == 2,
+                "Both original and board-copied WORK_042 summoned copies of destroyed minion at end of turn");
             Mark("WORK_042");
         }
 
@@ -958,14 +1152,21 @@ internal static class ParadiseProof
             Mark("WORK_028");
         }
 
-        // WORK_070 Soul Searching
+        // WORK_070 Soul Searching (preserves buffs & discounts on the 5-Corpse copy!)
         {
-            var g = NewGame(CardClass.DEATHKNIGHT);
+            var g = NewGame(CardClass.DEATHKNIGHT, CardClass.MAGE, p1Deck: new[] { "CS2_182" });
+            var deckYeti = (Minion)g.Player1.DeckZone[0];
+            Generic.AddEnchantmentBlock(g, Cards.FromId("VAC_915e"), g.Player1.Hero, deckYeti); // +4/+4 -> 8/9
+            Generic.AddEnchantmentBlock(g, Cards.FromId("VAC_518e"), g.Player1.Hero, deckYeti); // Cost -2 -> 2
             CorpseRules.Gain(g.Player1, 5);
+            int discoversBefore = g.HistoryFacts.Query.Discoveries().Count();
             Play(g, g.Player1, AddHand(g.Player1, "WORK_070"));
             PickChoice(g, g.Player1, 0);
-            Check(g.Player1.HandZone.Count == 2 && CorpseRules.Available(g.Player1) == 0,
-                "WORK_070 drew discovered card and spent 5 Corpses to copy it");
+            var handYetis = g.Player1.HandZone.OfType<Minion>().Where(m => m.Card.Id == "CS2_182").ToArray();
+            Check(handYetis.Length == 2 && CorpseRules.Available(g.Player1) == 0
+                && g.HistoryFacts.Query.Discoveries().Count() == discoversBefore + 1
+                && handYetis.All(m => m.AttackDamage == 8 && m.Health == 9 && m.Cost == 2),
+                "WORK_070 drew discovered card and copied its +4/+4 buff and (2) discount");
             Mark("WORK_070");
         }
     }
@@ -1084,11 +1285,13 @@ internal static class ParadiseProof
 
     private static void TestDruidCards()
     {
-        // VAC_506 Cruise Captain Lora
+        // VAC_506 Cruise Captain Lora (format-aware implemented locations only!)
         {
             var g = NewGame(CardClass.DRUID);
             Play(g, g.Player1, AddHand(g.Player1, "VAC_506"));
-            Check(g.Player1.BoardZone.LocationCount == 2, "VAC_506 summoned 2 random locations");
+            var locs = g.Player1.BoardZone.GetLocations().ToArray();
+            Check(locs.Length == 2 && locs.All(l => l.Card.Implemented && l.Card.Power?.LocationActivation?.Task != null),
+                "VAC_506 summoned 2 implemented locations with activation tasks");
             Mark("VAC_506");
         }
 
@@ -1456,19 +1659,61 @@ internal static class ParadiseProof
             Mark("VAC_921", "VAC_922");
         }
 
-        // VAC_923 Sanc'Azel
+        // VAC_923 Sanc'Azel (preserves accumulated damage AND Scrapbooking Student copy transforms back properly!)
         {
             var g = NewGame(CardClass.PALADIN);
             var ally = AddBoard(g.Player1, "CS2_182");
-            var enemy = AddBoard(g.Player2, "CS2_182");
+            var enemy = AddBoard(g.Player2, "CS2_182"); // 4/5 -> deals 4 damage to 3/8 Sanc'Azel
             Play(g, g.Player1, AddHand(g.Player1, "VAC_923"));
             var sa = g.Player1.BoardZone.Interactable.FirstOrDefault(m => m.Card.Id == "VAC_923");
             Attack(g, g.Player1, sa, enemy);
             var saLoc = g.Player1.BoardZone.GetLocations().FirstOrDefault(l => l.Card.Id == "VAC_923t");
-            Check(saLoc != null, "VAC_923 turned into location VAC_923t after attacking");
-            Check(LocationRules.Activate(g.Player1, saLoc, ally), "VAC_923t activated on friendly minion");
-            Check(ally.AttackDamage == 7 && ally.IsRush && g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "VAC_923"),
-                "VAC_923t buffed ally +3/+0 & Rush and turned back into Sanc'Azel");
+            Check(saLoc != null && saLoc[GameTag.HEALTH] == 8 && saLoc[GameTag.DAMAGE] == 4 && saLoc.Durability == 4,
+                "VAC_923 preserved 4 damage (4/8 Durability) when turning into location VAC_923t");
+
+            // Copy damaged Sanc'Azel location with VAC_529 Scrapbooking Student!
+            Play(g, g.Player1, AddHand(g.Player1, "VAC_529"), saLoc);
+            var saLocCopy = g.Player1.BoardZone.GetLocations().FirstOrDefault(l => l.Card.Id == "VAC_923t" && l.Id != saLoc.Id);
+            Check(saLocCopy != null && saLocCopy[GameTag.DAMAGE] == 4 && saLocCopy.Durability == 4,
+                "VAC_529 copied damaged Sanc'Azel location preserving 4/8 Durability");
+
+            Check(LocationRules.Activate(g.Player1, saLoc, ally), "Original VAC_923t activated on friendly minion");
+            Check(LocationRules.Activate(g.Player1, saLocCopy, ally), "Copied VAC_923t activated on friendly minion");
+            var saMinions = g.Player1.BoardZone.Interactable.Where(m => m.Card.Id == "VAC_923").ToArray();
+            Check(ally.AttackDamage == 10 && ally.IsRush
+                && saMinions.Length == 2 && saMinions.All(m => m.Damage == 5 && m.Health == 3),
+                "Both original and Scrapbooking-copied Sanc'Azel locations transformed back into damaged 3/3 Sanc'Azels");
+
+            // VAC_923 regression: buffed Sanc'Azel (7/12 + temp +1 Atk) AND its VAC_529 copy preserve permanent buffs, clear PayloadRules.Stored, and expire temp buff at end of turn!
+            {
+                var gBuf = NewGame(CardClass.PALADIN);
+                var buffAlly = AddBoard(gBuf.Player1, "CS2_182");
+                Play(gBuf, gBuf.Player1, AddHand(gBuf.Player1, "VAC_923"));
+                var saBuf = gBuf.Player1.BoardZone.Interactable.First(m => m.Card.Id == "VAC_923");
+                var bufEnemy = AddBoard(gBuf.Player2, "CS2_182"); // 4/5 -> deals 4 combat damage
+                Generic.AddEnchantmentBlock(gBuf, Cards.FromId("VAC_915e"), gBuf.Player1.Hero, saBuf); // +4/+4 -> 7/12
+                Generic.AddEnchantmentBlock(gBuf, Cards.FromId("VAC_927e"), gBuf.Player1.Hero, saBuf); // +1 Atk this turn -> 8/12
+                saBuf.TakeDamage(gBuf.Player2.Hero, 4); // 8/8 (Damage=4)
+                Attack(gBuf, gBuf.Player1, saBuf, bufEnemy); // Takes 4 more -> Damage=8 (would die if reset to printed 8 HP!)
+                var bufLoc = gBuf.Player1.BoardZone.GetLocations().FirstOrDefault(l => l.Card.Id == "VAC_923t");
+                Check(bufLoc != null && bufLoc[GameTag.HEALTH] == 12 && bufLoc[GameTag.DAMAGE] == 8 && bufLoc.Durability == 4,
+                    "Buffed VAC_923 transformed into 4/12 location preserving +4 Health and 8 damage");
+                // Copy the buffed Sanc'Azel location with VAC_529 Scrapbooking Student:
+                Play(gBuf, gBuf.Player1, AddHand(gBuf.Player1, "VAC_529"), bufLoc);
+                var bufLocCopy = gBuf.Player1.BoardZone.GetLocations().FirstOrDefault(l => l.Card.Id == "VAC_923t" && l.Id != bufLoc.Id);
+                Check(bufLocCopy != null, "VAC_529 copied buffed Sanc'Azel location");
+                Check(LocationRules.Activate(gBuf.Player1, bufLoc, buffAlly), "Activated original buffed VAC_923t");
+                Check(LocationRules.Activate(gBuf.Player1, bufLocCopy, buffAlly), "Activated copied buffed VAC_923t");
+                var returnedBoth = gBuf.Player1.BoardZone.Interactable.Where(m => m.Card.Id == "VAC_923").ToArray();
+                Check(returnedBoth.Length == 2
+                    && returnedBoth.All(r => !r.IsDead && r[PayloadRules.Stored] == 0
+                        && r.AttackDamage == 8 && r.BaseHealth == 12 && r.Damage == 9 && r.Health == 3)
+                    && buffAlly.AttackDamage == 20,
+                    "Both original and copied buffed VAC_923 returned alive as 8/3 with PayloadRules.Stored cleared");
+                gBuf.Process(EndTurnTask.Any(gBuf.Player1));
+                Check(returnedBoth.All(r => r.AttackDamage == 7 && r.Health == 3),
+                    "Temporary +1 Attack buff on BOTH original and copied returned VAC_923 expired cleanly at end of turn (8 -> 7)");
+            }
             Mark("VAC_923");
         }
 
@@ -1522,14 +1767,51 @@ internal static class ParadiseProof
             Mark("VAC_417");
         }
 
-        // VAC_420 Narain Soothfancy (dynamic Fortunes!)
+        // VAC_420 Narain Soothfancy (dynamic Fortunes preserve deck buffs/discounts on creation AND refresh!)
         {
             var g = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: new[] { "CS2_182", "CS2_200" }); // Top is CS2_200
             Play(g, g.Player1, AddHand(g.Player1, "VAC_420"));
-            Check(g.Player1.HandZone.Count(c => c.Card.Id == "CS2_200") == 2, "VAC_420 gave two Fortunes copying top card (CS2_200)");
-            Generic.Draw(g.Player1); // Draws CS2_200; new top is CS2_182
+            Check(g.Player1.HandZone.Count(c => c.Card.Id == "CS2_200" && c.Cost == 6) == 2,
+                "VAC_420 gave two Fortunes copying top card (CS2_200, Cost 6)");
+            // Refresh when top card changes state via Twilight Medium (Cost -> 0)!
+            Play(g, g.Player1, AddHand(g.Player1, "VAC_423"));
+            Check(g.Player1.HandZone.Count(c => c.Card.Id == "CS2_200" && c.Cost == 0) == 2,
+                "Fortunes refreshed in-place to preserve Twilight Medium's 0-Cost discount");
+            Generic.Draw(g.Player1); // Draws 0-cost CS2_200; new top is CS2_182
             g.DeathProcessingAndAuraUpdate();
-            Check(g.Player1.HandZone.Count(c => c.Card.Id == "CS2_182") == 2, "Fortunes dynamically updated to new top card (CS2_182)");
+            Check(g.Player1.HandZone.Count(c => c.Card.Id == "CS2_182" && c.Cost == 4) == 2,
+                "Fortunes dynamically updated to new top card (CS2_182)");
+
+            // Creation when top card is ALREADY 0-Cost & buffed:
+            var g2 = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: new[] { "CS2_200" });
+            Generic.AddEnchantmentBlock(g2, Cards.FromId("VAC_915e"), g2.Player1.Hero, g2.Player1.DeckZone[0]); // +4/+4 -> 10/11
+            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_423")); // Cost -> 0
+            Play(g2, g2.Player1, AddHand(g2.Player1, "VAC_420"));
+            var fortunes = g2.Player1.HandZone.OfType<Minion>().Where(c => c.Card.Id == "CS2_200").ToArray();
+            Check(fortunes.Length == 2 && fortunes.All(f => f.Cost == 0 && f.AttackDamage == 10 && f.Health == 11),
+                "VAC_420 created Fortunes preserving Twilight Medium 0-Cost and +4/+4 deck buff");
+
+            // Upgraded VAC_321t Eruption script value preserved on creation AND refreshed when ONLY the deck Eruption mutates!
+            var gErup = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: new[] { "CS2_182" });
+            var deckEruption = Entity.FromCard(gErup.Player1, Cards.FromId("VAC_321t"), new EntityData
+            {
+                [GameTag.TAG_SCRIPT_DATA_NUM_1] = 2
+            });
+            gErup.Player1.DeckZone.Add(deckEruption); // Top of deck is 2-damage Eruption
+            Play(gErup, gErup.Player1, AddHand(gErup.Player1, "VAC_420"));
+            var erupFortunes = gErup.Player1.HandZone.Where(c => c.Card.Id == "VAC_321t").ToArray();
+            Check(erupFortunes.Length == 2 && erupFortunes.All(f => f[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2),
+                "VAC_420 created Fortunes preserving upgraded Eruption script damage (2)");
+            // Mutate ONLY the deck Eruption (no Incindius touching hand) and trigger refresh:
+            deckEruption[GameTag.TAG_SCRIPT_DATA_NUM_1] = 3;
+            gErup.DeathProcessingAndAuraUpdate();
+            var refreshedFortunes = gErup.Player1.HandZone.Where(c => c.Card.Id == "VAC_321t").ToArray();
+            Check(refreshedFortunes.Length == 2 && refreshedFortunes.All(f => f[GameTag.TAG_SCRIPT_DATA_NUM_1] == 3),
+                "Both Fortunes refreshed to 3 damage solely from deck Eruption script-value signature change");
+            int enemyHp0 = gErup.Player2.Hero.Health;
+            Play(gErup, gErup.Player1, refreshedFortunes[0]);
+            Check(gErup.Player2.Hero.Health == enemyHp0 - 3,
+                "Playing refreshed Eruption Fortune dealt updated 3 damage");
             Mark("VAC_420");
         }
 
@@ -1622,6 +1904,33 @@ internal static class ParadiseProof
             AddBoard(g.Player2, "CS2_182");
             Play(g, g.Player1, sg);
             Check(g.Player2.BoardZone.CountInteractable() == 0, "VAC_700 destroyed 2 enemy minions");
+
+            // Eudora Loot regressions: VAC_464t10 Spyglass preserves Sandwich payload; VAC_464t11 Clockwork Assistant scales dynamically!
+            {
+                var gSpy = NewGame(CardClass.WARRIOR, CardClass.ROGUE);
+                Play(gSpy, gSpy.Player1, AddHand(gSpy.Player1, "VAC_525")); // Slice #1
+                AddHand(gSpy.Player1, "CS2_182");
+                gSpy.Player1.Hero.Weapon.Destroy();
+                gSpy.DeathProcessingAndAuraUpdate(); // P1 now holds VAC_525t2 Sandwich stuffed with CS2_182
+                gSpy.Process(EndTurnTask.Any(gSpy.Player1)); // P2's turn
+                Play(gSpy, gSpy.Player2, AddHand(gSpy.Player2, "VAC_464t10")); // Spyglass
+                var copiedSandwich = gSpy.Player2.HandZone.FirstOrDefault(c => c.Card.Id == "VAC_525t2");
+                Check(copiedSandwich != null && copiedSandwich.Cost == 0, "VAC_464t10 copied opponent's Sandwich discounted by 3");
+                Play(gSpy, gSpy.Player2, copiedSandwich);
+                Check(gSpy.Player2.BoardZone.AnyInteractable(m => m.Card.Id == "CS2_182"),
+                    "VAC_464t10 Spyglass preserved Sandwich payload so playing it summoned stuffed minion");
+            }
+            {
+                var gClk = NewGame(CardClass.ROGUE);
+                Play(gClk, gClk.Player1, AddHand(gClk.Player1, "GAME_005")); // 1 spell cast
+                var clk = AddBoard(gClk.Player1, "VAC_464t11"); // Direct summon (not played from hand!)
+                gClk.AuraUpdate();
+                Check(clk.AttackDamage == 2 && clk.Health == 2, "VAC_464t11 direct summon scaled to 2/2 from 1 cast spell");
+                Play(gClk, gClk.Player1, AddHand(gClk.Player1, "GAME_005")); // 2nd spell
+                Play(gClk, gClk.Player1, AddHand(gClk.Player1, "GAME_005")); // 3rd spell
+                gClk.AuraUpdate();
+                Check(clk.AttackDamage == 4 && clk.Health == 4, "VAC_464t11 dynamically scaled to 4/4 after subsequent spells");
+            }
             Mark("VAC_332", "VAC_333", "VAC_464", "VAC_700");
         }
 
@@ -1696,9 +2005,13 @@ internal static class ParadiseProof
 
             var melt = AddBoard(g.Player1, "VAC_328");
             g.AuraUpdate();
-            Check(melt.IsFrozen, "VAC_328 is Frozen");
+            Check(melt.IsFrozen && (melt.AuraEffects?.SetValue(GameTag.FROZEN) ?? 0) > 0, "VAC_328 is Frozen via aura");
+            int freezeEvents = 0;
+            g.TriggerManager.FreezeTrigger += _ => freezeEvents++;
             PassToNextOwnTurn(g, g.Player1);
-            Check(melt.IsFrozen, "VAC_328 stayed permanently Frozen after turn end");
+            PassToNextOwnTurn(g, g.Player1);
+            Check(melt.IsFrozen && freezeEvents == 0,
+                "VAC_328 stayed permanently Frozen across two owner-turn boundaries with 0 re-freeze triggers");
             melt.Silence();
             g.AuraUpdate();
             Check(!melt.IsFrozen, "VAC_328 unfroze when Silenced");
@@ -1793,6 +2106,26 @@ internal static class ParadiseProof
             Play(g, g.Player1, AddHand(g.Player1, "WORK_008"));
             Check(g.Player1.Hero.Damage == 3, "WORK_008 dealt 3 excess damage to caster hero");
 
+            // WORK_008 regression 1: Divine Shield absorbs all damage -> 0 excess!
+            {
+                var gDs = NewGame(CardClass.WARLOCK);
+                var shielded = AddBoard(gDs.Player2, "VAC_926t"); // 1/1
+                shielded.HasDivineShield = true;
+                Play(gDs, gDs.Player1, AddHand(gDs.Player1, "WORK_008"));
+                Check(!shielded.HasDivineShield && shielded.Health == 1 && gDs.Player1.Hero.Damage == 0,
+                    "WORK_008 dealt 0 excess damage when Divine Shield absorbed the hit");
+            }
+            // WORK_008 regression 2: Spell Damage +1 + Mo'arg Artificer (BT_733 doubles spell damage to minions)!
+            {
+                var gMult = NewGame(CardClass.WARLOCK);
+                AddBoard(gMult.Player1, "CS2_142"); // Kobold Geomancer (2/2, Spell Damage +1)
+                AddBoard(gMult.Player2, "BT_733");  // Mo'arg Artificer (2/4, doubles spell damage to minions)
+                // Incoming = 4 + 1 = 5; doubled simultaneously to 10 on both -> excess (10-2) + (10-4) = 14!
+                Play(gMult, gMult.Player1, AddHand(gMult.Player1, "WORK_008"));
+                Check(gMult.Player1.Hero.Damage == 14,
+                    "WORK_008 measured exact excess damage with Spell Damage +1 and Mo'arg Artificer (14)");
+            }
+
             var ally = AddBoard(g.Player1, "CS2_182");
             Play(g, g.Player1, AddHand(g.Player1, "WORK_009"), ally);
             Check(ally[GameTag.LIFESTEAL] == 1, "WORK_009 gave friendly minion Lifesteal");
@@ -1839,6 +2172,29 @@ internal static class ParadiseProof
             var target = AddBoard(g.Player2, "CS2_182"); // 4/5 -> 2 excess damage
             Play(g, g.Player1, AddHand(g.Player1, "VAC_526"), target);
             Check(handYeti.AttackDamage == 6 && handYeti.Health == 7, "VAC_526 gave excess +2/+2 to hand minion");
+
+            // VAC_526 regression 1: Divine Shield absorbs all damage -> 0 excess buff!
+            {
+                var gDs = NewGame(CardClass.WARRIOR);
+                var heldDs = (Minion)AddHand(gDs.Player1, "CS2_182"); // 4/5
+                var shielded = AddBoard(gDs.Player2, "VAC_926t"); // 1/1
+                shielded.HasDivineShield = true;
+                Play(gDs, gDs.Player1, AddHand(gDs.Player1, "VAC_526"), shielded);
+                Check(!shielded.HasDivineShield && heldDs.AttackDamage == 4 && heldDs.Health == 5,
+                    "VAC_526 granted 0 excess buff when Divine Shield absorbed the hit");
+            }
+            // VAC_526 regression 2: Spell Damage +1 + Mo'arg Artificer (BT_733)!
+            {
+                var gMult = NewGame(CardClass.WARRIOR);
+                var heldMult = (Minion)AddHand(gMult.Player1, "CS2_182"); // 4/5
+                AddBoard(gMult.Player1, "CS2_142"); // Spell Damage +1
+                AddBoard(gMult.Player2, "BT_733");  // Mo'arg Artificer (doubles spell damage to minions)
+                var yetiTarget = AddBoard(gMult.Player2, "CS2_182"); // 4/5
+                // Incoming = 7 + 1 = 8; doubled to 16 -> excess 16 - 5 = 11 -> held becomes 15/16!
+                Play(gMult, gMult.Player1, AddHand(gMult.Player1, "VAC_526"), yetiTarget);
+                Check(heldMult.AttackDamage == 15 && heldMult.Health == 16,
+                    "VAC_526 buffed hand minion by exact excess (+11/+11) with Spell Damage +1 and Mo'arg Artificer");
+            }
 
             var dd = AddBoard(g.Player1, "VAC_527"); // 6/6, max 1 damage at a time
             dd.TakeDamage(g.Player2.Hero, 5);

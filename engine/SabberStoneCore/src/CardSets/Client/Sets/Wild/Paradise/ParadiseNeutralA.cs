@@ -27,7 +27,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 card.Power = new Power
                 {
                     PowerTask = new DecisionBattlecryTask("wild/VAC_304/v1",
-                        new DiscoverThenContinueTask(TidepoolOffers),
+                        new DiscoverThenContinueTask(TidepoolOffers, DiscoverRealRules.PrepareDiscover),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var chosen = k.Playables?.LastOrDefault();
@@ -153,7 +153,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 PowerTask = new DecisionBattlecryTask("wild/VAC_430/v1",
                     new DiscoverThenContinueTask((g, c, s, k) =>
-                        DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.IsRace(Race.PIRATE))),
+                        DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.IsRace(Race.PIRATE)),
+                        DiscoverRealRules.PrepareDiscover),
                     AddChosenToHand)
             });
 
@@ -170,7 +171,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                         int newest = pool.Max(x => (int)x.Set);
                         var newestPool = pool.Where(x => (int)x.Set == newest).GroupBy(x => x.Identity).Select(gr => gr.First());
                         return Sample(g, newestPool, 3).ToArray();
-                    }),
+                    }, DiscoverRealRules.PrepareDiscover),
                     AddChosenToHand)
             });
 
@@ -179,7 +180,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 PowerTask = new DecisionBattlecryTask("wild/VAC_438/v1",
                     new DiscoverThenContinueTask((g, c, s, k) =>
-                        DiscoverAnyClass(g, c, s, x => x.Type == CardType.LOCATION)),
+                        Sample(g, ImplementedLocations(g, c, s), 3).ToArray(),
+                        DiscoverRealRules.PrepareDiscover),
                     AddChosenToHand)
             });
 
@@ -356,8 +358,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                         copy[GameTag.DAMAGE] = loc[GameTag.DAMAGE];
                         copy[GameTag.TAG_SCRIPT_DATA_NUM_1] = loc[GameTag.TAG_SCRIPT_DATA_NUM_1];
                         copy[GameTag.TAG_SCRIPT_DATA_NUM_2] = loc[GameTag.TAG_SCRIPT_DATA_NUM_2];
-                        Generic.PlayLocation(c, g, copy, Math.Min(loc.ZonePosition + 1, c.BoardZone.SlotCount), automatic: true);
-                        if (copy.Zone == c.BoardZone) LocationRules.Reopen(copy);
+                        PayloadRules.CopyState(loc, copy);
+                        Generic.PlayLocation(c, g, copy, Math.Min(loc.ZonePosition + 1, c.BoardZone.SlotCount), automatic: true, preserveDurability: true);
+                        if (copy.Zone == c.BoardZone)
+                        {
+                            copy.Location = loc.Location?.Clone() ?? new LocationState();
+                            LocationRules.Reopen(copy);
+                        }
                     })
                 };
             });

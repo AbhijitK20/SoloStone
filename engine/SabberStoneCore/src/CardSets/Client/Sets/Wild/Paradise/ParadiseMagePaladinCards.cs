@@ -135,7 +135,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 {
                     Task = StateTaskList.Suspendable("wild/VAC_522/v1",
                         new DiscoverThenContinueTask((g, c, s, k) =>
-                            DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.SPELL && x.Cost <= 3)),
+                            DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.SPELL && x.Cost <= 3),
+                            DiscoverRealRules.PrepareDiscover),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var chosen = k.Playables?.LastOrDefault();
@@ -355,9 +356,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                         loc[GameTag.DAMAGE] = me.Damage;
                         loc[GameTag.TAG_SCRIPT_DATA_NUM_1] = Math.Max(0, me.AttackDamage);
                         c.BoardZone.Remove(me);
-                        PayloadRules.Retain(loc, SancAzelPayloadKey, me);
+                        PayloadRules.Retain(loc, SancAzelPayloadKey, me, PayloadPolicy.Copy);
                         c.SetasideZone.Add(me);
-                        Generic.PlayLocation(c, g, loc, Math.Min(pos, c.BoardZone.SlotCount), automatic: true);
+                        Generic.PlayLocation(c, g, loc, Math.Min(pos, c.BoardZone.SlotCount), automatic: true, preserveDurability: true);
                         if (priorCooldown > 0 && loc.Zone == c.BoardZone)
                         {
                             loc.IsExhausted = true;
@@ -398,14 +399,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                         var stored = PayloadRules.Entries(loc, SancAzelPayloadKey).OfType<Minion>().FirstOrDefault();
                         if (stored == null || stored.Zone != c.SetasideZone) return;
                         int pos = loc.ZonePosition;
-                        var back = (Minion)Generic.Copy(c, loc, stored, Zone.SETASIDE);
+                        var back = (Minion)Generic.Copy(c, loc, stored, Zone.INVALID, preserveCapturedState: true);
                         if (back == null) return;
+                        back[PayloadRules.Stored] = 0;
                         back.Damage = nextDamage;
                         back.NumAttacksThisTurn = 0;
                         back[GameTag.TAG_SCRIPT_DATA_NUM_2] = 1; // Next location keeps cooldown from this activation
                         c.BoardZone.Remove(loc);
                         c.SetasideZone.Add(loc);
-                        c.SetasideZone.Remove(back);
                         Generic.SummonBlock(g, back, Math.Min(pos, c.BoardZone.SlotCount), loc);
                     })
                 }
@@ -416,7 +417,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 PowerTask = new DecisionSpellTask("wild/WORK_001/v1",
                     new DiscoverThenContinueTask((g, c, s, k) =>
-                        DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.Cost <= 5)),
+                        DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.Cost <= 5),
+                        DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var one = k.Playables?.LastOrDefault()?.Card;
@@ -425,7 +427,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                         if (added != null) k.Number1 = added.Id;
                     }),
                     new DiscoverThenContinueTask((g, c, s, k) =>
-                        DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.Cost <= 5)),
+                        DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.Cost <= 5),
+                        DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var twoCard = k.Playables?.LastOrDefault()?.Card;

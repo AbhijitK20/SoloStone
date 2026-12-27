@@ -179,13 +179,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 card.Power = new Power
                 {
                     PowerTask = new DecisionSpellTask("wild/WORK_070/v1",
-                        new DiscoverThenContinueTask(DiscoverEntitySource.Deck, DiscoverEntityAction.Select),
+                        new DiscoverThenContinueTask(DiscoverEntitySource.Deck, DiscoverEntityAction.Select, markDiscover: true),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var chosen = k.Playables?.LastOrDefault();
                             if (chosen == null) return;
                             if (chosen.Zone == c.DeckZone) Generic.Draw(c, chosen);
-                            if (CorpseRules.TrySpend(c, 5, s)) AddToHand(c, s, chosen.Card);
+                            if (CorpseRules.TrySpend(c, 5, s) && !c.HandZone.IsFull)
+                                Generic.Copy(c, s, chosen, Zone.HAND);
                         }))
                 };
             });

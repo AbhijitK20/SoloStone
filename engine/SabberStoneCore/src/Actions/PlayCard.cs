@@ -388,13 +388,16 @@ namespace SabberStoneCore.Actions
 
         }
 
-        public static void PlayLocation(Controller controller, Game game, BoardObject location, int position, bool automatic = false)
+        public static void PlayLocation(Controller controller, Game game, BoardObject location, int position, bool automatic = false, bool preserveDurability = false)
         {
             controller.BoardZone.Add(location, position);
             // Uldir starts a fresh rune latch; a new Trigger subtype would change the frozen definition codec's type keys.
             if (location.Card.Id == "BE_780") location.Location = new LocationState { ConditionLocked = true };
-            location[GameTag.HEALTH] = location.Card.Health;
-            location[GameTag.DAMAGE] = 0;
+            if (!preserveDurability)
+            {
+                location[GameTag.HEALTH] = location.Card.Health;
+                location[GameTag.DAMAGE] = 0;
+            }
             location.IsExhausted = false;
             location[GameTag.EXHAUSTED] = 0;
             location[GameTag.LOCATION_ACTION_COOLDOWN] = 0;

@@ -117,7 +117,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 {
                     PowerTask = new DecisionSpellTask("wild/VAC_702t/v1",
                         new DiscoverThenContinueTask((g, c, s, k) =>
-                            DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.Rarity == Rarity.LEGENDARY)),
+                            DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x.Rarity == Rarity.LEGENDARY),
+                            DiscoverRealRules.PrepareDiscover),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var chosen = k.Playables?.LastOrDefault()?.Card;
@@ -133,7 +134,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 if (drawn == null) return;
                 while (!c.HandZone.IsFull)
                 {
-                    if (AddToHand(c, s, drawn.Card) == null) break;
+                    if (Generic.Copy(c, s, drawn, Zone.HAND) == null) break;
                 }
             }));
             register(114403, "VAC_702t3", card => SetPower(card, (g, c, s, t, k) =>
@@ -149,7 +150,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 var pool = CollectiblePool(g, c, s, PoolDestination.Hand)
                     .Where(x => x.Type == CardType.MINION && x.Rarity == Rarity.LEGENDARY).ToList();
-                if (pool.Count == 0) pool = Cards.All.Where(x => x.Collectible && x.Type == CardType.MINION && x.Rarity == Rarity.LEGENDARY).ToList();
                 if (pool.Count == 0) return;
                 foreach (var held in c.HandZone.ToArray())
                 {
@@ -201,7 +201,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 {
                     if (suitcase != null)
                     {
-                        PayloadRules.Retain(suitcase, SuitcasePayloadKey, packed[i]);
+                        PayloadRules.Retain(suitcase, SuitcasePayloadKey, packed[i], PayloadPolicy.Copy);
                         packed[i][PayloadRules.Value] = i;
                     }
                     c.SetasideZone.Add(packed[i]);
@@ -213,7 +213,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 foreach (var p in PayloadRules.Entries(s, SuitcasePayloadKey).OrderBy(x => x[PayloadRules.Value]).ToArray())
                 {
                     if (!c.HandZone.IsFull)
-                        Generic.Copy(c, s, p, Zone.HAND);
+                        Generic.Copy(c, s, p, Zone.HAND, preserveCapturedState: true);
                 }
             });
             register(106716, "VAC_935t", card => card.Power = new Power { PowerTask = unpackSuitcase });
@@ -337,7 +337,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             {
                 PowerTask = new DecisionBattlecryTask("wild/VAC_959/v1",
                     new DiscoverThenContinueTask((g, c, s, k) =>
-                        Sample(g, GriftahRealAmulets.Select(Cards.FromId), 3).ToArray()),
+                        Sample(g, GriftahRealAmulets.Select(Cards.FromId), 3).ToArray(),
+                        DiscoverRealRules.PrepareDiscover),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var real = k.Playables?.LastOrDefault()?.Card;
@@ -543,7 +544,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                     PowerTask = new CustomTask((g, c, s, t, k) =>
                     {
                         if (t is not Minion m || s is not Minion me || m == me) return;
-                        me[GameTag.TAG_SCRIPT_DATA_NUM_1] = m.Card.AssetId;
+                        PayloadRules.StoreCard(me, CubiclePayloadKey, m.Card, PayloadPolicy.Copy | PayloadPolicy.Silence);
                         m.Destroy();
                         Buff(g, s, me, "WORK_042e", m.Id);
                     }),
@@ -551,9 +552,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                     {
                         SingleTask = new CustomTask((g, c, s, t, k) =>
                         {
-                            int dbf = s[GameTag.TAG_SCRIPT_DATA_NUM_1];
-                            if (dbf > 0 && !c.BoardZone.IsFull)
-                                Summon(g, c, Cards.FromAssetId(dbf), s);
+                            foreach (var stored in PayloadRules.Entries(s, CubiclePayloadKey))
+                            {
+                                if (c.BoardZone.IsFull) break;
+                                Summon(g, c, stored.Card, s);
+                            }
                         })
                     }
                 };

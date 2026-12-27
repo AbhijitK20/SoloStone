@@ -25,9 +25,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             // [VAC_506] Cruise Captain Lora (6) — Battlecry: Summon 2 random locations.
             register(105546, "VAC_506", card => SetPower(card, (g, c, s, t, k) =>
             {
-                for (int i = 0; i < 2 && !c.BoardZone.IsFull; i++)
+                var locations = ImplementedLocations(g, c, s);
+                for (int i = 0; i < 2 && !c.BoardZone.IsFull && locations.Count > 0; i++)
                 {
-                    var loc = RandomCard(g, c, s, PoolDestination.Summon, x => x.Type == CardType.LOCATION);
+                    var loc = Pick(g, locations);
                     if (loc != null) SummonLocation(g, c, loc, s);
                 }
             }));
@@ -76,7 +77,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 {
                     Task = StateTaskList.Suspendable("wild/VAC_517/v1",
                         new DiscoverThenContinueTask((g, c, s, k) =>
-                            DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x[GameTag.TAUNT] > 0)),
+                            DiscoverClassOrNeutral(g, c, s, x => x.Type == CardType.MINION && x[GameTag.TAUNT] > 0),
+                            DiscoverRealRules.PrepareDiscover),
                         new CustomTask((g, c, s, t, k) =>
                         {
                             var chosen = k.Playables?.LastOrDefault();
@@ -241,7 +243,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             register(106574, "VAC_408", card => card.Power = new Power
             {
                 PowerTask = new DecisionSpellTask("wild/VAC_408/v1",
-                    new DiscoverThenContinueTask(DiscoverEntitySource.DeckMinions, DiscoverEntityAction.Select),
+                    new DiscoverThenContinueTask(DiscoverEntitySource.DeckMinions, DiscoverEntityAction.Select, markDiscover: true),
                     new CustomTask((g, c, s, t, k) =>
                     {
                         var chosen = k.Playables?.LastOrDefault();

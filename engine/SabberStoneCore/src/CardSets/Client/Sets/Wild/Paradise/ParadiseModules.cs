@@ -4,10 +4,12 @@ using System.Linq;
 using SabberStoneCore.Actions;
 using SabberStoneCore.Auras;
 using SabberStoneCore.Conditions;
+using SabberStoneCore.Config;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Model.RandomPools;
 using SabberStoneCore.Tasks;
 using SabberStoneCore.Tasks.SimpleTasks;
 using SabberStoneCore.Triggers;
@@ -26,6 +28,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
         internal const int SandwichPayloadKey = 109195; // VAC_525t2 Minion Sandwich
         internal const int SuitcasePayloadKey = 106716; // VAC_935t Carry-On Suitcase
         internal const int SancAzelPayloadKey = 106450; // VAC_923t Sanc'Azel Location
+        internal const int CubiclePayloadKey = 110858;  // WORK_042 Carnivorous Cubicle
 
         internal static void Apply(Action<int, string, Action<Card>> register)
         {
@@ -70,28 +73,93 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                         if (m.Card.Id == "VAC_328" && !m.IsSilenced && !m.IsFrozen) m.IsFrozen = true;
         }
 
+        private static readonly GameTag[] FortuneScriptTags =
+        {
+            GameTag.TAG_SCRIPT_DATA_NUM_1, GameTag.TAG_SCRIPT_DATA_NUM_2,
+            GameTag.TAG_SCRIPT_DATA_NUM_6, (GameTag)2889
+        };
+
+        internal static void CopyDeckScriptState(IPlayable from, IPlayable to)
+        {
+            if (from == null || to == null) return;
+            foreach (var tag in FortuneScriptTags)
+                if (from.NativeTags.ContainsKey(tag) || from[tag] != 0)
+                    to[tag] = from[tag];
+        }
+
+        internal static int FortuneSignature(IPlayable entity)
+        {
+            if (entity == null) return 0;
+            unchecked
+            {
+                int h = 17;
+                h = h * 31 + entity.Card.AssetId;
+                h = h * 31 + entity.Cost;
+                h = h * 31 + (entity.AppliedEnchantments?.Count ?? 0);
+                foreach (var tag in FortuneScriptTags)
+                    h = h * 31 + entity[tag];
+                if (entity is Minion m)
+                {
+                    h = h * 31 + m.AttackDamage;
+                    h = h * 31 + m.Health;
+                }
+                else if (entity is Weapon w)
+                {
+                    h = h * 31 + w.AttackDamage;
+                    h = h * 31 + w.Durability;
+                }
+                return h == 0 ? 1 : h;
+            }
+        }
+
+        internal static void MarkFortune(Game game, IPlayable creator, IPlayable fortune, IPlayable topEntity)
+        {
+            var marker = Cards.FromId("VAC_420e1");
+            Generic.AddEnchantmentBlock(game, marker, creator ?? fortune, fortune);
+            var actor = fortune.AppliedEnchantments?.LastOrDefault(e => e.Card.Id == "VAC_420e1");
+            if (actor != null)
+            {
+                actor[GameTag.TAG_SCRIPT_DATA_NUM_1] = topEntity?.Id ?? 0;
+                actor[GameTag.TAG_SCRIPT_DATA_NUM_2] = FortuneSignature(topEntity);
+            }
+        }
+
         /// <summary>
         /// Narain Soothfancy (VAC_420): Fortunes dynamically transform into copies of the top card of their owner's deck
-        /// (or blank VAC_420t when the deck is empty) whenever the top card changes.
+        /// (preserving deck buffs/discounts/script values/payloads, or blank VAC_420t when empty) whenever the top card or its state changes.
         /// </summary>
         internal static void UpdateFortunes(Game game)
         {
-            var marker = Cards.FromId("VAC_420e1");
             var blank = Cards.FromId("VAC_420t");
             foreach (var c in new[] { game.Player1, game.Player2 })
             {
                 if (c?.HandZone == null) continue;
-                var top = c.DeckZone.Count > 0 ? c.DeckZone.TopCard.Card : blank;
-                if (top == null) continue;
+                var topEntity = c.DeckZone.Count > 0 ? c.DeckZone.TopCard : null;
+                int topId = topEntity?.Id ?? 0;
+                int sig = FortuneSignature(topEntity);
                 foreach (var p in c.HandZone.ToArray())
                 {
-                    if (p.AppliedEnchantments?.Any(e => e.Card.Id == "VAC_420e1") != true) continue;
-                    if (p.Card.IsSameCardAs(top)) continue;
+                    var actor = p.AppliedEnchantments?.FirstOrDefault(e => e.Card.Id == "VAC_420e1");
+                    if (actor == null) continue;
+                    if (actor[GameTag.TAG_SCRIPT_DATA_NUM_1] == topId && actor[GameTag.TAG_SCRIPT_DATA_NUM_2] == sig) continue;
+                    int slot = p.ZonePosition;
                     using (c.HandZone.BeginCardStateMutation())
                     {
-                        var changed = Generic.ChangeEntityBlock(c, p, top, true);
-                        if (changed != null && changed.Zone == c.HandZone)
-                            Generic.AddEnchantmentBlock(game, marker, changed, changed);
+                        c.HandZone.Remove(p);
+                        c.SetasideZone.Add(p);
+                        IPlayable replacement = topEntity != null
+                            ? Generic.Copy(c, p, topEntity, Zone.INVALID)
+                            : Entity.FromCard(c, blank, new EntityData
+                            {
+                                [GameTag.CREATOR] = p.Id,
+                                [GameTag.DISPLAYED_CREATOR] = p.Id
+                            });
+                        if (replacement != null)
+                        {
+                            CopyDeckScriptState(topEntity, replacement);
+                            if (Generic.AddHandPhaseAt(c, replacement, Math.Min(slot, c.HandZone.Count)))
+                                MarkFortune(game, p, replacement, topEntity);
+                        }
                     }
                 }
             }
@@ -145,7 +213,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 if (stuffed.Count > 0) sandwich[GameTag.USE_ALTERNATE_CARD_TEXT] = 1;
                 for (int i = 0; i < stuffed.Count; i++)
                 {
-                    PayloadRules.Retain(sandwich, SandwichPayloadKey, stuffed[i]);
+                    PayloadRules.Retain(sandwich, SandwichPayloadKey, stuffed[i], PayloadPolicy.Copy);
                     stuffed[i][PayloadRules.Value] = i;
                     c.SetasideZone.Add(stuffed[i]);
                 }
@@ -222,10 +290,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                     card.Power = new Power
                     {
                         PowerTask = nextId == null ? bodyTask : ComplexTask.Create(bodyTask, new CustomTask((g, c, s, t, k) =>
-                        {
-                            if (StayInHandRules.Return(c, (IPlayable)s) == null && !c.HandZone.IsFull)
-                                AddToHand(c, s, Cards.FromId(nextId));
-                        }))
+                            StayInHandRules.ReturnOrAddNext(c, (IPlayable)s)))
                     };
                 });
             }
@@ -383,16 +448,32 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
 
         internal static IEnumerable<Card> CollectiblePool(Game g, Controller c, IEntity s, PoolDestination dest)
         {
-            var pool = Cards.RandomPool(g, dest, s, c).All;
-            if (pool != null && pool.Any()) return pool;
-            return Cards.All.Where(x => x.Collectible);
+            return Cards.RandomPool(g, dest, s, c).All;
         }
 
-        internal static Card RandomCard(Game g, Controller c, IEntity s, PoolDestination dest, Func<Card, bool> pred)
+        internal static List<Card> ImplementedLocations(Game g, Controller c, IEntity s)
         {
-            var match = Pick(g, CollectiblePool(g, c, s, dest).Where(pred));
-            return match ?? Pick(g, Cards.All.Where(x => x.Collectible && pred(x)));
+            var manifest = g.OfflinePools ?? (g.FormatType == FormatType.FT_CLASSIC
+                ? OfflinePoolManifest.Classic : OfflinePoolManifest.Installed);
+            IEnumerable<OfflinePoolPolicy.Member> source = manifest.Standard;
+            if (g.PoolFormat == GenerationFormat.Wild)
+                source = source.Concat(MatchRandomPool.WildExtra(manifest));
+            var unlocked = GenerationBans.Unlocked(c ?? s?.Controller);
+            var seen = new HashSet<int>();
+            var result = new List<Card>();
+            foreach (var m in source)
+            {
+                if (m.Type != "LOCATION") continue;
+                var card = OfflinePoolManifest.Definition(m);
+                if (card == null || !card.Implemented || card.Power?.LocationActivation?.Task == null) continue;
+                if (GenerationBans.Banned(card, m, unlocked)) continue;
+                if (seen.Add(card.Identity)) result.Add(card);
+            }
+            return result;
         }
+
+        internal static Card RandomCard(Game g, Controller c, IEntity s, PoolDestination dest, Func<Card, bool> pred) =>
+            Pick(g, CollectiblePool(g, c, s, dest).Where(pred));
 
         internal static Card RandomMinionOfCost(Game g, Controller c, IEntity s, int cost) =>
             RandomCard(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == cost);
@@ -400,17 +481,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
         internal static Card[] DiscoverClassOrNeutral(Game g, Controller c, IEntity s, Func<Card, bool> pred, int count = 3)
         {
             var pool = CollectiblePool(g, c, s, PoolDestination.Hand)
-                .Where(x => (x.Class == CardClass.NEUTRAL || CardClassRules.IsAllowedInDeck(x, c.HeroClass)) && pred(x))
-                .ToList();
-            if (pool.Count == 0)
-                pool = Cards.All.Where(x => x.Collectible && (x.Class == CardClass.NEUTRAL || CardClassRules.IsAllowedInDeck(x, c.HeroClass)) && pred(x)).ToList();
+                .Where(x => (x.Class == CardClass.NEUTRAL || CardClassRules.IsAllowedInDeck(x, c.HeroClass)) && pred(x));
             return Sample(g, pool.GroupBy(x => x.Identity).Select(gr => gr.First()), count).ToArray();
         }
 
         internal static Card[] DiscoverAnyClass(Game g, Controller c, IEntity s, Func<Card, bool> pred, int count = 3)
         {
-            var pool = CollectiblePool(g, c, s, PoolDestination.Hand).Where(pred).ToList();
-            if (pool.Count == 0) pool = Cards.All.Where(x => x.Collectible && pred(x)).ToList();
+            var pool = CollectiblePool(g, c, s, PoolDestination.Hand).Where(pred);
             return Sample(g, pool.GroupBy(x => x.Identity).Select(gr => gr.First()), count).ToArray();
         }
 
@@ -477,11 +554,30 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             AutoPlayRules.Play(fresh, source, preferEnemies: preferEnemies, battlecry: false);
         }
 
-        internal static int ExcessDamage(IPlayable source, Minion target, int baseAmount, bool spell)
+        internal static int DealSpellDamageAndMeasureExcess(Game g, IPlayable source, IEnumerable<Minion> targets, int baseAmount)
         {
-            if (target == null) return 0;
-            int incoming = spell ? SpellDamageRules.Amount(source, baseAmount) : baseAmount;
-            return Math.Max(0, incoming - Math.Max(0, target.Health));
+            var list = targets.Where(m => m != null && !m.IsDead && !m.ToBeDestroyed).ToList();
+            if (list.Count == 0) return 0;
+            int incoming = SpellDamageRules.Amount(source, baseAmount);
+            if (incoming <= 0) return 0;
+            int? artificers = source is Spell && list.Count > 1 ? SpellDamageRules.CountMoargArtificers(g) : null;
+            bool collectLifesteal = HealingRules.BeginDamage(source);
+            int totalExcess = 0;
+            try
+            {
+                using var wave = g.History ? g.PowerHistory.DamageWave(list.Count) : null;
+                foreach (var m in list)
+                {
+                    int preHealth = Math.Max(0, m.Health);
+                    int dealt = m.TakeDamage(source, incoming, waveArtificers: artificers);
+                    if (dealt > preHealth) totalExcess += dealt - preHealth;
+                }
+            }
+            finally
+            {
+                if (collectLifesteal) HealingRules.EndDamage(source);
+            }
+            return totalExcess;
         }
 
         internal static bool PlayedFromAnotherClassPredicate(CardPlayedFact f, Controller c) =>
