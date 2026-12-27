@@ -69,6 +69,62 @@ foreach (string pair in nativeAlternatives)
     if (!resolved) throw new Exception("Client " + clientLine + " cannot resolve " + string.Join(" ", columns));
 }
 Console.WriteLine("PASS " + clientLine + " exact alternatives (" + nativeAlternatives.Length + ")");
+var enumValueRows = File.ReadLines(manifestPath)
+    .Where(row => row.StartsWith("V\t", StringComparison.Ordinal)).ToArray();
+if (enumValueRows.Length == 0) throw new Exception("The binding manifest has no pinned client enum values");
+{
+    var clientAssemblies = new Dictionary<string, (PEReader Pe, MetadataReader Reader)>(StringComparer.OrdinalIgnoreCase);
+    try
+    {
+        foreach (string dll in Directory.GetFiles(gameReferences, "*.dll"))
+        {
+            var pe = new PEReader(File.OpenRead(dll));
+            if (!pe.HasMetadata) { pe.Dispose(); continue; }
+            var reader = pe.GetMetadataReader();
+            clientAssemblies[reader.GetString(reader.GetAssemblyDefinition().Name)] = (pe, reader);
+        }
+        var enumMismatches = new List<string>();
+        foreach (string row in enumValueRows)
+        {
+            var columns = row.Split('\t');
+            if (columns.Length != 5) { enumMismatches.Add("unreadable enum row: " + row); continue; }
+#if SOLOSTONE_MACOS
+            if (columns[2] == "PowerSource") continue;
+#endif
+            if (!clientAssemblies.TryGetValue(columns[1], out var target))
+            { enumMismatches.Add("Client " + clientLine + " missing assembly for " + row.Replace('\t', ' ')); continue; }
+            var reader = target.Reader;
+            var owner = reader.TypeDefinitions
+                .Where(handle => pairSignatures.GetTypeFromDefinition(reader, handle, 0) == columns[2])
+                .Select(reader.GetTypeDefinition).ToArray();
+            if (owner.Length != 1)
+            { enumMismatches.Add("Client " + clientLine + " missing enum " + columns[2] + " (" + columns[1] + ")"); continue; }
+            var field = owner[0].GetFields().Select(reader.GetFieldDefinition)
+                .SingleOrDefault(candidate => reader.GetString(candidate.Name) == columns[3]
+                    && (candidate.Attributes & FieldAttributes.Literal) != 0 && !candidate.GetDefaultValue().IsNil);
+            if (field.Equals(default(FieldDefinition)))
+            { enumMismatches.Add("Client " + clientLine + " missing enum member " + columns[2] + "." + columns[3]); continue; }
+            var constant = reader.GetConstant(field.GetDefaultValue());
+            var blob = reader.GetBlobReader(constant.Value);
+            string actual = constant.TypeCode switch {
+                ConstantTypeCode.SByte => blob.ReadSByte().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.Byte => blob.ReadByte().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.Int16 => blob.ReadInt16().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.UInt16 => blob.ReadUInt16().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.Int32 => blob.ReadInt32().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.UInt32 => blob.ReadUInt32().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.Int64 => blob.ReadInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ConstantTypeCode.UInt64 => blob.ReadUInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                _ => "unknown"
+            };
+            if (actual != columns[4])
+                enumMismatches.Add("Client " + clientLine + " enum value mismatch: " + columns[2] + "." + columns[3] + "=" + columns[4] + " (client has " + actual + ")");
+        }
+        if (enumMismatches.Count != 0) throw new Exception(string.Join("\n", enumMismatches));
+    }
+    finally { foreach (var entry in clientAssemblies.Values) entry.Pe.Dispose(); }
+}
+Console.WriteLine("PASS " + clientLine + " client enum values (" + enumValueRows.Length + ")");
 
 var pickerCollection = MethodSignature(gameMetadata, "DeckPickerTrayDisplay", "NavigateToCollectionManager",
     Array.Empty<string>(), "Void", signatures);

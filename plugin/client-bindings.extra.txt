@@ -76,6 +76,7 @@ site ClientBridge.RetryBoardLoad | Enumerate | PrefabInstanceLoadTracker.(member
 site CopyTransportBridge.Begin | Property | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client)
 
 # FairBotState..cctor
+site FairBotState..cctor | Field | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client)
 site FairBotState..cctor | Method | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client)
 
 # FireFxScene.Read
@@ -767,3 +768,16 @@ site NativeLoanerPicker.Initialize | Method | DeckPickerTrayDisplay.SetupDeckPag
 site NativeLoanerPicker.Initialize | Enumerate | LoanerDeckDisplay.(members chosen at run time) # Awake can inline the timer factory, so also patch the iterator
 site NativeLoanerPicker.Initialize | Field | (unknown type) # the timer iterator's <>4__this
 site NativeLoanerPicker.Initialize | Method | (unknown type) # the timer iterator's MoveNext
+
+# Client enum constants cast directly to int (IL sees only the raw integer, not the enum type)
+row V Assets.Global+RewardTrackType PET 9 # NativePetMoment.ClearQueues compares change.RewardTrackType == (int)Global.RewardTrackType.PET
+row V PegasusUtil.ArenaRatingInfoResponse+PacketID ID 719 # NativeArena packet id constant cast to int
+row V PegasusUtil.ArenaSessionResponse+PacketID ID 351 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftBeginning+PacketID ID 246 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftChoicesAndContents+PacketID ID 248 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftChosen+PacketID ID 249 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftError+PacketID ID 251 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftRemovePremiumsResponse+PacketID ID 355 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftRetired+PacketID ID 247 # NativeArena packet id constant cast to int
+row V PegasusUtil.DraftRewardsAcked+PacketID ID 288 # NativeArena packet id constant cast to int
+row V PegasusUtil.SaveArenaDeckResponse+PacketID ID 716 # NativeArena packet id constant cast to int

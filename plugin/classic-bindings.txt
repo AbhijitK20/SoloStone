@@ -97,3 +97,4 @@ mode	T	Assembly-CSharp	SetFilterItem
 mode	T	Assembly-CSharp	SetFilterItem+ItemSelectedCallback		
 mode	T	Assembly-CSharp	SetFilterTray		
 decoration	T	Assembly-CSharp	SwitchFormatButton		
+recipes	V	Assembly-CSharp	Assets.DeckTemplate+FormatType	FT_CLASSIC	3
