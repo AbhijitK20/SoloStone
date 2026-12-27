@@ -56,7 +56,7 @@ internal static class NativeReportUI
     private static Dictionary<string, object> heroPowerInput;
     private sealed class Completion { internal string ReportId; internal ReportExport.Result Result; internal string Error; }
     private sealed class DiscordCompletion { internal string ReportId; internal bool AppLaunched; internal string Error; internal string RevealPath; internal bool Wine; internal bool DryRun; }
-    private sealed class RevealCompletion { internal string ReportId; internal string Mode; internal string DisplayPath; internal bool Fallback; }
+    private sealed class RevealCompletion { internal string ReportId; internal string Mode; internal string DisplayPath; internal bool Wine; internal bool Fallback; }
     internal static bool Active => dialogOpen && DialogManager.Get()?.ShowingDialog() == true;
     internal static bool Exporting => exporting;
     internal static IEnumerable<KeyValuePair<PegUIElement, string>> Controls
@@ -177,13 +177,13 @@ internal static class NativeReportUI
             ShowResultPopup(NativeReportText.ExportError(error));
         }
     });
-    private static void ShowResultPopup(string message)
+    private static void ShowResultPopup(string message, string header = null)
     {
         DialogManager dialogs = DialogManager.Get();
         if (dialogs == null) return;
         dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
             m_id = NativeReportText.ResultPopupId,
-            m_headerText = NativeReportText.Header,
+            m_headerText = header ?? NativeReportText.Header,
             m_text = message,
             m_showAlertIcon = false,
             m_iconSet = AlertPopup.PopupInfo.IconSet.None,
@@ -315,7 +315,7 @@ internal static class NativeReportUI
             {
                 if (discordDone.Error != null)
                     log?.LogWarning("REPORT_ISSUE Discord app launch failed: " + discordDone.Error);
-                OpenDiscordWeb(current);
+                if (current) OpenDiscordWeb(true);
             }
             if (current) FinishReveal(discordDone.ReportId, discordDone.RevealPath, discordDone.Wine, discordDone.DryRun);
         }
@@ -327,7 +327,7 @@ internal static class NativeReportUI
             if (current)
             {
                 if (revealDone.Fallback) FallbackCopyPath(revealDone.DisplayPath);
-                else revealMode = revealDone.Mode;
+                else { revealMode = revealDone.Mode; ShowReady(revealDone.DisplayPath, revealDone.Wine); }
             }
         }
         if (pendingRevealPath != null && Time.realtimeSinceStartup >= pendingRevealAt)
@@ -336,7 +336,7 @@ internal static class NativeReportUI
             string targetId = pendingRevealReportId;
             bool wine = pendingRevealWine;
             pendingRevealPath = null; pendingRevealReportId = null; pendingRevealWine = false; pendingRevealAt = -1f;
-            RevealZip(targetId, target, wine);
+            if (targetId == reportId) RevealZip(targetId, target, wine);
         }
     });
     private static void FinishReveal(string targetId, string zipPath, bool wine, bool dryRun)
@@ -422,7 +422,7 @@ internal static class NativeReportUI
             try
             {
                 var worker = new Thread(() => {
-                    var done = new RevealCompletion { ReportId = targetId, Mode = MacHost.IsMacOS ? "finder" : "file-manager", DisplayPath = fallbackPath, Fallback = true };
+                    var done = new RevealCompletion { ReportId = targetId, Mode = MacHost.IsMacOS ? "finder" : "file-manager", DisplayPath = fallbackPath, Wine = wine, Fallback = true };
                     try
                     {
                         if (MacHost.IsMacOS)
@@ -444,7 +444,14 @@ internal static class NativeReportUI
             var startInfo = new ProcessStartInfo("explorer.exe", "/select,\"" + zipPath + "\"") { UseShellExecute = true };
             // explorer.exe /select normally exits 1 even on success: only an exception or no process means fallback.
             using (var process = Process.Start(startInfo))
-                if (process == null && targetId == reportId) FallbackCopyPath(zipPath);
+            {
+                if (process == null)
+                {
+                    if (targetId == reportId) FallbackCopyPath(zipPath);
+                    return;
+                }
+            }
+            if (targetId == reportId) ShowReady(zipPath, false);
         }
         catch { if (targetId == reportId) FallbackCopyPath(zipPath); }
     }
@@ -498,13 +505,27 @@ internal static class NativeReportUI
         }
         catch { return false; }
     }
+    private static bool TryCopyPath(string path)
+    {
+        try
+        {
+            GUIUtility.systemCopyBuffer = path;
+            return string.Equals(GUIUtility.systemCopyBuffer, path, StringComparison.Ordinal);
+        }
+        catch (Exception) { return false; }
+    }
+    private static void ShowReady(string path, bool wine)
+    {
+        string resolved = path ?? displayPath ?? result?.ZipPath ?? "";
+        bool copied = TryCopyPath(resolved);
+        ShowResultPopup(NativeReportText.ExportedReady(resolved, MacHost.IsMacOS, wine, copied), NativeReportText.ReadyHeader);
+    }
     private static void FallbackCopyPath(string path = null)
     {
         revealMode = "copy-path";
         string resolved = path ?? displayPath ?? result?.ZipPath ?? "";
-        bool copied = false;
-        try { GUIUtility.systemCopyBuffer = resolved; copied = true; } catch (Exception) { }
-        ShowResultPopup(NativeReportText.ExportedFallback(resolved, copied));
+        bool copied = TryCopyPath(resolved);
+        ShowResultPopup(NativeReportText.ExportedFallback(resolved, copied), NativeReportText.ReadyHeader);
     }
     private static string PlayerLogPath(string profile, string product)
     {

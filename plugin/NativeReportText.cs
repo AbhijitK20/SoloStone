@@ -14,6 +14,7 @@ internal static class NativeReportText
 
     internal static string MenuLabel => LocalUiText.Get("menu.report-issue", "Report Bug");
     internal static string Header => LocalUiText.Get("report.title", "REPORT A BUG");
+    internal static string ReadyHeader => LocalUiText.Get("report.ready.title", "REPORT READY");
     internal static string ExportLabel => LocalUiText.Get("report.export", "EXPORT LOGS");
 
     internal const string BodyWindowsFormat =
@@ -42,6 +43,20 @@ internal static class NativeReportText
         isMacOs ? LocalUiText.Format("report.body.macos", BodyMacFormat, NativeHelpText.DiscordInvite)
         : isWine ? LocalUiText.Format("report.body.fallback", BodyFallbackFormat, NativeHelpText.DiscordInvite)
         : LocalUiText.Format("report.body.windows", BodyWindowsFormat, NativeHelpText.DiscordInvite);
+
+    internal static string FileManagerName(bool isMacOs, bool isWine) =>
+        isMacOs ? LocalUiText.Get("report.app.macos", "Finder")
+        : isWine ? LocalUiText.Get("report.app.fallback", "your file manager")
+        : LocalUiText.Get("report.app.windows", "Explorer");
+
+    internal static string ExportedReady(string path, bool isMacOs, bool isWine, bool copied = true)
+    {
+        string app = FileManagerName(isMacOs, isWine);
+        string wrapped = WrapPath(path);
+        return copied
+            ? LocalUiText.Format("report.exported.ready", "Log zip saved and path copied.\nTried to open Discord and {0}.\nIf they're behind the game, switch windows or paste the path in Discord's file picker:\n{1}", app, wrapped)
+            : LocalUiText.Format("report.exported.ready.manual", "Log zip saved (could not copy automatically).\nTried to open Discord and {0}.\nIf they're behind the game, switch windows or attach this file in #bug-reports:\n{1}", app, wrapped);
+    }
 
     internal static string ExportedFallback(string path, bool copied = true) =>
         copied
@@ -89,7 +104,7 @@ internal static class NativeReportText
     {
         path = path ?? "";
         var lines = new System.Collections.Generic.List<string>();
-        for (int start = 0; start < path.Length; start += 30) lines.Add(path.Substring(start, Math.Min(30, path.Length - start)));
+        for (int start = 0; start < path.Length; start += 48) lines.Add(path.Substring(start, Math.Min(48, path.Length - start)));
         return string.Join("\n", lines);
     }
 

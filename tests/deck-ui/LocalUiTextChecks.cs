@@ -48,8 +48,26 @@ internal static class LocalUiTextChecks
         {
             check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "报告问题",
                 "Chinese game menu entries");
-            check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出日志",
+            check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出日志"
+                && NativeReportText.ReadyHeader == "报告已就绪",
                 "Chinese report dialog header and button");
+            check(NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("资源管理器")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("路径已复制")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("文件选择器")
+                && NativeReportText.ExportedReady("/tmp/r.zip", true, false, true).Contains("访达")
+                && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("文件管理器")
+                && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("未能自动复制"),
+                "Chinese report ready popup matches platform and copy state");
+            foreach (bool isMacOs in new[] { false, true })
+            foreach (bool isWine in new[] { false, true })
+            foreach (bool copied in new[] { true, false })
+            {
+                if (isMacOs && isWine) continue;
+                string zhReady = NativeReportText.ExportedReady(new string('a', 160), isMacOs, isWine, copied);
+                string[] zhLines = zhReady.Split('\n');
+                check(zhReady.Length <= 720 && zhLines.Length <= 14 && zhLines.All(line => line.Length <= 120),
+                    $"Chinese ExportedReady fits popup budget ({isMacOs},{isWine},{copied})");
+            }
             check(NativeReportText.Body(false, false).Contains("资源管理器") && NativeReportText.Body(true, false).Contains("访达")
                 && NativeReportText.Body(false, true).Contains("在文件管理器中显示") && NativeReportText.Body(false, true).Contains("路径")
                 && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
@@ -135,6 +153,7 @@ internal static class LocalUiTextChecks
                 key + " includes invite and #bug-reports");
         }
         check(english["menu.report-issue"] == "Report Bug" && english["report.title"] == "REPORT A BUG"
+            && english["report.ready.title"] == "REPORT READY" && NativeReportText.ReadyHeader == "REPORT READY"
             && english["report.export"] == "EXPORT LOGS", "English report labels match");
         check(NativeReportText.BugReportsAppUrl.StartsWith("discord://discord.com/channels/", StringComparison.Ordinal)
             && NativeReportText.BugReportsWebUrl.StartsWith("https://discord.com/channels/", StringComparison.Ordinal)
@@ -157,8 +176,28 @@ internal static class LocalUiTextChecks
         check(!NativeReportText.DryRun(0) && NativeReportText.DryRun(1), "DryRun lane gating");
         NativeReportText.TestRelease(() => check(NativeReportText.DryRun(0), "DryRun active inside TestRelease"));
         check(!NativeReportText.DryRun(0), "DryRun cleared after TestRelease");
-        check(NativeReportText.WrapPath(new string('a', 65)).Split('\n').Select(s => s.Length).SequenceEqual(new[] { 30, 30, 5 }),
-            "WrapPath wraps at 30 chars");
+        check(NativeReportText.WrapPath(new string('a', 100)).Split('\n').Select(s => s.Length).SequenceEqual(new[] { 48, 48, 4 }),
+            "WrapPath wraps at 48 chars");
+        check(NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Explorer")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Tried to open")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("copied")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("file picker")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("C:\\r.zip")
+            && NativeReportText.ExportedReady("/tmp/r.zip", true, false, true).Contains("Finder")
+            && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("your file manager")
+            && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("could not copy")
+            && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("#bug-reports"),
+            "ExportedReady matches platform and clipboard copy state");
+        foreach (bool isMacOs in new[] { false, true })
+        foreach (bool isWine in new[] { false, true })
+        foreach (bool copied in new[] { true, false })
+        {
+            if (isMacOs && isWine) continue;
+            string readyLong = NativeReportText.ExportedReady(new string('a', 160), isMacOs, isWine, copied);
+            string[] readyLines = readyLong.Split('\n');
+            check(readyLong.Length <= 720 && readyLines.Length <= 14 && readyLines.All(line => line.Length <= 120),
+                $"ExportedReady fits the 1280x720 popup budget ({isMacOs},{isWine},{copied})");
+        }
         check(NativeReportText.ExportedFallback("C:\\r.zip", true).Contains("copied")
             && NativeReportText.ExportedFallback("C:\\r.zip", false).Contains("could not copy"),
             "ExportedFallback distinguishes clipboard copy success vs failure");
