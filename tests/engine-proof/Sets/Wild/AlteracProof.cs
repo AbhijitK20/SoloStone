@@ -56,20 +56,22 @@ internal static class AlteracProof
         TestHeroCardsAndRotatingPowers();
         TestNeutralAndClassMechanics();
         TestCloneAndSnapshotRoundTrip();
+        TestAstraRegressions();
         Console.WriteLine($"PASS wild-alterac ({AllCollectibleIds.Length} collectibles, {ExpectedTreasures.Length} Kazakusan treasures)");
     }
 
-    private static Game NewGame(CardClass p1Class = CardClass.WARRIOR, CardClass p2Class = CardClass.MAGE)
+    private static Game NewGame(CardClass p1Class = CardClass.WARRIOR, CardClass p2Class = CardClass.MAGE,
+        List<Card> p1Deck = null, List<Card> p2Deck = null)
     {
         var game = new Game(new GameConfig
         {
             StartPlayer = 1,
             Player1Name = "P1",
             Player1HeroClass = p1Class,
-            Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
+            Player1Deck = p1Deck ?? Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
             Player2Name = "P2",
             Player2HeroClass = p2Class,
-            Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
+            Player2Deck = p2Deck ?? Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
             SkipMulligan = true,
             RandomSeed = 1626,
             History = false
@@ -243,31 +245,44 @@ internal static class AlteracProof
         target.TakeDamage(ally, 1);
         Check(g.Player1.BoardZone.Any(m => m.Card.Id == "AV_293t"), "AV_293 Mulverick aura HK summons 2/2 Wyvern");
 
-        // Dreadprison Glaive (AV_209) HK deals hero Attack to enemy hero
+        // Dreadprison Glaive (AV_209) HK deals hero Attack to enemy hero (real hero combat attack)
         PlayCard(g, g.Player1, "AV_209");
         int p2Hp = g.Player2.Hero.Health;
         var wTarget = (Minion)Entity.FromCard(g.Player2, Cards.FromId("CS2_182"), null, g.Player2.BoardZone);
         wTarget.BaseHealth = 1;
-        g.Player1.Hero.AttackDamage = 1;
+        // Non-combat hero damage must NOT trigger weapon Honorable Kill
         wTarget.TakeDamage(g.Player1.Hero, 1);
-        Check(g.Player2.Hero.Health == p2Hp - g.Player1.Hero.AttackDamage, "AV_209 Dreadprison Glaive HK damages enemy hero");
+        Check(g.Player2.Hero.Health == p2Hp, "AV_209 non-combat hero damage does NOT trigger weapon HK");
+        var wTarget2 = (Minion)Entity.FromCard(g.Player2, Cards.FromId("CS2_182"), null, g.Player2.BoardZone);
+        wTarget2.BaseHealth = 1;
+        g.Player1.Hero.IsExhausted = false;
+        g.Player1.Hero.NumAttacksThisTurn = 0;
+        Check(g.Process(HeroAttackTask.Any(g.Player1, wTarget2)), "AV_209 hero attack succeeds");
+        g.DeathProcessingAndAuraUpdate();
+        Check(g.Player2.Hero.Health == p2Hp - 1, $"AV_209 Dreadprison Glaive HK damages enemy hero (got {g.Player2.Hero.Health}, expected {p2Hp - 1})");
 
-        // Bloodseeker (AV_244) HK gains +1/+1
+        // Bloodseeker (AV_244) HK gains +1/+1 (real hero combat attack; durability drops by 1 then gains 1 => net 2)
         var gh = NewGame(CardClass.HUNTER, CardClass.MAGE);
         PlayCard(gh, gh.Player1, "AV_244");
         var bTarget = (Minion)Entity.FromCard(gh.Player2, Cards.FromId("CS2_182"), null, gh.Player2.BoardZone);
         bTarget.BaseHealth = 2;
-        bTarget.TakeDamage(gh.Player1.Hero, 2);
-        Check(gh.Player1.Hero.Weapon.AttackDamage == 3 && gh.Player1.Hero.Weapon.Durability == 3,
-            $"AV_244 Bloodseeker HK +1/+1 (got {gh.Player1.Hero.Weapon.AttackDamage}/{gh.Player1.Hero.Weapon.Durability})");
+        gh.Player1.Hero.IsExhausted = false;
+        gh.Player1.Hero.NumAttacksThisTurn = 0;
+        Check(gh.Process(HeroAttackTask.Any(gh.Player1, bTarget)), "AV_244 hero attack succeeds");
+        gh.DeathProcessingAndAuraUpdate();
+        Check(gh.Player1.Hero.Weapon.AttackDamage == 3 && gh.Player1.Hero.Weapon.Durability == 2,
+            $"AV_244 Bloodseeker HK +1/+1 after attack cost (got {gh.Player1.Hero.Weapon.AttackDamage}/{gh.Player1.Hero.Weapon.Durability})");
 
-        // The Lobotomizer (AV_402) HK copies top card of opponent deck
+        // The Lobotomizer (AV_402) HK copies top card of opponent deck (real hero combat attack)
         var gr = NewGame(CardClass.ROGUE, CardClass.MAGE);
         PlayCard(gr, gr.Player1, "AV_402");
         int handBefore = gr.Player1.HandZone.Count;
         var rTarget = (Minion)Entity.FromCard(gr.Player2, Cards.FromId("CS2_182"), null, gr.Player2.BoardZone);
         rTarget.BaseHealth = 2;
-        rTarget.TakeDamage(gr.Player1.Hero, 2);
+        gr.Player1.Hero.IsExhausted = false;
+        gr.Player1.Hero.NumAttacksThisTurn = 0;
+        Check(gr.Process(HeroAttackTask.Any(gr.Player1, rTarget)), "AV_402 hero attack succeeds");
+        gr.DeathProcessingAndAuraUpdate();
         Check(gr.Player1.HandZone.Count == handBefore + 1, "AV_402 Lobotomizer HK copies opponent top card");
     }
 
@@ -389,7 +404,8 @@ internal static class AlteracProof
         Check(invPowers.Contains(hp2) && hp2 != hp1, $"AV_258 HP rotates to a different Invocation ({hp1} -> {hp2})");
 
         // Xyrella (AV_207): flips Holy Touch <-> Void Spike on turn end
-        var gp = NewGame(CardClass.PRIEST, CardClass.MAGE);
+        var gp = NewGame(CardClass.PRIEST, CardClass.MAGE,
+            p1Deck: Enumerable.Repeat(Cards.FromId("CS2_182"), 29).Append(Cards.FromId("AV_207")).ToList());
         var dead = (Minion)Entity.FromCard(gp.Player1, Cards.FromId("AV_309"), null, gp.Player1.BoardZone);
         dead.Destroy();
         gp.DeathProcessingAndAuraUpdate();
@@ -400,9 +416,11 @@ internal static class AlteracProof
         gp.Process(EndTurnTask.Any(gp.Player1));
         Check(gp.Player1.Hero.HeroPower.Card.Id == "AV_207p2", "AV_207 flips to Void Spike at turn end");
 
-        // Beaststalker Tavish (AV_113): discovers and casts 2 Improved Secrets
+        // Beaststalker Tavish (AV_113): discovers up to 3 distinct Improved Secrets per round and casts 2
         var gh = NewGame(CardClass.HUNTER, CardClass.MAGE);
         PlayCard(gh, gh.Player1, "AV_113");
+        Check(gh.Player1.Choice != null && gh.Player1.Choice.Choices.Count == 3,
+            $"AV_113 Tavish initial Discover offers exactly 3 Improved Secrets (got {gh.Player1.Choice?.Choices.Count})");
         FinishChoice(gh, gh.Player1, 0);
         Check(gh.Player1.SecretZone.Count == 2, $"AV_113 Tavish casts 2 Improved Secrets (got {gh.Player1.SecretZone.Count})");
         Check(gh.Player1.Hero.HeroPower.Card.Id == "AV_113p", "AV_113 sets Summon Pet hero power");
@@ -502,5 +520,109 @@ internal static class AlteracProof
         Check(loaded.Player1.SecretZone.AuraList.Any(s => s.Card.Id == "AV_360"), "Snapshot preserves AV_360 Objective");
         Check(((Minion)loaded.IdEntityDic[mammoth.Id]).IsFrozen, "Snapshot preserves Frozen Mammoth state");
         Check(loaded.IdEntityDic[korrak.Id].Card.Id == "AV_143", "Snapshot preserves Korrak");
+    }
+
+    private static void TestAstraRegressions()
+    {
+        // 1. Mulverick (AV_293) aura cleanup in history-disabled games + silenced minion behavior (Findings 1 & 5)
+        var gm = NewGame(CardClass.DRUID, CardClass.MAGE);
+        var mulv = (Minion)PlayCard(gm, gm.Player1, "AV_293");
+        var gnome = (Minion)PlayCard(gm, gm.Player1, "AV_121"); // Printed HK: +2 Attack
+        gm.DeathProcessingAndAuraUpdate();
+        Check(gnome.AppliedEnchantments?.Any(e => e.Card.Id == "AV_293e") == true, "AV_293e attached while Mulverick in play");
+
+        // Silence gnome: printed AV_121 HK suppressed, active AV_293e aura HK still fires
+        gnome.Silence();
+        gm.DeathProcessingAndAuraUpdate();
+        int atkBefore = gnome.AttackDamage;
+        var sTarget = (Minion)Entity.FromCard(gm.Player2, Cards.FromId("CS2_182"), null, gm.Player2.BoardZone);
+        sTarget.BaseHealth = 1;
+        sTarget.TakeDamage(gnome, 1);
+        gm.DeathProcessingAndAuraUpdate();
+        Check(gnome.AttackDamage == atkBefore, "Silenced Gnome Private does NOT fire printed HK");
+        Check(gm.Player1.BoardZone.Count(m => m.Card.Id == "AV_293t") == 1, "Silenced minion STILL fires active Mulverick AV_293e aura HK");
+
+        // Destroy Mulverick: retained AV_293e actor MUST be removed even with History=false
+        mulv.Destroy();
+        gm.DeathProcessingAndAuraUpdate();
+        Check(gnome.AppliedEnchantments?.Any(e => e.Card.Id == "AV_293e") != true, "AV_293e removed when Mulverick dies (History=false)");
+        var afterTarget = (Minion)Entity.FromCard(gm.Player2, Cards.FromId("CS2_182"), null, gm.Player2.BoardZone);
+        afterTarget.BaseHealth = 1;
+        afterTarget.TakeDamage(gnome, 1);
+        gm.DeathProcessingAndAuraUpdate();
+        Check(gm.Player1.BoardZone.Count(m => m.Card.Id == "AV_293t") == 1, "Exact kill after Mulverick dies does NOT summon another Wyvern");
+
+        // 2. Discover offers cap at 3 and use Cards.RandomPool (Findings 2 & 3)
+        var gd = NewGame(CardClass.SHAMAN, CardClass.MAGE);
+        PlayCard(gd, gd.Player1, "AV_107"); // Glaciate
+        Check(gd.Player1.Choice != null && gd.Player1.Choice.Choices.Count <= 3 && gd.Player1.Choice.Choices.Count > 0,
+            $"AV_107 Glaciate caps Discover at <=3 (got {gd.Player1.Choice?.Choices.Count})");
+        FinishChoice(gd, gd.Player1, 0);
+
+        var gr = NewGame(CardClass.ROGUE, CardClass.MAGE);
+        PlayCard(gr, gr.Player1, "AV_710"); // Reconnaissance
+        Check(gr.Player1.Choice != null && gr.Player1.Choice.Choices.Count <= 3 && gr.Player1.Choice.Choices.Count > 0,
+            $"AV_710 Reconnaissance caps Discover at <=3 (got {gr.Player1.Choice?.Choices.Count})");
+        FinishChoice(gr, gr.Player1, 0);
+
+        var gp2 = NewGame(CardClass.PALADIN, CardClass.MAGE);
+        PlayCard(gp2, gp2.Player1, "ONY_022"); // Battle Vicar
+        Check(gp2.Player1.Choice != null && gp2.Player1.Choice.Choices.Count <= 3 && gp2.Player1.Choice.Choices.Count > 0,
+            $"ONY_022 Battle Vicar caps Discover at <=3 (got {gp2.Player1.Choice?.Choices.Count})");
+        FinishChoice(gp2, gp2.Player1, 0);
+
+        // Verify MatchRandomPool filtering: all returned cards from DiscoverPool are implemented and in RandomPool
+        var standardPool = SabberStoneCore.CardSets.Client.Sets.Wild.Alterac.AlteracCards.DiscoverPool(
+            gd, gd.Player1, gd.Player1.Hero, PoolDestination.Hand, x => x.Type == CardType.SPELL);
+        var matchAll = new HashSet<string>(Cards.RandomPool(gd, PoolDestination.Hand, gd.Player1.Hero, gd.Player1).All.Select(x => x.Id), StringComparer.Ordinal);
+        Check(standardPool.Length > 0 && standardPool.All(c => matchAll.Contains(c.Id) && c.Implemented),
+            "DiscoverPool strictly respects MatchRandomPool eligibility and Implemented filter");
+
+        // 3. Tooth of Nefarian (ONY_032): resumable 3-card Discover on HK, NO choice on non-HK (Finding 4)
+        var gt = NewGame(CardClass.ROGUE, CardClass.MAGE);
+        var tNoHk = (Minion)Entity.FromCard(gt.Player2, Cards.FromId("CS2_182"), null, gt.Player2.BoardZone);
+        tNoHk.BaseHealth = 5;
+        PlayCard(gt, gt.Player1, "ONY_032", tNoHk);
+        Check(gt.Player1.Choice == null && !gt.Resolution.HasSuspendedEffect, "ONY_032 non-HK does NOT open a choice");
+
+        var tHk = (Minion)Entity.FromCard(gt.Player2, Cards.FromId("CS2_182"), null, gt.Player2.BoardZone);
+        tHk.BaseHealth = 3;
+        int toothHandBefore = gt.Player1.HandZone.Count;
+        PlayCard(gt, gt.Player1, "ONY_032", tHk);
+        Check(gt.Player1.Choice != null && gt.Player1.Choice.Choices.Count == 3,
+            $"ONY_032 HK opens a 3-card Discover choice (got {gt.Player1.Choice?.Choices.Count})");
+        FinishChoice(gt, gt.Player1, 0);
+        Check(gt.Player1.HandZone.Count == toothHandBefore + 1, "ONY_032 HK Discover adds picked spell to hand");
+
+        // 4. Korrak (AV_143) Deathrattle copied via AV_317e summons AV_143, NOT the host minion (Finding 6)
+        var gk = NewGame(CardClass.WARLOCK, CardClass.MAGE);
+        var host = (Minion)Entity.FromCard(gk.Player1, Cards.FromId("CS2_182"), null, gk.Player1.BoardZone);
+        Generic.AddEnchantmentBlock(gk, Cards.FromId("AV_317e"), host, host, capturedCard: Cards.FromId("AV_143"));
+        host.Destroy();
+        gk.DeathProcessingAndAuraUpdate();
+        Check(gk.Player1.BoardZone.Any(m => m.Card.Id == "AV_143"), "Copied AV_143 Deathrattle summons Korrak (AV_143)");
+        Check(!gk.Player1.BoardZone.Any(m => m.Card.Id == "CS2_182"), "Copied AV_143 Deathrattle does NOT summon host card");
+
+        // 5. Xyrella (AV_207) replays effective Deathrattles: skips silenced, replays granted ONY_012e, replays printed (Finding 7)
+        var xyDeck = Enumerable.Repeat(Cards.FromId("CS2_182"), 29).Append(Cards.FromId("AV_207")).ToList();
+        var gx = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: xyDeck);
+        // Silenced Deathrattle minion: must NOT replay
+        var silencedDr = (Minion)Entity.FromCard(gx.Player1, Cards.FromId("AV_309"), null, gx.Player1.BoardZone);
+        silencedDr.Silence();
+        silencedDr.Destroy();
+        gx.DeathProcessingAndAuraUpdate();
+        // Granted Deathrattle (Spirit Mount ONY_012e -> summons ONY_012t)
+        var mounted = (Minion)Entity.FromCard(gx.Player1, Cards.FromId("CS2_182"), null, gx.Player1.BoardZone);
+        PlayCard(gx, gx.Player1, "ONY_012", mounted);
+        mounted.Destroy();
+        gx.DeathProcessingAndAuraUpdate();
+        foreach (var m in gx.Player1.BoardZone.ToArray()) { m.Destroy(); }
+        gx.DeathProcessingAndAuraUpdate();
+        // Now play Xyrella
+        PlayCard(gx, gx.Player1, "AV_207");
+        gx.DeathProcessingAndAuraUpdate();
+        Check(!gx.Player1.BoardZone.Any(m => m.Card.Id == "AV_309t"), "AV_207 Xyrella skips silenced Deathrattle minion");
+        Check(gx.Player1.BoardZone.Count(m => m.Card.Id == "ONY_012t") == 1,
+            $"AV_207 Xyrella replays granted Spirit Mount Deathrattle (got {gx.Player1.BoardZone.Count(m => m.Card.Id == "ONY_012t")})");
     }
 }

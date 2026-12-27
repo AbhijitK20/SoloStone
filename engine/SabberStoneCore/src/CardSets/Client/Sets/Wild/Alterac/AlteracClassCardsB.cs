@@ -92,10 +92,25 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 AddToHand(c, c.Opponent.DeckZone.TopCard.Card, s);
         }
         private static void HkToothOfNefarian(Game g, Controller c, IPlayable s, ICharacter t)
+            => s[HonorableKillRules.HonorablyKilledTag] = 1;
+
+        private static bool ToothHkReady(IPlayable s) => s[HonorableKillRules.HonorablyKilledTag] != 0;
+
+        private static readonly SelfCondition ToothHkCondition = new SelfCondition(ToothHkReady);
+
+        private static Card[] ToothOffers(Game g, Controller c, IEntity s, TaskStack stack)
+            => DiscoverOffers(g, c, s, PoolDestination.Hand, x => x.Type == CardType.SPELL && IsFromAnotherClass(x, c));
+
+        private static void AddPickedToHand(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
         {
-            var pool = DiscoverPool(x => x.Type == CardType.SPELL && IsFromAnotherClass(x, c));
-            if (pool.Length > 0) AddToHand(c, Pick(g, pool), s);
+            var picked = stack?.Playables?.FirstOrDefault();
+            if (picked != null && Generic.RemoveFromZone(c, picked))
+                Generic.AddHandPhase(c, picked);
+            stack?.Playables?.Clear();
         }
+
+        private static void ReplayXyrellaDeathrattle(Game g, Controller c, IPlayable actor, ISimpleTask task)
+            => TriggerCardDeathrattle(g, c, actor, task);
         private static void HkFrostbite(Game g, Controller c, IPlayable s, ICharacter t) => GiveEnchant(g, s, c.Opponent, "AV_259e");
         private static void HkHollowAbomination(Game g, Controller c, IPlayable s, ICharacter t)
         {
@@ -115,18 +130,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 card.Power = new Power
                 {
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
-                    {
-                        var dead = g.HistoryFacts.Query.Deaths()
-                            .Where(f => f.ControllerId == c.Id && f.DefinitionKnown)
-                            .Select(f => f.Definition.ReadDefinition())
-                            .Where(d => d != null && d.Type == CardType.MINION && d.Power?.DeathrattleTask != null)
-                            .ToArray();
-                        foreach (var def in dead)
-                        {
-                            var actor = Entity.FromCard(c, def, new EntityData { [GameTag.CREATOR] = s.Id });
-                            TriggerCardDeathrattle(g, c, actor);
-                        }
-                    })
+                        PayloadRules.ReplayDeathsThisGame(c, s, ReplayXyrellaDeathrattle))
                 };
             });
             Register(register, 67049, "AV_207p", card =>
@@ -327,7 +331,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        var pool = DiscoverPool(x => x.Type == CardType.MINION && IsFromAnotherClass(x, c));
+                        var pool = DiscoverPool(g, c, s, PoolDestination.Transform, x => x.Type == CardType.MINION && IsFromAnotherClass(x, c));
                         if (pool.Length == 0) return;
                         foreach (var m in c.HandZone.OfType<Minion>().ToArray())
                         {
@@ -387,7 +391,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             // AV_710 Reconnaissance — Discover a Deathrattle minion from another class. It costs (2) less.
             Register(register, 70202, "AV_710", card => Spell(card, new DecisionSpellTask("wild/AV_710/v1",
                 new DiscoverThenContinueTask((g, c, s, stack) =>
-                    DiscoverPool(x => x.Type == CardType.MINION && x[GameTag.DEATHRATTLE] > 0 && IsFromAnotherClass(x, c))),
+                    DiscoverOffers(g, c, s, PoolDestination.Hand,
+                        x => x.Type == CardType.MINION && x[GameTag.DEATHRATTLE] > 0 && IsFromAnotherClass(x, c))),
                 new CustomTask((g, c, s, t, stack) =>
                 {
                     var picked = stack?.Playables?.FirstOrDefault();
@@ -422,8 +427,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                         int cost = Math.Max(1, s.Card[GameTag.TAG_SCRIPT_DATA_NUM_1])
                             + g.HistoryFacts.Query.Plays()
                                 .Count(f => f.ControllerId == c.Id && f.EntityId != s.Id && f.DefinitionKnown && IsSI7(f.Definition.ReadDefinition()));
-                        var pool = DiscoverPool(x => x.Type == CardType.MINION && x.Cost == cost);
-                        if (pool.Length == 0) pool = DiscoverPool(x => x.Type == CardType.MINION && x.Cost <= cost);
+                        var pool = DiscoverPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == cost);
+                        if (pool.Length == 0) pool = DiscoverPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost <= cost);
                         if (pool.Length > 0) SummonCard(g, c, Pick(g, pool), s);
                     })
                 };
@@ -442,14 +447,24 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             // ONY_032 Tooth of Nefarian — Deal $3 damage. Honorable Kill: Discover a spell from another class.
             Register(register, 71289, "ONY_032", card =>
             {
-                TargetAny(card, new DamageTask(3, EntityType.TARGET, true));
+                card.SetPlayRequirements(new Dictionary<PlayReq, int> { [PlayReq.REQ_TARGET_TO_PLAY] = 0 });
+                card.Power = new Power
+                {
+                    PowerTask = new DecisionSpellTask("wild/ONY_032/v1",
+                        new DamageTask(3, EntityType.TARGET, true),
+                        new ConditionTask(EntityType.SOURCE, ToothHkCondition),
+                        new FlagTask(false, StopTask),
+                        new DiscoverThenContinueTask(ToothOffers),
+                        new CustomTask(AddPickedToHand))
+                };
                 SetHonorableKill(card, HkToothOfNefarian);
             });
 
             // ================================================================ SHAMAN
             // AV_107 Glaciate — Discover an 8-Cost minion. Summon and Freeze it.
             Register(register, 67192, "AV_107", card => Spell(card, new DecisionSpellTask("wild/AV_107/v1",
-                new DiscoverThenContinueTask((g, c, s, stack) => DiscoverPool(x => x.Type == CardType.MINION && x.Cost == 8)),
+                new DiscoverThenContinueTask((g, c, s, stack) =>
+                    DiscoverOffers(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Cost == 8)),
                 new CustomTask((g, c, s, t, stack) =>
                 {
                     var picked = stack?.Playables?.FirstOrDefault() as Minion;
@@ -658,7 +673,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     PowerTask = new DecisionBattlecryTask("wild/AV_308/v1",
                         new DiscoverThenContinueTask((g, c, s, stack) =>
-                            c.HandZone.OfType<Spell>().Where(IsFelSpell).Select(p => p.Card).ToArray()),
+                            PickDistinct(g, c.HandZone.OfType<Spell>().Where(IsFelSpell).Select(p => p.Card), 3).ToArray()),
                         new CustomTask((g, c, s, t, stack) =>
                         {
                             var picked = stack?.Playables?.FirstOrDefault();
@@ -699,11 +714,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 card.ConsumesHistory = true;
                 Spell(card, new DecisionSpellTask("wild/AV_317/v1",
                     new DiscoverThenContinueTask((g, c, s, stack) =>
-                        g.HistoryFacts.Query.Deaths()
+                        PickDistinct(g, g.HistoryFacts.Query.Deaths()
                             .Where(f => f.ControllerId == c.Id && f.DefinitionKnown)
                             .Select(f => f.Definition.ReadDefinition())
                             .Where(d => d != null && d.Type == CardType.MINION && d[GameTag.DEATHRATTLE] > 0 && d.Power?.DeathrattleTask != null)
-                            .GroupBy(d => d.Id).Select(grp => grp.First()).ToArray()),
+                            .GroupBy(d => d.Id).Select(grp => grp.First()), 3).ToArray()),
                     new CustomTask((g, c, s, t, stack) =>
                     {
                         var picked = stack?.Playables?.FirstOrDefault();

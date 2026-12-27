@@ -110,13 +110,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
 
         private static readonly SelfCondition KazakusanReady = new SelfCondition(PoweredKazakusan);
 
-        private sealed class StopTask : SimpleTask
-        {
-            internal static readonly StopTask Instance = new StopTask();
-            public override TaskState Process(in Game game, in Controller controller, in IEntity source, in IPlayable target, in TaskStack stack = null)
-                => TaskState.STOP;
-        }
-
         internal static void Apply(Action<int, string, Action<Card>> register)
         {
             // ONY_005 Kazakusan — Battlecry: If you played 4 other Dragons this game, craft a custom deck of Treasures.
@@ -127,7 +120,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 var decisionSteps = new List<ISimpleTask>
                 {
                     new ConditionTask(EntityType.SOURCE, KazakusanReady),
-                    new FlagTask(false, StopTask.Instance),
+                    new FlagTask(false, StopTask),
                     new CustomTask((g, c, s, t, stack) => PayloadRules.Clear(s))
                 };
                 for (int i = 0; i < 5; i++)
@@ -262,7 +255,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 foreach (var m in AllMinions(c))
                 {
                     int targetCost = m.Card.Cost + 3;
-                    var pool = DiscoverPool(x => x.Type == CardType.MINION && x.Cost == targetCost);
+                    var pool = DiscoverPool(g, c, s, PoolDestination.Transform, x => x.Type == CardType.MINION && x.Cost == targetCost);
                     if (pool.Length > 0) Generic.ChangeEntityBlock(m.Controller, m, Pick(g, pool), true);
                 }
             })));
@@ -338,7 +331,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Enchant = new Enchant(new Effect(GameTag.DEATHRATTLE, EffectOperator.SET, 1)),
                     DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        var pool = DiscoverPool(x => x.Type == CardType.MINION && x.Rarity == Rarity.LEGENDARY);
+                        var pool = DiscoverPool(g, c, s, PoolDestination.Summon, x => x.Type == CardType.MINION && x.Rarity == Rarity.LEGENDARY);
                         if (pool.Length > 0) SummonCard(g, c, Pick(g, pool), s);
                     })
                 });

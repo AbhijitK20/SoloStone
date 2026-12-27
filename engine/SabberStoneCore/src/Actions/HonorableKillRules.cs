@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
@@ -70,7 +71,8 @@ namespace SabberStoneCore.Actions
             if (fatigue || corpseHit || source == null || target == null) return;
             if (!IsExactLethal(healthBefore, target.Health, healthDamage, healthReplaced, poisonFatal)) return;
 
-            target[HonorablyKilledTag] = 1;
+            if (target.Card.Id == "AV_143" || target.AppliedEnchantments?.Any(e => e.CapturedCard?.Id == "AV_143") == true)
+                target[HonorablyKilledTag] = 1;
 
             var game = target.Game;
             IPlayable keywordSource = combat ? HeroSwapRules.ResolvePhaseHero(source) : source;
@@ -78,10 +80,10 @@ namespace SabberStoneCore.Actions
                 keywordSource = hero.Weapon;
 
             if (keywordSource == null || keywordSource.Controller != game.CurrentPlayer) return;
-            if (keywordSource is Minion m && m.IsSilenced) return;
+            bool nativeSilenced = keywordSource is Minion m && m.IsSilenced;
 
             var controller = keywordSource.Controller;
-            if (keywordSource[HonorableKillTag] == 1 && Effects.TryGetValue(keywordSource.Card.Id, out var effect))
+            if (!nativeSilenced && keywordSource[HonorableKillTag] == 1 && Effects.TryGetValue(keywordSource.Card.Id, out var effect))
                 Fire(game, controller, keywordSource, target, effect);
 
             var enchants = keywordSource.AppliedEnchantments;

@@ -90,7 +90,7 @@ namespace SabberStoneCore.Actions
             {
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
-                if (card.Id == "EDR_491") tracking |= 1;
+                if (card.Id == "EDR_491" || card.Id == "AV_207") tracking |= 1;
                 if (card.Id == "JAIL_430" || card.Id == "JAIL_432" || card.Id == "JAIL_433" || card.Id == "JAIL_434") tracking |= 2;
                 if (tracking == 3) break;
                 foreach (string id in card.Entourage) pending.Push(Cards.FromId(id));
@@ -332,6 +332,33 @@ namespace SabberStoneCore.Actions
                 else if(c[(GameTag)(SuppressedDeathTagBase+checked((int)death.Incarnation))]==0
                     && death.Definition.ReadDefinition().Power?.DeathrattleTask != null)
                     CaptureEffect(recipient,null,null,helper,death.Definition.Materialize(),death.EntityId);
+        }
+
+        public static void ReplayDeathsThisGame(Controller c, IEntity source,
+            Action<Game, Controller, IPlayable, SabberStoneCore.Tasks.ISimpleTask> fire)
+        {
+            var game = c.Game;
+            var ledgers = RawEntries(c, DeathLedgerKey).ToDictionary(e => e[Link]);
+            foreach (var death in game.HistoryFacts.Query.Deaths().Where(d => d.ControllerId == c.Id).OrderBy(d => d.Sequence))
+            {
+                int inc = checked((int)death.Incarnation);
+                if (ledgers.TryGetValue(inc, out var ledger))
+                {
+                    if (ledger.AppliedEnchantments != null)
+                        foreach (var actor in ledger.AppliedEnchantments.ToArray())
+                            if (actor.Power?.DeathrattleTask is SabberStoneCore.Tasks.ISimpleTask task)
+                                fire(game, c, actor, task);
+                }
+                else if (c[(GameTag)(SuppressedDeathTagBase + inc)] == 0
+                    && death.DefinitionKnown
+                    && death.Definition.ReadDefinition() is Card def
+                    && def.Type == CardType.MINION
+                    && def.Power?.DeathrattleTask is SabberStoneCore.Tasks.ISimpleTask printed)
+                {
+                    var proxy = Entity.FromCard(c, def, new EntityData { [GameTag.CREATOR] = source.Id });
+                    fire(game, c, proxy, printed);
+                }
+            }
         }
 
         public static IPlayable Store(IEntity owner, int key, IPlayable source, PayloadPolicy policy = PayloadPolicy.Copy | PayloadPolicy.Silence)

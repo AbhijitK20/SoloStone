@@ -26,7 +26,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
         private static Card[] TavishSecretPool(Game g, Controller c, IEntity s, TaskStack stack)
         {
             var active = new HashSet<string>(c.SecretZone.Select(x => x.Card.Id), StringComparer.Ordinal);
-            return ImprovedSecrets.Where(id => !active.Contains(id)).Select(TryCard).Where(x => x != null).ToArray();
+            var pool = ImprovedSecrets.Where(id => !active.Contains(id)).Select(TryCard).Where(x => x != null).ToArray();
+            return PickDistinct(g, pool, 3).ToArray();
         }
 
         private static void CastPickedSecret(Game g, Controller c, IEntity s, IPlayable t, TaskStack stack)
@@ -87,11 +88,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     Trigger = new Trigger(TriggerType.TURN_START)
                     {
-                        SingleTask = SigilRules.FireThenRetire(new CustomTask((g, c, s, t, stack) =>
+                        SingleTask = new CustomTask((g, c, s, t, stack) =>
                         {
                             var demons = c.HandZone.OfType<Minion>().Where(m => m.Card.IsRace(Race.DEMON)).ToArray();
                             if (demons.Length > 0) SummonFromHand(g, c, s, Pick(g, demons));
-                        }))
+                            SigilRules.Retire.Process(g, c, s, t, stack);
+                        })
                     }
                 });
 
@@ -266,7 +268,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     PowerTask = new DecisionBattlecryTask("wild/ONY_019/v1",
                         new DiscoverThenContinueTask((g, c, s, stack) =>
-                            DiscoverPool(x => x.ChooseOne && x[GameTag.CHOOSE_BOTH] == 0 && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
+                            DiscoverOffers(g, c, s, PoolDestination.Hand,
+                                x => x.ChooseOne && x[GameTag.CHOOSE_BOTH] == 0 && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
                         new CustomTask((g, c, s, t, stack) =>
                         {
                             var picked = stack?.Playables?.FirstOrDefault();
@@ -301,7 +304,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
                         Condition = SelfCondition.IsProposedDefender(CardType.HERO),
-                        SingleTask = SecretRules.Once(ComplexTask.Secret(new DamageTask(3, EntityType.ENEMIES, true)))
+                        SingleTask = ComplexTask.Secret(new DamageTask(3, EntityType.ENEMIES, true))
                     }
                 });
             Register(register, 67805, "AV_113t2", card =>
@@ -310,9 +313,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
                         TriggerSource = TriggerSource.OP_MINIONS,
-                        SingleTask = SecretRules.Once(ComplexTask.Create(
+                        SingleTask = ComplexTask.Create(
                             new ConditionTask(EntityType.TARGET, SelfCondition.IsNotDead),
-                            new FlagTask(true, ComplexTask.Secret(new ReturnHandTask(EntityType.TARGET), new AddEnchantmentTask("AV_113t2e", EntityType.TARGET)))))
+                            new FlagTask(true, ComplexTask.Secret(new ReturnHandTask(EntityType.TARGET), new AddEnchantmentTask("AV_113t2e", EntityType.TARGET))))
                     }
                 });
             Enchant(register, 67806, "AV_113t2e", Effects.AddCost(4));
@@ -322,7 +325,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
                         Condition = SelfCondition.IsProposedDefender(CardType.MINION),
-                        SingleTask = SecretRules.Once(ComplexTask.Secret(new SummonTask("AV_113t3t2", 3)))
+                        SingleTask = ComplexTask.Secret(new SummonTask("AV_113t3t2", 3))
                     }
                 });
             Register(register, 75069, "AV_113t3t2");
@@ -332,7 +335,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
                         Condition = SelfCondition.IsEventTargetIs(CardType.MINION),
-                        SingleTask = SecretRules.Once(ComplexTask.Secret(
+                        SingleTask = ComplexTask.Secret(
                             new CustomTask((g, c, s, t, stack) =>
                             {
                                 if (!(g.CurrentEventData?.EventTarget is Minion target)) return;
@@ -346,7 +349,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                                         copy.Damage = 0;
                                     }
                                 }
-                            })))
+                            }))
                     }
                 });
             Register(register, 70208, "AV_113t8", card =>
@@ -355,7 +358,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     Trigger = new Trigger(TriggerType.TURN_START)
                     {
                         Condition = new SelfCondition(p => p.Controller.BoardZone.Interactable.Count() >= 2 && !p.Controller.BoardZone.IsFull),
-                        SingleTask = SecretRules.Once(ComplexTask.Secret(new CustomTask((g, c, s, t, stack) => SummonCompanions(g, c, s, 2))))
+                        SingleTask = ComplexTask.Secret(new CustomTask((g, c, s, t, stack) => SummonCompanions(g, c, s, 2)))
                     }
                 });
             Register(register, 71468, "AV_113t9", card =>
@@ -365,7 +368,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     {
                         TriggerSource = TriggerSource.ENEMY,
                         FastExecution = true,
-                        SingleTask = SecretRules.Once(ComplexTask.Secret(
+                        SingleTask = ComplexTask.Secret(
                             new SetGameTagTask(GameTag.CANT_PLAY, 1, EntityType.TARGET),
                             new FuncNumberTask((IPlayable p) => { Trigger.InvalidateAll(p.Game); return 0; }),
                             new CustomTask((g, c, s, t, stack) =>
@@ -373,7 +376,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                                 if (t == null || c.Opponent.HandZone.IsFull) return;
                                 var back = AddToHand(c.Opponent, t.Card, s);
                                 if (back != null) GiveEnchant(g, s, back, "AV_113t9e");
-                            })))
+                            }))
                     }
                 });
             Enchant(register, 71469, "AV_113t9e", Effects.AddCost(2));
@@ -404,7 +407,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     {
                         TriggerSource = TriggerSource.ENEMY,
                         FastExecution = true,
-                        SingleTask = SecretRules.Once(ComplexTask.Secret(
+                        SingleTask = ComplexTask.Secret(
                             new SetGameTagTask(GameTag.CANT_PLAY, 1, EntityType.TARGET),
                             new FuncNumberTask((IPlayable p) => { Trigger.InvalidateAll(p.Game); return 0; }),
                             new CustomTask((g, c, s, t, stack) =>
@@ -412,7 +415,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                                 if (t == null || c.Opponent.HandZone.IsFull) return;
                                 var back = AddToHand(c.Opponent, t.Card, s);
                                 if (back != null) GiveEnchant(g, s, back, "AV_226e");
-                            })))
+                            }))
                     }
                 });
             Enchant(register, 67813, "AV_226e", Effects.AddCost(1));
@@ -428,9 +431,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 card.ConsumesHistory = true;
                 Spell(card, new DecisionSpellTask("wild/AV_333/v1",
                     new DiscoverThenContinueTask((g, c, s, stack) =>
-                        g.HistoryFacts.Query.Deaths()
+                        PickDistinct(g, g.HistoryFacts.Query.Deaths()
                             .Where(f => f.ControllerId == c.Id && f.DefinitionKnown && f.Definition.ReadDefinition().IsRace(Race.BEAST))
-                            .Select(f => f.Definition.ReadDefinition()).GroupBy(x => x.Id).Select(grp => grp.First()).ToArray()),
+                            .Select(f => f.Definition.ReadDefinition()).GroupBy(x => x.Id).Select(grp => grp.First()), 3).ToArray()),
                     new CustomTask((g, c, s, t, stack) =>
                     {
                         var picked = stack?.Playables?.FirstOrDefault();
@@ -643,7 +646,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 for (int guard = 0; left > 0 && guard < 40; guard++)
                 {
                     int fits = left;
-                    var pool = DiscoverPool(x => x.Type == CardType.SPELL && HasClass(x, CardClass.MAGE) && x.Cost >= 1 && x.Cost <= fits);
+                    var pool = DiscoverPool(g, c, s, PoolDestination.Other, x => x.Type == CardType.SPELL && HasClass(x, CardClass.MAGE) && x.Cost >= 1 && x.Cost <= fits);
                     if (pool.Length == 0 || c.Hero.IsDead || c.Opponent.Hero.IsDead) return;
                     var spell = Pick(g, pool);
                     left -= spell.Cost;
@@ -713,7 +716,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             // ONY_029 Drakefire Amulet — Tradeable. Discover 2 Dragons. Summon them.
             Register(register, 71290, "ONY_029", card => Spell(card, new DecisionSpellTask("wild/ONY_029/v1",
                 new DiscoverThenContinueTask((g, c, s, stack) =>
-                    DiscoverPool(x => x.Type == CardType.MINION && x.IsRace(Race.DRAGON) && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
+                    DiscoverOffers(g, c, s, PoolDestination.Summon,
+                        x => x.Type == CardType.MINION && x.IsRace(Race.DRAGON) && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
                 new CustomTask((g, c, s, t, stack) =>
                 {
                     var picked = stack?.Playables?.FirstOrDefault();
@@ -721,7 +725,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                     stack?.Playables?.Clear();
                 }),
                 new DiscoverThenContinueTask((g, c, s, stack) =>
-                    DiscoverPool(x => x.Type == CardType.MINION && x.IsRace(Race.DRAGON) && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
+                    DiscoverOffers(g, c, s, PoolDestination.Summon,
+                        x => x.Type == CardType.MINION && x.IsRace(Race.DRAGON) && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
                 new CustomTask((g, c, s, t, stack) =>
                 {
                     var picked = stack?.Playables?.FirstOrDefault();
@@ -865,7 +870,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     PowerTask = new DecisionBattlecryTask("wild/ONY_022/v1",
                         new DiscoverThenContinueTask((g, c, s, stack) =>
-                            DiscoverPool(x => IsSpellSchool(x, HolySchool) && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
+                            DiscoverOffers(g, c, s, PoolDestination.Hand,
+                                x => IsSpellSchool(x, HolySchool) && (HasClass(x, c.HeroClass) || HasClass(x, CardClass.NEUTRAL)))),
                         new CustomTask((g, c, s, t, stack) =>
                         {
                             var picked = stack?.Playables?.FirstOrDefault();

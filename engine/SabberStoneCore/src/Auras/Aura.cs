@@ -570,7 +570,7 @@ namespace SabberStoneCore.Auras
 			// Remove enchantments from applied entities
             if (Type == AuraType.CONTROLLER && EnchantmentCard != null && effects.Length == 0)
                 AppliedEntityIdCollection.ForEach(Game.IdEntityDic, (id, entities) => ((Enchantment)entities[id]).Remove());
-			else if (EnchantmentCard != null && (Game.History || EnchantmentCard.Power.Trigger != null))
+			else if (EnchantmentCard != null && (Game.History || EnchantmentCard.Power.Trigger != null || EnchantmentCard.Power.RetainEnchantmentActor))
 			{
 				AppliedEntityIdCollection.ForEach(_ownerId, Game.IdEntityDic,
 					(id, ownerId, idDict) =>
@@ -620,7 +620,7 @@ namespace SabberStoneCore.Auras
 						PowerHistoryBuilder.TagChange(entity.Id, Effects[i].Tag, entity[Effects[i].Tag]));
 			}
 
-			if (EnchantmentCard != null && (Game.History || EnchantmentCard.Power.Trigger != null))
+			if (EnchantmentCard != null && (Game.History || EnchantmentCard.Power.Trigger != null || EnchantmentCard.Power.RetainEnchantmentActor))
 			{
 				int cardId = EnchantmentCard.AssetId;
 				List<Enchantment> enchantments = entity.AppliedEnchantments;

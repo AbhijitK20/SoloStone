@@ -340,8 +340,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     DeathrattleTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (s[HonorableKillRules.HonorablyKilledTag] == 0 && s is Minion me)
-                            SummonCard(g, c, me.Card, s, Math.Min(me.ZonePosition, c.BoardZone.SlotCount));
+                        if (s[HonorableKillRules.HonorablyKilledTag] == 0)
+                            SummonCard(g, c, "AV_143", s, Math.Min(PositionOf(s), c.BoardZone.SlotCount));
                     })
                 });
 

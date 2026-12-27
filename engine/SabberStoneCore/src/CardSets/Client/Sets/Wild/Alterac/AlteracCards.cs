@@ -346,14 +346,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             CastSpellFromZone(g, c, source, chosen);
         }
 
-        internal static void TriggerCardDeathrattle(Game g, Controller c, IPlayable card)
+        internal static void TriggerCardDeathrattle(Game g, Controller c, IPlayable card, ISimpleTask taskOverride = null)
         {
-            if (card == null || card.Card.Power?.DeathrattleTask == null) return;
+            var task = taskOverride ?? card?.Card.Power?.DeathrattleTask;
+            if (card == null || task == null) return;
             int repeats = DeathrattleRules.Repeats(c, card);
+            IPlayable target = card is Enchantment ? card : null;
             for (int i = 0; i < repeats; i++)
-            {
-                card.Card.Power.DeathrattleTask.Process(g, c, card, null);
-            }
+                task.Process(g, c, card, target);
         }
 
         internal static void SummonCompanions(Game g, Controller c, IEntity source, int count)
@@ -366,16 +366,23 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
             }
         }
 
-        internal static Card[] DiscoverPool(Func<Card, bool> predicate)
+        internal static readonly ISimpleTask StopTask =
+            SabberStoneCore.EffectSystem.EffectContext.Task(_ => TaskState.STOP);
+
+        internal static Card[] DiscoverPool(Game g, Controller c, IEntity source, PoolDestination destination, Func<Card, bool> predicate)
         {
-            var pool = new List<Card>();
-            foreach (var card in Cards.All)
+            var pool = Cards.RandomPool(g, destination, source, c).All;
+            var result = new List<Card>();
+            for (int i = 0; i < pool.Count; i++)
             {
-                if (card.Collectible && predicate(card))
-                    pool.Add(card);
+                var card = pool[i];
+                if (predicate(card)) result.Add(card);
             }
-            return pool.ToArray();
+            return result.ToArray();
         }
+
+        internal static Card[] DiscoverOffers(Game g, Controller c, IEntity source, PoolDestination destination, Func<Card, bool> predicate, int count = 3)
+            => PickDistinct(g, DiscoverPool(g, c, source, destination, predicate), count).ToArray();
 
         internal static int DamageTakenOnOpponentLastTurn(Game g, Controller c)
         {
