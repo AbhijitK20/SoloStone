@@ -90,33 +90,20 @@ internal static partial class Program
         // Derive client zone state purely from captured history (no synthetic baseline).
         var clientZones = new Dictionary<int, int>();
         var clientControllers = new Dictionary<int, int>();
-        var clientNames = new Dictionary<int, string>();
         foreach (var row in NativeHistory(capture))
         {
-            if (row.HasFullEntity)
+            if (row.HasFullEntity || row.HasShowEntity || row.HasChangeEntity)
             {
-                int eid = row.FullEntity.Entity;
+                var snap = row.HasFullEntity ? row.FullEntity : row.HasShowEntity ? row.ShowEntity : row.ChangeEntity;
+                int eid = snap.Entity;
                 if (eid == 0) continue;
-                var z = row.FullEntity.Tags.LastOrDefault(t => t.Name == (int)GameTag.ZONE);
-                var c = row.FullEntity.Tags.LastOrDefault(t => t.Name == (int)GameTag.CONTROLLER);
+                var z = snap.Tags.LastOrDefault(t => t.Name == (int)GameTag.ZONE);
+                var c = snap.Tags.LastOrDefault(t => t.Name == (int)GameTag.CONTROLLER);
                 if (z != null) clientZones[eid] = z.Value;
                 if (c != null) clientControllers[eid] = c.Value;
-                clientNames[eid] = row.FullEntity.Name ?? "";
-            }
-            if (row.HasShowEntity)
-            {
-                int eid = row.ShowEntity.Entity;
-                var z = row.ShowEntity.Tags.LastOrDefault(t => t.Name == (int)GameTag.ZONE);
-                var c = row.ShowEntity.Tags.LastOrDefault(t => t.Name == (int)GameTag.CONTROLLER);
-                if (z != null) clientZones[eid] = z.Value;
-                if (c != null) clientControllers[eid] = c.Value;
-                if (!string.IsNullOrEmpty(row.ShowEntity.Name)) clientNames[eid] = row.ShowEntity.Name;
             }
             if (row.HasHideEntity)
-            {
                 clientZones[row.HideEntity.Entity] = row.HideEntity.Zone;
-                clientNames[row.HideEntity.Entity] = "";
-            }
             if (row.HasTagChange)
             {
                 if (row.TagChange.Tag == (int)GameTag.ZONE)
@@ -147,9 +134,15 @@ internal static partial class Program
 
         if (opponentSeat)
         {
-            foreach (int id in engineHandIds)
-                Check(string.IsNullOrEmpty(clientNames.GetValueOrDefault(id)),
-                    $"opponent generated hand card #{id} must hide its identity from human client (saw '{clientNames.GetValueOrDefault(id)}')");
+            var generatedSet = new HashSet<int>(engineHandIds);
+            foreach (var row in NativeHistory(capture, cursor))
+            {
+                if (!row.HasFullEntity && !row.HasShowEntity && !row.HasChangeEntity) continue;
+                var snap = row.HasFullEntity ? row.FullEntity : row.HasShowEntity ? row.ShowEntity : row.ChangeEntity;
+                if (generatedSet.Contains(snap.Entity))
+                    Check(string.IsNullOrEmpty(snap.Name),
+                        $"opponent generated hand card #{snap.Entity} leaked identity '{snap.Name}' in captured history");
+            }
         }
 
         capture.SerializeAll();
