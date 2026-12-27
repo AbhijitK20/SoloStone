@@ -29,6 +29,42 @@
       "Description": "Five Wild cards with at least one Rare or better."
     },
     {
+      "Id": "pack-space",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "SPACE",
+      "Description": "Five The Great Dark Beyond cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-island-vacation",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "ISLAND_VACATION",
+      "Description": "Five Perils in Paradise cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-wonders",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "WONDERS",
+      "Description": "Five Caverns of Time cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-whizbangs-workshop",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "WHIZBANGS_WORKSHOP",
+      "Description": "Five Whizbang's Workshop cards with at least one Rare or better."
+    },
+    {
       "Id": "pack-wild-west",
       "Kind": "Pack",
       "Price": 100,
@@ -47,6 +83,15 @@
       "Description": "Five TITANS cards with at least one Rare or better."
     },
     {
+      "Id": "pack-battle-of-the-bands",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "BATTLE_OF_THE_BANDS",
+      "Description": "Five Festival of Legends cards with at least one Rare or better."
+    },
+    {
       "Id": "pack-return-of-the-lich-king",
       "Kind": "Pack",
       "Price": 100,
@@ -54,6 +99,51 @@
       "MaxQuantity": 50,
       "PackType": "RETURN_OF_THE_LICH_KING",
       "Description": "Five March of the Lich King cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-revendreth",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "REVENDRETH",
+      "Description": "Five Murder at Castle Nathria cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-the-sunken-city",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "THE_SUNKEN_CITY",
+      "Description": "Five Voyage to the Sunken City cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-alterac-valley",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "ALTERAC_VALLEY",
+      "Description": "Five Fractured in Alterac Valley cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-stormwind",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "STORMWIND",
+      "Description": "Five United in Stormwind cards with at least one Rare or better."
+    },
+    {
+      "Id": "pack-the-barrens",
+      "Kind": "Pack",
+      "Price": 100,
+      "MinQuantity": 1,
+      "MaxQuantity": 50,
+      "PackType": "THE_BARRENS",
+      "Description": "Five Forged in the Barrens cards with at least one Rare or better."
     },
     {
       "Id": "pack-darkmoon-faire",
