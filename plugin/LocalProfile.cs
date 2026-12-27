@@ -2338,6 +2338,25 @@ public sealed partial class LocalProfile : IDisposable
     private static Dictionary<string, int> XpMap(LocalProfileData profile) => profile.ClassXp
         .ToDictionary(entry => entry.Hero, entry => entry.Xp, StringComparer.Ordinal);
 
+    // L01: Collectible FREE Basic/Legacy cards (including DH BT_* and the 3 Basic Priest cards without VAN_ printings)
+    // that are not covered by LocalDecks.ClassicCards + LocalCardCatalog.Current. Never added to Wild packs.
+    private static readonly string[] FreeLegacyCardIds = {
+        "BT_035", "BT_036", "BT_142", "BT_235", "BT_323", "BT_352", "BT_495", "BT_512", "BT_740", "BT_921",
+        "CS2_005", "CS2_007", "CS2_008", "CS2_009", "CS2_011", "CS2_012", "CS2_013",
+        "CS2_037", "CS2_039", "CS2_041", "CS2_042", "CS2_045", "CS2_046",
+        "CS2_057", "CS2_061", "CS2_062", "CS2_063", "CS2_064", "CS2_065",
+        "CS2_072", "CS2_074", "CS2_075", "CS2_076", "CS2_077", "CS2_080", "CS2_084",
+        "CS2_232", "CS2_235", "CS2_236", "CS2_237",
+        "DS1_070", "DS1_175", "DS1_178", "DS1_183", "DS1_184", "DS1_185",
+        "EX1_129", "EX1_169", "EX1_173", "EX1_191", "EX1_192", "EX1_193", "EX1_194",
+        "EX1_244", "EX1_246", "EX1_278", "EX1_302", "EX1_306", "EX1_308",
+        "EX1_539", "EX1_565", "EX1_581", "EX1_587", "NEW1_003", "NEW1_031"
+    };
+
+    private static readonly HashSet<string> FreeLegacyCardSet =
+        new HashSet<string>(FreeLegacyCardIds, StringComparer.Ordinal);
+    internal static bool IsFreeLegacyCard(string id) => id != null && FreeLegacyCardSet.Contains(id);
+
     internal static Dictionary<string, int> OwnedCollection(LocalProfileData profile, bool availableOnly = true)
     {
         var owned = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -2348,6 +2367,8 @@ public sealed partial class LocalProfile : IDisposable
         foreach (var card in LocalDecks.ClassicCards.Value.Where(c => c.Rarity == SabberStoneCore.Enums.Rarity.FREE))
             foreach (string id in LocalDecks.VisibleCollectionPrintings(card.Id))
                 owned[id] = Math.Max(owned.TryGetValue(id, out int copies) ? copies : 0, card.MaxAllowedInDeck);
+        foreach (string id in FreeLegacyCardIds)
+            owned[id] = Math.Max(owned.TryGetValue(id, out int copies) ? copies : 0, 2);
         foreach (var card in profile.CoreGrants)
             if (!availableOnly || LocalCoreProgression.IsAvailable(card.Id))
                 owned[card.Id] = card.Count;
