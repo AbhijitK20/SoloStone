@@ -18,27 +18,28 @@ internal static class NativeReportText
     internal static string BarTooltip => LocalUiText.Get("report.bar.tip", "Save game logs and report a bug on Discord.");
     internal static string Header => LocalUiText.Get("report.title", "REPORT A BUG");
     internal static string BusyHeader => LocalUiText.Get("report.busy.title", "EXPORTING LOGS");
-    internal static string BusyBody => LocalUiText.Get("report.busy.body", "Saving your log zip (personal info removed)\nand opening Discord...");
+    internal static string BusyBody => LocalUiText.Get("report.busy.body", "Saving your log zip (known usernames & common paths redacted)\nand opening Discord...");
     internal static string ReadyHeader => LocalUiText.Get("report.ready.title", "REPORT READY");
     internal static string ExportLabel => LocalUiText.Get("report.export", "EXPORT LOGS");
+    internal static string ExportTimeout => LocalUiText.Get("report.timeout", "Export timed out. You can try Report Bug again.");
 
     internal const string BodyWindowsFormat =
         "Clicking <b>Export Logs</b> will:\n" +
-        "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
+        "1. Save a zip of your game logs (known usernames & common paths redacted, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Highlight the zip in Explorer.\n\n" +
         "Make a new post, describe the bug, and attach the zip.\n" +
         "Need an invite? {0}";
     internal const string BodyMacFormat =
         "Clicking <b>Export Logs</b> will:\n" +
-        "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
+        "1. Save a zip of your game logs (known usernames & common paths redacted, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Highlight the zip in Finder.\n\n" +
         "Make a new post, describe the bug, and attach the zip.\n" +
         "Need an invite? {0}";
     internal const string BodyFallbackFormat =
         "Clicking <b>Export Logs</b> will:\n" +
-        "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
+        "1. Save a zip of your game logs (known usernames & common paths redacted, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Show the zip in your file manager (or copy its path).\n\n" +
         "Make a new post, describe the bug, and attach the zip.\n" +
@@ -149,6 +150,18 @@ internal static class NativeReportText
         if (trimmed.Length <= 1) return "/";
         int slash = trimmed.LastIndexOf('/');
         return slash <= 0 ? "/" : trimmed.Substring(0, slash);
+    }
+
+    internal static string WinePathToUnix(string winePath, string unixFromWine)
+    {
+        if (!string.IsNullOrEmpty(unixFromWine) && unixFromWine.StartsWith("/", StringComparison.Ordinal))
+            return unixFromWine;
+        string cleaned = ReportRedaction.StripNtPrefix(winePath);
+        if (string.IsNullOrEmpty(cleaned)) return null;
+        if (cleaned.StartsWith("/", StringComparison.Ordinal)) return cleaned;
+        if (cleaned.Length >= 3 && (cleaned[0] == 'Z' || cleaned[0] == 'z') && cleaned[1] == ':' && (cleaned[2] == '\\' || cleaned[2] == '/'))
+            return "/" + cleaned.Substring(3).Replace('\\', '/');
+        return null;
     }
 
     internal static string FileUri(string unixPath)

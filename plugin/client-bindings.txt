@@ -4618,6 +4618,7 @@ T	Assembly-CSharp	PackOpeningDirector
 T	Assembly-CSharp	PaymentMethod		
 T	Assembly-CSharp	PegUI		
 T	Assembly-CSharp	PegUIElement		
+T	Assembly-CSharp	PegUIElement+InteractionState		
 T	Assembly-CSharp	PegUIElementProxy		
 T	Assembly-CSharp	PegasusPacket		
 T	Assembly-CSharp	PegasusScene		

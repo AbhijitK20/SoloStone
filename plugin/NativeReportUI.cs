@@ -19,11 +19,13 @@ internal static class NativeReportUI
     private static ManualLogSource log;
     private static OfflineLaunchContext launch;
     private static UIBButton menuButton;
-    private static volatile Completion completed;
-    private static volatile DiscordCompletion discordCompleted;
-    private static volatile RevealCompletion revealCompleted;
+    private static readonly object completionLock = new object();
+    private static volatile string activeReportId;
+    private static Completion completed;
+    private static DiscordCompletion discordCompleted;
+    private static RevealCompletion revealCompleted;
     private static bool dialogOpen, exporting, exportDryRun, exportOpensBrowser, discordOpened, pendingRevealWine;
-    private static float pendingRevealAt = -1f, busyShownAt = -1f;
+    private static float pendingRevealAt = -1f, activeStartedAt = -1f;
     private static string pendingRevealPath, pendingRevealReportId, busyReportId;
     private static AlertPopup busyPopup;
     private static ButtonListMenuDef fittedMenu;
@@ -144,7 +146,7 @@ internal static class NativeReportUI
     });
     internal static void Open()
     {
-        if (exporting || busyReportId != null || Active) return;
+        if (exporting || activeReportId != null || busyReportId != null || Active) return;
         DialogManager dialogs = DialogManager.Get();
         if (dialogs == null) return;
         DismissBusyPopup();
@@ -190,7 +192,6 @@ internal static class NativeReportUI
             DialogManager dialogs = DialogManager.Get();
             if (dialogs == null) return;
             busyReportId = activeId;
-            busyShownAt = Time.realtimeSinceStartup;
             if (!dialogs.ShowUniquePopup(new AlertPopup.PopupInfo {
                 m_id = NativeReportText.BusyPopupId,
                 m_headerText = NativeReportText.BusyHeader,
@@ -206,20 +207,17 @@ internal static class NativeReportUI
             }))
             {
                 busyReportId = null;
-                busyShownAt = -1f;
             }
         }
         catch (Exception failure)
         {
             busyReportId = null;
-            busyShownAt = -1f;
             Failed(failure);
         }
     }
     private static void DismissBusyPopup()
     {
         busyReportId = null;
-        busyShownAt = -1f;
         if (busyPopup == null)
         {
             DialogManager dialogs = DialogManager.Get();
@@ -315,7 +313,9 @@ internal static class NativeReportUI
         };
         if (heroPowerInput != null) request.Metadata["heroPowerInput"] = heroPowerInput;
         exporting = true;
+        activeStartedAt = Time.realtimeSinceStartup;
         string activeId = reportId;
+        lock (completionLock) { activeReportId = activeId; }
         try
         {
             // Dedicated background thread, not the ThreadPool, so lethal-search Task.Run workers cannot starve it.
@@ -328,47 +328,64 @@ internal static class NativeReportUI
                     request.Metadata["wineHost"] = wine ? Wine.HostVersion() : null;
                     // Build as .preview first so a crash or failed redaction check can never leave an unverified final zip.
                     var built = ReportExport.Export(request);
+                    bool stillActive;
+                    lock (completionLock) { stillActive = string.Equals(activeReportId, activeId, StringComparison.Ordinal); }
+                    if (!stillActive) { ReportExport.Discard(built); return; }
                     try { ReportExport.Commit(built); }
                     catch { ReportExport.Discard(built); throw; }
                     done.Result = built;
                 }
                 catch (Exception failure) { done.Error = Safe(failure.GetType().Name + ": " + failure.Message); }
-                completed = done;
+                lock (completionLock)
+                {
+                    if (string.Equals(activeReportId, activeId, StringComparison.Ordinal))
+                        completed = done;
+                }
             }) { IsBackground = true, Name = "SoloStoneReportExport" };
             try { worker.Priority = System.Threading.ThreadPriority.BelowNormal; } catch (Exception) { } // best effort on Mono/Wine
             worker.Start();
         }
-        catch { exporting = false; throw; }
+        catch
+        {
+            exporting = false;
+            activeStartedAt = -1f;
+            lock (completionLock) { if (string.Equals(activeReportId, activeId, StringComparison.Ordinal)) activeReportId = null; }
+            throw;
+        }
     }
     // Before ClientBridge.Update, so a stalled bridge never owns completion delivery.
     internal static void Update() => Guard(() => {
         NativeBugButton.Update();
-        if ((busyReportId != null && Time.realtimeSinceStartup - busyShownAt >= BusyTimeoutSeconds)
-            || (busyReportId == null && busyPopup != null))
-            DismissBusyPopup();
-        var done = completed;
+        Completion done;
+        DiscordCompletion discordDone;
+        RevealCompletion revealDone;
+        lock (completionLock)
+        {
+            done = completed; completed = null;
+            discordDone = discordCompleted; discordCompleted = null;
+            revealDone = revealCompleted; revealCompleted = null;
+        }
         if (done != null)
         {
-            completed = null; exporting = false;
+            exporting = false;
             if (done.ReportId != reportId) return;
             result = done.Result; error = done.Error;
             if (error != null)
             {
+                ClearActiveReport(done.ReportId);
                 log?.LogWarning("REPORT_ISSUE export failed: " + error);
                 ShowResultPopup(NativeReportText.ExportError(error));
                 return;
             }
             bool wine = !MacHost.IsMacOS && Wine.IsWine;
-            displayPath = wine ? Wine.UnixPath(result.ZipPath) : result.ZipPath;
+            displayPath = wine ? (ResolveWineUnixPath(result.ZipPath) ?? result.ZipPath) : result.ZipPath;
             // Open Discord first so Explorer/Finder reveals the zip on top of it.
             // Always honor dry-run before platform-specific reveal/clipboard handling.
             if (!StartDiscordLaunch(done.ReportId, result.ZipPath, wine, exportDryRun))
                 FinishReveal(done.ReportId, result.ZipPath, wine, exportDryRun);
         }
-        var discordDone = discordCompleted;
         if (discordDone != null)
         {
-            discordCompleted = null;
             bool current = discordDone.ReportId == reportId;
             if (discordDone.AppLaunched)
             {
@@ -383,14 +400,12 @@ internal static class NativeReportUI
             }
             if (current) FinishReveal(discordDone.ReportId, discordDone.RevealPath, discordDone.Wine, discordDone.DryRun);
         }
-        var revealDone = revealCompleted;
         if (revealDone != null)
         {
-            revealCompleted = null;
             bool current = revealDone.ReportId == reportId;
             if (current)
             {
-                if (revealDone.Fallback) FallbackCopyPath(revealDone.DisplayPath);
+                if (revealDone.Fallback) FallbackCopyPath(revealDone.DisplayPath, revealDone.Wine);
                 else { revealMode = revealDone.Mode; ShowReady(revealDone.DisplayPath, revealDone.Wine); }
             }
         }
@@ -402,11 +417,64 @@ internal static class NativeReportUI
             pendingRevealPath = null; pendingRevealReportId = null; pendingRevealWine = false; pendingRevealAt = -1f;
             if (targetId == reportId) RevealZip(targetId, target, wine);
         }
+        // Check timeout after consuming available completions so a finished zip is never reported as timed out.
+        // Tracked independently of busyPopup so rejected/dry-run exports also unlock retries cleanly.
+        if (activeReportId != null && activeStartedAt >= 0f && Time.realtimeSinceStartup - activeStartedAt >= BusyTimeoutSeconds)
+        {
+            string timedOutId = activeReportId;
+            bool timedOut = false;
+            lock (completionLock)
+            {
+                if (completed == null && discordCompleted == null && revealCompleted == null
+                    && string.Equals(activeReportId, timedOutId, StringComparison.Ordinal))
+                {
+                    activeReportId = null;
+                    timedOut = true;
+                }
+            }
+            if (timedOut)
+            {
+                bool wine = !MacHost.IsMacOS && Wine.IsWine;
+                bool savedZip = result != null && !string.IsNullOrEmpty(result.ZipPath);
+                string savedPath = savedZip ? (displayPath ?? result.ZipPath) : null;
+                activeStartedAt = -1f;
+                exporting = false;
+                pendingRevealPath = null; pendingRevealReportId = null; pendingRevealWine = false; pendingRevealAt = -1f;
+                if (savedZip)
+                {
+                    log?.LogWarning("REPORT_ISSUE Discord/reveal timed out after " + BusyTimeoutSeconds + "s; showing saved zip fallback");
+                    FallbackCopyPath(savedPath, wine);
+                }
+                else
+                {
+                    reportId = null;
+                    error = "Report export timed out.";
+                    log?.LogWarning("REPORT_ISSUE export timed out after " + BusyTimeoutSeconds + "s");
+                    ShowResultPopup(NativeReportText.ExportTimeout);
+                }
+            }
+        }
+        else if (busyReportId == null && busyPopup != null)
+        {
+            DismissBusyPopup();
+        }
     });
+    private static void ClearActiveReport(string id)
+    {
+        activeStartedAt = -1f;
+        lock (completionLock)
+        {
+            if (string.Equals(activeReportId, id, StringComparison.Ordinal))
+                activeReportId = null;
+        }
+    }
+    private static string ResolveWineUnixPath(string zipPath) =>
+        NativeReportText.WinePathToUnix(zipPath, Wine.UnixPath(zipPath));
     private static void FinishReveal(string targetId, string zipPath, bool wine, bool dryRun)
     {
         if (dryRun)
         {
+            ClearActiveReport(targetId);
             DismissBusyPopup();
             revealMode = "dry-run";
             log?.LogInfo("REPORT_ISSUE dry-run reveal " + zipPath);
@@ -437,7 +505,11 @@ internal static class NativeReportUI
                 var status = new DiscordCompletion { ReportId = targetId, RevealPath = revealPath, Wine = wine, DryRun = dryRun };
                 try { status.AppLaunched = TryOpenDiscordApp(appUrl); }
                 catch (Exception failure) { status.Error = Safe(failure.GetType().Name + ": " + failure.Message); }
-                discordCompleted = status;
+                lock (completionLock)
+                {
+                    if (string.Equals(activeReportId, targetId, StringComparison.Ordinal))
+                        discordCompleted = status;
+                }
             }) { IsBackground = true, Name = "SoloStoneDiscordLaunch" };
             worker.Start();
             return true;
@@ -482,7 +554,7 @@ internal static class NativeReportUI
     {
         if (MacHost.IsMacOS || wine)
         {
-            string fallbackPath = wine ? Wine.UnixPath(zipPath) : zipPath;
+            string fallbackPath = wine ? (ResolveWineUnixPath(zipPath) ?? zipPath) : zipPath;
             if (targetId == reportId) revealMode = MacHost.IsMacOS ? "finder" : "file-manager";
             try
             {
@@ -496,45 +568,70 @@ internal static class NativeReportUI
                             done.Fallback = !TryRevealLinux(fallbackPath);
                     }
                     catch { done.Fallback = true; }
-                    revealCompleted = done;
+                    lock (completionLock)
+                    {
+                        if (string.Equals(activeReportId, targetId, StringComparison.Ordinal))
+                            revealCompleted = done;
+                    }
                 }) { IsBackground = true, Name = "SoloStoneRevealZip" };
                 worker.Start();
             }
-            catch { if (targetId == reportId) FallbackCopyPath(fallbackPath); }
+            catch { if (targetId == reportId) FallbackCopyPath(fallbackPath, wine); }
             return;
         }
         if (targetId == reportId) revealMode = "explorer";
         try
         {
-            var startInfo = new ProcessStartInfo("explorer.exe", "/select,\"" + zipPath + "\"") { UseShellExecute = true };
-            // explorer.exe /select normally exits 1 even on success: only an exception or no process means fallback.
-            using (var process = Process.Start(startInfo))
-            {
-                if (process == null)
+            var worker = new Thread(() => {
+                var done = new RevealCompletion { ReportId = targetId, Mode = "explorer", DisplayPath = zipPath, Wine = false, Fallback = true };
+                try
                 {
-                    if (targetId == reportId) FallbackCopyPath(zipPath);
-                    return;
+                    var startInfo = new ProcessStartInfo("explorer.exe", "/select,\"" + zipPath + "\"") { UseShellExecute = true };
+                    // explorer.exe /select normally exits 1 even on success: only an exception or no process means fallback.
+                    using (var process = Process.Start(startInfo))
+                        done.Fallback = process == null;
                 }
-            }
-            if (targetId == reportId) ShowReady(zipPath, false);
+                catch { done.Fallback = true; }
+                lock (completionLock)
+                {
+                    if (string.Equals(activeReportId, targetId, StringComparison.Ordinal))
+                        revealCompleted = done;
+                }
+            }) { IsBackground = true, Name = "SoloStoneRevealZip" };
+            worker.Start();
         }
-        catch { if (targetId == reportId) FallbackCopyPath(zipPath); }
+        catch { if (targetId == reportId) FallbackCopyPath(zipPath, false); }
     }
-    // Wine's start.exe /unix cannot reliably propagate Unix child exit status, so the host shell writes an explicit marker file.
+    private static void SweepStaleRevealMarkers(string tempDir)
+    {
+        try
+        {
+            DateTime cutoff = DateTime.UtcNow.AddSeconds(-30);
+            foreach (string file in Directory.GetFiles(tempDir, "solostone-reveal-*.status*"))
+            {
+                try { if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file); } catch { }
+            }
+        }
+        catch { }
+    }
+    // Wine's start.exe /unix cannot reliably propagate Unix child exit status, so the host shell writes an explicit marker file atomically.
     private static bool TryRevealLinux(string unixZip)
     {
         if (string.IsNullOrEmpty(unixZip) || !unixZip.StartsWith("/", StringComparison.Ordinal)) return false;
         string fileUri = NativeReportText.FileUri(unixZip);
         string unixDir = NativeReportText.UnixDirectory(unixZip);
         if (fileUri == null && unixDir == null) return false;
-        string markerWin = Path.Combine(Path.GetTempPath(), "solostone-reveal-" + Guid.NewGuid().ToString("N") + ".status");
-        string markerUnix = Wine.UnixPath(markerWin);
+        string tempDir = Path.GetTempPath();
+        SweepStaleRevealMarkers(tempDir);
+        string markerWin = Path.Combine(tempDir, "solostone-reveal-" + Guid.NewGuid().ToString("N") + ".status");
+        string markerTmpWin = markerWin + ".tmp";
+        string markerUnix = ResolveWineUnixPath(markerWin);
         if (string.IsNullOrEmpty(markerUnix) || !markerUnix.StartsWith("/", StringComparison.Ordinal)) return false;
         const string script = "if command -v dbus-send >/dev/null 2>&1 && dbus-send --session --print-reply --reply-timeout=1500 "
             + "--dest=org.freedesktop.FileManager1 /org/freedesktop/FileManager1 org.freedesktop.FileManager1.ShowItems "
-            + "array:string:\"$1\" string:\"\" >/dev/null 2>&1; then printf ok > \"$3\"; "
-            + "elif command -v xdg-open >/dev/null 2>&1 && xdg-open \"$2\" >/dev/null 2>&1; then printf ok > \"$3\"; "
-            + "else printf fail > \"$3\"; fi";
+            + "array:string:\"$1\" string:\"\" >/dev/null 2>&1; then s=ok; "
+            + "elif command -v xdg-open >/dev/null 2>&1 && xdg-open \"$2\" >/dev/null 2>&1; then s=ok; "
+            + "else s=fail; fi; printf %s \"$s\" > \"$3.tmp\" && mv -f \"$3.tmp\" \"$3\"";
         string args = "/unix /bin/sh -c \"" + NativeReportText.EscapeArg(script) + "\" _ \""
             + NativeReportText.EscapeArg(fileUri ?? "") + "\" \""
             + NativeReportText.EscapeArg(unixDir ?? "") + "\" \""
@@ -555,7 +652,11 @@ internal static class NativeReportUI
             return false;
         }
         catch { return false; }
-        finally { try { if (File.Exists(markerWin)) File.Delete(markerWin); } catch { } }
+        finally
+        {
+            try { if (File.Exists(markerWin)) File.Delete(markerWin); } catch { }
+            try { if (File.Exists(markerTmpWin)) File.Delete(markerTmpWin); } catch { }
+        }
     }
     private static bool TryRunProcess(ProcessStartInfo startInfo, int waitMs, bool timeoutCountsAsSuccess)
     {
@@ -579,17 +680,21 @@ internal static class NativeReportUI
         }
         catch (Exception) { return false; }
     }
+    private static bool CanCopyDisplayPath(string path, bool wine) =>
+        !wine || (!string.IsNullOrEmpty(path) && path.StartsWith("/", StringComparison.Ordinal));
     private static void ShowReady(string path, bool wine)
     {
+        ClearActiveReport(reportId);
         string resolved = path ?? displayPath ?? result?.ZipPath ?? "";
-        bool copied = TryCopyPath(resolved);
+        bool copied = CanCopyDisplayPath(resolved, wine) && TryCopyPath(resolved);
         ShowResultPopup(NativeReportText.ExportedReady(resolved, MacHost.IsMacOS, wine, copied), NativeReportText.ReadyHeader);
     }
-    private static void FallbackCopyPath(string path = null)
+    private static void FallbackCopyPath(string path = null, bool wine = false)
     {
+        ClearActiveReport(reportId);
         revealMode = "copy-path";
         string resolved = path ?? displayPath ?? result?.ZipPath ?? "";
-        bool copied = TryCopyPath(resolved);
+        bool copied = CanCopyDisplayPath(resolved, wine) && TryCopyPath(resolved);
         ShowResultPopup(NativeReportText.ExportedFallback(resolved, copied), NativeReportText.ReadyHeader);
     }
     private static string PlayerLogPath(string profile, string product)

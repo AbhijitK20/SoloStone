@@ -55,7 +55,7 @@ internal static class NativeBugButton
             if (face == null) throw new MissingFieldException("BnetBarMenuButton", "m_defaultBackground");
             button.transform.localScale = now.transform.localScale;
             button.transform.localRotation = now.transform.localRotation;
-            button.transform.position = now.transform.position + Vector3.left * (face.bounds.size.x * 1.08f);
+            button.transform.position = now.transform.position + new Vector3(-(face.bounds.size.x * 1.08f), 0f, 0f);
             anchorObject = button.gameObject;
         }
         catch (Exception error) { Fail(error); }

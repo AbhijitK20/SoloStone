@@ -238,6 +238,11 @@ internal static class LocalUiTextChecks
         check(NativeReportText.FileUri("/home/deck/my #1? 50%/r.zip") == "file:///home/deck/my%20%231%3F%2050%25/r.zip"
             && NativeReportText.FileUri("C:\\a.zip") == null
             && NativeReportText.FileUri(null) == null, "FileUri percent-encodes segments and rejects non-Unix paths");
+        check(NativeReportText.WinePathToUnix(@"Z:\home\deck\r.zip", "/real/path.zip") == "/real/path.zip"
+            && NativeReportText.WinePathToUnix(@"Z:\home\deck\r.zip", null) == "/home/deck/r.zip"
+            && NativeReportText.WinePathToUnix(@"\??\Z:\home\deck\r.zip", "") == "/home/deck/r.zip"
+            && NativeReportText.WinePathToUnix(@"D:\SoloStone\r.zip", @"D:\SoloStone\r.zip") == null,
+            "WinePathToUnix converts valid Wine Unix/Z: paths and rejects unusable Windows paths");
         string id = NativeReportText.ReportId(new DateTime(2026, 12, 26, 19, 0, 0, DateTimeKind.Utc), "abc-123");
         check(Regex.IsMatch(id, @"^SR-20261226-190000-abc123-[a-f0-9]{4}$"), "ReportId format: " + id);
     }
