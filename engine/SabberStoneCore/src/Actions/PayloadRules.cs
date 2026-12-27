@@ -58,6 +58,13 @@ namespace SabberStoneCore.Actions
         {
             foreach (var entry in Entries(c, GeneratedDecision)) Remove(entry);
         }
+        private static readonly HashSet<string> DeathTrackingConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly CardDefinitionSet CaptureOnCopyCards = new CardDefinitionSet();
+        private static readonly CardDefinitionSet ModifiedAtkLedgerCards = new CardDefinitionSet();
+        internal static void RegisterDeathTrackingConsumer(string cardId) => DeathTrackingConsumers.Add(cardId);
+        internal static void DeclareCaptureOnCopy(Card card) => CaptureOnCopyCards.Add(card);
+        internal static void DeclareModifiedAtkLedger(Card card) => ModifiedAtkLedgerCards.Add(card);
+
         public static bool IsInternalTag(GameTag tag) => (int)tag >= 32300 && (int)tag <= 32321 || (int)tag >= CopyPlayHistory.TagBase;
         internal static void ReplaceCoin(IPlayable card)
         {
@@ -103,7 +110,7 @@ namespace SabberStoneCore.Actions
                 if (tracking == 7) break;
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
-                if (card.Id == "EDR_491" || DeathCaptureCards.Includes(card)) tracking |= 1;
+                if (card.Id == "EDR_491" || DeathCaptureCards.Includes(card) || DeathTrackingConsumers.Contains(card.Id)) tracking |= 1;
                 if (card.Id == "JAIL_430" || card.Id == "JAIL_432" || card.Id == "JAIL_433" || card.Id == "JAIL_434") tracking |= 2;
                 if (WeaponEquipTrackingCards.Includes(card)) tracking |= 4;
                 if (tracking == 7) break;
@@ -302,7 +309,7 @@ namespace SabberStoneCore.Actions
             foreach (var tag in new[] { DeathContextRules.CaptureDeath, DeathContextRules.PositionAnchor })
                 if (effectDefinition[tag] != 0) definition.Tags[tag] = effectDefinition[tag];
             var actor=Enchantment.GetInstance(recipient.Controller,recipient,recipient,definition,0,0,reference);
-            actor.CapturedCard=original?.CapturedCard;
+            actor.CapturedCard=original?.CapturedCard ?? (CaptureOnCopyCards.Includes(effectDefinition) ? effectDefinition : null);
             // A captured Herald Deathrattle (Ascendance's return) keeps the tier its resummon must restore (#192).
             if(original != null) HeraldRules.CaptureFactor(actor, original[HeraldRules.CapturedFactor]);
             actor[CapturedEffect]=1;
@@ -327,13 +334,18 @@ namespace SabberStoneCore.Actions
                     if (donor.Power?.DeathrattleTask != null) donor.Controller[(GameTag)(SuppressedDeathTagBase+incarnation)]=1;
                     continue;
                 }
+                int donorAtk = donor is Minion dm ? DamageArithmetic.Cap((long)(dm._modifiedATK ?? dm.Card.ATK) + (dm.AuraEffects?.ATK ?? 0)) : 0;
+                bool atkChanged = donor is Minion dm2 && dm2.Card.Type == CardType.MINION && donorAtk != dm2.Card.ATK;
+                bool modifiedAtk = atkChanged && !ModifiedAtkLedgerCards.IsEmpty && (ModifiedAtkLedgerCards.Includes(donor.Card)
+                    || donor.AppliedEnchantments?.Any(e => ModifiedAtkLedgerCards.Includes(e.CapturedCard)) == true);
                 // Immutable death facts already retain stateless printed recipes; do not allocate a duplicate body.
                 bool simple=!donor.IsSilenced && donor.Power?.DeathrattleTask != null
                     && donor.AppliedEnchantments?.Any(a=>a.Power?.DeathrattleTask != null) != true
-                    && Scripts.All(tag=>donor[tag]==0) && RawEntries(donor).Length==0;
+                    && Scripts.All(tag=>donor[tag]==0) && RawEntries(donor).Length==0 && !modifiedAtk;
                 if(simple) continue;
                 var ledger=StoreCard(donor.Controller,DeathLedgerKey,donor.Card,0);
                 ledger[Value]=game.Turn; ledger[Link]=incarnation;
+                if (ledger is Minion lm && modifiedAtk) lm._modifiedATK = donorAtk;
                 GainDeathrattles(ledger,donor,"EDR_491e");
             }
         }
@@ -347,6 +359,32 @@ namespace SabberStoneCore.Actions
                 else if(c[(GameTag)(SuppressedDeathTagBase+checked((int)death.Incarnation))]==0
                     && death.Definition.ReadDefinition().Power?.DeathrattleTask != null)
                     CaptureEffect(recipient,null,null,helper,death.Definition.Materialize(),death.EntityId);
+        }
+
+        public static void ReplayDeathsThisGame(Controller c, IEntity source)
+        {
+            var game = c.Game;
+            var ledgers = RawEntries(c, DeathLedgerKey).ToDictionary(e => e[Link]);
+            foreach (var death in game.HistoryFacts.Query.Deaths().Where(d => d.ControllerId == c.Id).OrderBy(d => d.Sequence))
+            {
+                int inc = checked((int)death.Incarnation);
+                if (ledgers.TryGetValue(inc, out var ledger))
+                {
+                    if (ledger.AppliedEnchantments != null)
+                        foreach (var actor in ledger.AppliedEnchantments.ToArray())
+                            if (actor.Power?.DeathrattleTask is SabberStoneCore.Tasks.ISimpleTask task)
+                                game.TaskQueue.Enqueue(in task, c, ledger, actor, triggerKeyword: (int)GameTag.DEATHRATTLE);
+                }
+                else if (c[(GameTag)(SuppressedDeathTagBase + inc)] == 0
+                    && death.DefinitionKnown
+                    && death.Definition.ReadDefinition() is Card def
+                    && def.Type == CardType.MINION
+                    && def.Power?.DeathrattleTask is SabberStoneCore.Tasks.ISimpleTask printed)
+                {
+                    var proxy = Entity.FromCard(c, def, new EntityData { [GameTag.CREATOR] = source.Id }, zone: c.SetasideZone);
+                    game.TaskQueue.Enqueue(in printed, c, proxy, null, triggerKeyword: (int)GameTag.DEATHRATTLE);
+                }
+            }
         }
 
         public static bool HasDeathrattleDeathThisGame(Controller c)

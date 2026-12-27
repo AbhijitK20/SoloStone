@@ -37,6 +37,10 @@ namespace SabberStoneCore.Actions
 
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
+        private static readonly CardDefinitionSet FreezeLockEnchantments = new CardDefinitionSet();
+        internal static void DeclareFreezeLockEnchantment(Card enchantment) => FreezeLockEnchantments.Add(enchantment);
+        internal static bool IsFreezeLocked(Minion minion) => !FreezeLockEnchantments.IsEmpty
+            && minion?.AppliedEnchantments != null && minion.AppliedEnchantments.Any(e => FreezeLockEnchantments.Includes(e.Card));
         private static readonly CardDefinitionSet TradeUpgrades = new CardDefinitionSet();
         private static readonly Dictionary<string, Action<Game, Controller, Minion, int>> ArmorGainMinions =
             new Dictionary<string, Action<Game, Controller, Minion, int>>(StringComparer.Ordinal);

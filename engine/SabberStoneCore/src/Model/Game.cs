@@ -1497,7 +1497,8 @@ namespace SabberStoneCore.Model
 			// that turn.
 			CurrentPlayer.BoardZone.ForEach(m =>
 			{
-				if (m.IsFrozen && m.NumAttacksThisTurn == 0 && (m.AuraEffects?.SetValue(GameTag.FROZEN) ?? 0) == 0 && (!m.IsExhausted && !CardSets.Client.Sets.Isiset.FreezeGate(m) || OldGodRules.HasAbilities(m) && !m.Untouchable))
+				if (m.IsFrozen && m.NumAttacksThisTurn == 0 && (m.AuraEffects?.SetValue(GameTag.FROZEN) ?? 0) == 0 && (!m.IsExhausted && !CardSets.Client.Sets.Isiset.FreezeGate(m) || OldGodRules.HasAbilities(m) && !m.Untouchable)
+					&& !Actions.CombatRules.IsFreezeLocked(m))
 					m.IsFrozen = false;
 			});
 

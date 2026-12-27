@@ -205,6 +205,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.WondersReprints.Apply(register);
             Sets.Wild.WondersCards.Apply(register);
             Sets.Wild.SunkenCity.Apply(register);
+            Sets.Wild.Alterac.AlteracCards.Apply(register);
             WildEffectHooks.TryCounterPlayedMinion = Sets.Wild.SunkenCity.TryCounterPlayedMinion;
             WildEffectHooks.PoisonousSpells = c =>
                 Sets.Wild.ScholomanceHunterWarrior.HasPoisonousSpells(c)

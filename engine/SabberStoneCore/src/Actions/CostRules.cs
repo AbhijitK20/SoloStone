@@ -313,6 +313,12 @@ namespace SabberStoneCore.Actions
         }
 
         private static readonly Dictionary<int, int> CardCostDivisors = new Dictionary<int, int>();
+        private static readonly Dictionary<int, int> HandMinionDiscountEnchantments = new Dictionary<int, int>();
+        internal static void DeclareHandMinionDiscountEnchantment(Card playerEnchantment, int discount)
+        {
+            if (playerEnchantment == null) throw new ArgumentNullException(nameof(playerEnchantment));
+            HandMinionDiscountEnchantments[playerEnchantment.AssetId] = discount;
+        }
 
         internal static void DeclareCardCostDivisor(Card playerEnchantment, int divisor)
         {
@@ -330,6 +336,10 @@ namespace SabberStoneCore.Actions
                 foreach (var actor in source.Controller.AppliedEnchantments)
                     if (CardCostDivisors.TryGetValue(actor.Card.AssetId, out int divisor))
                         amount /= divisor;
+            if (source.Zone == source.Controller.HandZone && source is Minion && amount > 1 && source.Controller.AppliedEnchantments != null)
+                foreach (var actor in source.Controller.AppliedEnchantments)
+                    if (HandMinionDiscountEnchantments.TryGetValue(actor.Card.AssetId, out int handDiscount) && amount > 1)
+                        amount = Math.Max(1, amount - handDiscount);
             return amount;
         }
 

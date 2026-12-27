@@ -228,6 +228,22 @@ engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/SunkenCity/ consult OpenHS-
 SoloStone contributors implemented these card scripts natively against SoloStone's HistoryFacts, DredgeRules, ColossalRules,
 DormantRules, TaughtSpellRules, TemporaryRules, CostRules, PoweredUp, and PoweredAim APIs. Files inside engine/ are licensed under AGPL-3.0.
 
+Fractured in Alterac Valley + Onyxia's Lair (engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Alterac/) references:
+  - OpenHS-Server (AGPL-3.0-or-later), commit 0907834:
+      Server/src/HsServer.Rules/src/CardSets/HsServer/AlteracCardsGenHs.cs
+      Server/src/HsServer.Rules/src/CardSets/HsServer/HeroCardsGenHs.cs
+      Server/src/HsServer.Rules/src/CardSets/HsServer/WildPoolCardsGen.cs
+      Server/src/HsServer.Rules/src/CardSets/HsServer/UldumCardsGenHs.cs
+  - ChronoClash (AGPL-3.0-or-later), commit 461a3e62fc:
+      Client/Sets/CORE/CoreBoomkin.cs
+      Client/Sets/CORE/HunterRogue/CoreHunterRogueCards.cs
+      Client/Sets/ALTERAC_VALLEY/ScaleOfOnyxia.cs
+
+All Alterac Valley / Onyxia's Lair implementations were written natively for SoloStone's engine APIs (HonorableKillRules,
+ObjectiveRules, HeroSwapRules, BoardZone.Interactable, DecisionBattlecryTask/DecisionSpellTask, HistoryFacts). Files
+inside engine/ are licensed under AGPL-3.0.
+
+
 
 
 
