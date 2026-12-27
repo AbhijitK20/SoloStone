@@ -611,7 +611,51 @@ static partial class Program
         Check(BindingScan.Build(new[]{pluginDll},clientMeta,extraFile).Failures.Any(f=>f.Contains("bad extra row")),
             "wildcard V row in extra.txt is rejected");
 
-        // Finding #4 (wide range > 32), #5 (unresolved flags mask), #6 (loop CFG), #7 (duplicate enum across DLLs)
+        // Finding #4 (wide range >= 32), #5 (unresolved flags mask), #6 (loop CFG back-edge + catch handler), #7 (duplicate enum across DLLs)
+        var cfgAsm=new PersistedAssemblyBuilder(new AssemblyName("CfgPlugin"),typeof(object).Assembly);
+        var cmod=cfgAsm.DefineDynamicModule("m");
+        var ctype=cmod.DefineType("Cfg",TypeAttributes.Public);
+        // Exclusive zero-based range (uint)state < 5 MUST record S0..S4 and NOT unresolved 5 (Finding #4)
+        var exRange=ctype.DefineMethod("ExclusiveZeroRange",MethodAttributes.Public|MethodAttributes.Static,typeof(bool),new[]{gState}).GetILGenerator();
+        var lex=exRange.DefineLabel();
+        exRange.Emit(OpCodes.Ldarg_0); exRange.Emit(OpCodes.Ldc_I4_5); exRange.Emit(OpCodes.Blt_Un_S,lex);
+        exRange.Emit(OpCodes.Ldc_I4_0); exRange.Emit(OpCodes.Ret);
+        exRange.MarkLabel(lex); exRange.Emit(OpCodes.Ldc_I4_1); exRange.Emit(OpCodes.Ret);
+        // conv.u native 64-bit widening: ldc.i4.m1; conv.u; conv.i8 -> 4294967295UL (Finding #7)
+        var convU=ctype.DefineMethod("ConvUNative",MethodAttributes.Public|MethodAttributes.Static,typeof(void),Type.EmptyTypes).GetILGenerator();
+        convU.Emit(OpCodes.Ldc_I4_M1); convU.Emit(OpCodes.Conv_U); convU.Emit(OpCodes.Conv_I8); convU.Emit(OpCodes.Call,takeWide); convU.Emit(OpCodes.Ret);
+        // Back-edge loop propagating local into TakeMode (Finding #8)
+        var loopM=ctype.DefineMethod("LoopMode",MethodAttributes.Public|MethodAttributes.Static,typeof(void),new[]{typeof(bool)});
+        var lil=loopM.GetILGenerator();
+        var lVal=lil.DeclareLocal(typeof(int)); var lHead=lil.DefineLabel(); var lEnd=lil.DefineLabel();
+        lil.Emit(OpCodes.Ldc_I4_3); lil.Emit(OpCodes.Stloc,lVal);
+        lil.MarkLabel(lHead); lil.Emit(OpCodes.Ldloc,lVal); lil.Emit(OpCodes.Call,takeMode);
+        lil.Emit(OpCodes.Ldarg_0); lil.Emit(OpCodes.Brfalse_S,lEnd);
+        lil.Emit(OpCodes.Ldc_I4,13); lil.Emit(OpCodes.Stloc,lVal); lil.Emit(OpCodes.Ldc_I4_0); lil.Emit(OpCodes.Starg_S,(byte)0);
+        lil.Emit(OpCodes.Br_S,lHead);
+        lil.MarkLabel(lEnd); lil.Emit(OpCodes.Ret);
+        // Catch handler using enum constant (Finding #2)
+        var catchM=ctype.DefineMethod("CatchMode",MethodAttributes.Public|MethodAttributes.Static,typeof(void),Type.EmptyTypes);
+        var cil=catchM.GetILGenerator();
+        cil.BeginExceptionBlock();
+        cil.Emit(OpCodes.Nop);
+        cil.BeginCatchBlock(typeof(Exception));
+        cil.Emit(OpCodes.Pop); cil.Emit(OpCodes.Ldc_I4,10); cil.Emit(OpCodes.Call,takeMode);
+        cil.EndExceptionBlock();
+        cil.Emit(OpCodes.Ret);
+        ctype.CreateType();
+        string cfgDll=Path.Combine(dir,"cfg-plugin.dll"); cfgAsm.Save(cfgDll);
+        var cfgBuild=BindingScan.Build(new[]{cfgDll},clientMeta,Path.Combine(dir,"no-extra"));
+        Check(cfgBuild.Failures.Count==0,"exclusive range, conv.u, loop back-edge, and catch handler pass cleanly: "+string.Join("; ",cfgBuild.Failures));
+        Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.State\tS4\t4") && !cfgBuild.Failures.Any(f=>f.Contains("Game.State=5")),
+            "exclusive zero-based < 5 emits S0..S4 without pinning excluded bound 5");
+        Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Wide\tMax32\t4294967295") && !cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Wide\tAllBits\t18446744073709551615"),
+            "ldc.i4.m1; conv.u; conv.i8 widens to 4294967295");
+        Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Mode\tHub\t3") && cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Mode\tAdventure\t13"),
+            "back-edge loop propagates both Hub and Adventure into TakeMode");
+        Check(cfgBuild.Rows.Contains("V\tClient.Enums\tGame.Mode\tDraft\t10"),
+            "catch handler enum constant Draft=10 is discovered");
+
         var edgeAsm=new PersistedAssemblyBuilder(new AssemblyName("EdgePlugin"),typeof(object).Assembly);
         var emod=edgeAsm.DefineDynamicModule("m");
         var etype=emod.DefineType("Edge",TypeAttributes.Public);

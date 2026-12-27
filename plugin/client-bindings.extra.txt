@@ -798,3 +798,4 @@ row V PegasusUtil.SaveArenaDeckResponse+PacketID ID 716 # NativeArena packet id 
 alias UnityEngine.CameraClearFlags 2 SolidColor # NativeShopTileArt.Draw sets CameraClearFlags.SolidColor (shares value 2 with Color)
 skip-enum GameSaveKeyId 0 # NativeRunModes.IgnoresKey checks (int)key == 0 (no save key sentinel, not a named enum member)
 skip-enum ScreenCategory 0 # NativeTouchUiOption.Initialize sets local previousScreen = default before reading PlatformSettings.s_screen
+skip-out-zero HubTheme.TryTheme # initializes out type = default before Enum.Parse by name

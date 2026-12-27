@@ -4980,7 +4980,6 @@ V	Assembly-CSharp	Assets.AdventureData+Adventuresubscene	CHOOSER	0
 V	Assembly-CSharp	Assets.AdventureData+Adventuresubscene	DUNGEON_CRAWL	5
 V	Assembly-CSharp	Assets.AdventureData+Adventuresubscene	INVALID	-1
 V	Assembly-CSharp	Assets.AdventureData+Adventuresubscene	LOCATION_SELECT	8
-V	Assembly-CSharp	Assets.BoxDressing+BoxDressingType	HALLOWS_END	0
 V	Assembly-CSharp	Assets.CardBack+Source	SEASON	1
 V	Assembly-CSharp	Assets.CardHero+HeroType	UNKNOWN	0
 V	Assembly-CSharp	Assets.CardHero+PortraitCurrency	GOLD	1

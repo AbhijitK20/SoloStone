@@ -845,10 +845,10 @@ static partial class BindingScan
     sealed class ScopedSigProvider : ISignatureTypeProvider<string,object>
     {
         public string GetPrimitiveType(PrimitiveTypeCode code) => Signatures.GetPrimitiveType(code);
-        public string GetTypeFromDefinition(MetadataReader r,TypeDefinitionHandle h,byte kind) => TypeName(r,h);
+        public string GetTypeFromDefinition(MetadataReader r,TypeDefinitionHandle h,byte kind) => r.GetString(r.GetAssemblyDefinition().Name)+"::"+TypeName(r,h);
         public string GetTypeFromReference(MetadataReader r,TypeReferenceHandle h,byte kind) {
             string scope=ScopeOf(r,h), name=TypeName(r,h);
-            return scope!=null && IsClientAssembly(scope)?scope+"::"+name:name;
+            return !string.IsNullOrEmpty(scope)?scope+"::"+name:name;
         }
         public string GetTypeFromSpecification(MetadataReader r,object ctx,TypeSpecificationHandle h,byte kind) => r.GetTypeSpecification(h).DecodeSignature(this,ctx);
         public string GetGenericInstantiation(string genericType,ImmutableArray<string> args) => genericType+"<"+string.Join(",",args)+">";
@@ -870,7 +870,7 @@ static partial class BindingScan
     }
     static string ScopedTypeOf(MetadataReader md,EntityHandle handle) {
         if(handle.Kind==HandleKind.TypeReference) return ScopedSignatures.GetTypeFromReference(md,(TypeReferenceHandle)handle,0);
-        if(handle.Kind==HandleKind.TypeDefinition) return TypeName(md,(TypeDefinitionHandle)handle);
+        if(handle.Kind==HandleKind.TypeDefinition) return ScopedSignatures.GetTypeFromDefinition(md,(TypeDefinitionHandle)handle,0);
         if(handle.Kind==HandleKind.TypeSpecification) return md.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(ScopedSignatures,null);
         return null;
     }
@@ -883,22 +883,23 @@ static partial class BindingScan
         public long SwitchOffset;
         public HashSet<long> Consts;
         public FieldDefinitionHandle FieldToken;
-        public bool OutParam, Wide, FromBitOp;
+        public bool OutParam, Wide, FromBitOp, Overflow;
         public static EnumSlot OfConst(long value,bool wide=false) => new EnumSlot { Consts=new HashSet<long>{value}, Wide=wide };
         public static EnumSlot Clone(EnumSlot s) => s==null?Empty:new EnumSlot {
             Type=s.Type, SwitchType=s.SwitchType, SwitchOffset=s.SwitchOffset,
             Consts=s.Consts==null?null:new HashSet<long>(s.Consts),
-            FieldToken=s.FieldToken, OutParam=s.OutParam, Wide=s.Wide, FromBitOp=s.FromBitOp
+            FieldToken=s.FieldToken, OutParam=s.OutParam, Wide=s.Wide, FromBitOp=s.FromBitOp, Overflow=s.Overflow
         };
         public static EnumSlot Merge(EnumSlot a,EnumSlot b) {
             if(a==null || ReferenceEquals(a,Empty)) return Clone(b);
             if(b==null || ReferenceEquals(b,Empty)) return Clone(a);
+            bool overflow=a.Overflow || b.Overflow;
             HashSet<long> merged=null;
-            if(a.Consts!=null || b.Consts!=null) {
+            if(!overflow && (a.Consts!=null || b.Consts!=null)) {
                 merged=new HashSet<long>();
                 if(a.Consts!=null) merged.UnionWith(a.Consts);
                 if(b.Consts!=null) merged.UnionWith(b.Consts);
-                if(merged.Count>64) merged=null; // Widen to unknown on runaway loop counters.
+                if(merged.Count>64) { merged=null; overflow=true; } // Explicit overflow state fails closed on use.
             }
             string type=a.Type==b.Type?a.Type:(a.Type??b.Type);
             string swType=a.SwitchType==b.SwitchType?a.SwitchType:(a.SwitchType??b.SwitchType);
@@ -908,31 +909,54 @@ static partial class BindingScan
                 SwitchOffset=a.SwitchType!=null?a.SwitchOffset:b.SwitchOffset,
                 OutParam=a.OutParam || b.OutParam,
                 Wide=a.Wide || b.Wide,
-                FromBitOp=a.FromBitOp || b.FromBitOp
+                FromBitOp=a.FromBitOp || b.FromBitOp,
+                Overflow=overflow
             };
         }
         public static bool EqualsSlot(EnumSlot a,EnumSlot b) {
             if(ReferenceEquals(a,b)) return true;
             if(a==null || b==null) return false;
             if(a.Type!=b.Type || a.SwitchType!=b.SwitchType || a.SwitchOffset!=b.SwitchOffset
-                || a.OutParam!=b.OutParam || a.Wide!=b.Wide || a.FromBitOp!=b.FromBitOp) return false;
+                || a.OutParam!=b.OutParam || a.Wide!=b.Wide || a.FromBitOp!=b.FromBitOp || a.Overflow!=b.Overflow) return false;
             if(a.Consts==null || b.Consts==null) return a.Consts==b.Consts;
             return a.Consts.SetEquals(b.Consts);
         }
     }
     static (long val,bool wide)? ConvertConst(string opName,long v,bool wasWide) {
+        long s=wasWide?v:(long)(int)v;
+        ulong u=wasWide?unchecked((ulong)v):(uint)v;
         switch(opName) {
-            case "conv.i1": case "conv.ovf.i1": case "conv.ovf.i1.un": return ((sbyte)v,false);
-            case "conv.u1": case "conv.ovf.u1": case "conv.ovf.u1.un": return ((byte)v,false);
-            case "conv.i2": case "conv.ovf.i2": case "conv.ovf.i2.un": return ((short)v,false);
-            case "conv.u2": case "conv.ovf.u2": case "conv.ovf.u2.un": return ((ushort)v,false);
-            case "conv.i4": case "conv.ovf.i4": case "conv.ovf.i4.un": return ((int)v,false);
-            case "conv.u4": case "conv.ovf.u4": case "conv.ovf.u4.un": return (unchecked((long)(uint)v),false);
-            case "conv.i8": case "conv.ovf.i8": return (wasWide?v:(long)(int)v,true);
-            case "conv.ovf.i8.un": return (wasWide?v:unchecked((long)(uint)v),true);
-            case "conv.u8": case "conv.ovf.u8": case "conv.ovf.u8.un": return (wasWide?v:unchecked((long)(uint)v),true);
-            case "conv.i": case "conv.ovf.i": case "conv.ovf.i.un": return (wasWide?v:(long)(int)v,wasWide);
-            case "conv.u": case "conv.ovf.u": case "conv.ovf.u.un": return (wasWide?v:unchecked((long)(uint)v),wasWide);
+            case "conv.i1": return ((sbyte)v,false);
+            case "conv.u1": return ((byte)v,false);
+            case "conv.i2": return ((short)v,false);
+            case "conv.u2": return ((ushort)v,false);
+            case "conv.i4": return ((int)v,false);
+            case "conv.u4": return (unchecked((long)(uint)v),false);
+            case "conv.i8": return (s,true);
+            case "conv.u8": return (unchecked((long)u),true);
+            // Model 64-bit native width so ldc.i4.m1; conv.u; conv.i8 yields 4294967295, not -1.
+            case "conv.i": return (s,true);
+            case "conv.u": return (unchecked((long)u),true);
+            case "conv.ovf.i1": return s>=sbyte.MinValue && s<=sbyte.MaxValue?(s,false):((long,bool)?)null;
+            case "conv.ovf.i1.un": return u<=(ulong)sbyte.MaxValue?((long)u,false):((long,bool)?)null;
+            case "conv.ovf.u1": return s>=0 && s<=byte.MaxValue?(s,false):((long,bool)?)null;
+            case "conv.ovf.u1.un": return u<=byte.MaxValue?((long)u,false):((long,bool)?)null;
+            case "conv.ovf.i2": return s>=short.MinValue && s<=short.MaxValue?(s,false):((long,bool)?)null;
+            case "conv.ovf.i2.un": return u<=(ulong)short.MaxValue?((long)u,false):((long,bool)?)null;
+            case "conv.ovf.u2": return s>=0 && s<=ushort.MaxValue?(s,false):((long,bool)?)null;
+            case "conv.ovf.u2.un": return u<=ushort.MaxValue?((long)u,false):((long,bool)?)null;
+            case "conv.ovf.i4": return s>=int.MinValue && s<=int.MaxValue?(s,false):((long,bool)?)null;
+            case "conv.ovf.i4.un": return u<=(ulong)int.MaxValue?((long)u,false):((long,bool)?)null;
+            case "conv.ovf.u4": return s>=0 && s<=uint.MaxValue?(s,false):((long,bool)?)null;
+            case "conv.ovf.u4.un": return u<=uint.MaxValue?((long)u,false):((long,bool)?)null;
+            case "conv.ovf.i8": return (s,true);
+            case "conv.ovf.i8.un": return u<=(ulong)long.MaxValue?(unchecked((long)u),true):((long,bool)?)null;
+            case "conv.ovf.u8": return s>=0?(s,true):((long,bool)?)null;
+            case "conv.ovf.u8.un": return (unchecked((long)u),true);
+            case "conv.ovf.i": return (s,true);
+            case "conv.ovf.i.un": return u<=(ulong)long.MaxValue?(unchecked((long)u),true):((long,bool)?)null;
+            case "conv.ovf.u": return s>=0?(s,true):((long,bool)?)null;
+            case "conv.ovf.u.un": return (unchecked((long)u),true);
             default: return null; // conv.r4, conv.r8, conv.r.un drop integer constant tracking.
         }
     }
@@ -1030,12 +1054,13 @@ static partial class BindingScan
         var skippedEnums=extra?.SkippedEnums;
         var skipOutZero=extra?.SkipOutZero;
         Func<Client.EnumInfo,string,string,List<string>,bool,string> resolveMember=(info,type,formatted,names,isObs)=>{
-            if(names.Count==1) return names[0];
+            // Check explicit alias override first so choosing an obsolete synonym explicitly works and isn't rejected as stale.
             if(aliases!=null && aliases.TryGetValue((type,formatted),out string chosen)
                 && (names.Contains(chosen) || info.ObsoleteByValue.TryGetValue(formatted,out var obsNames) && obsNames.Contains(chosen))) {
                 scan.UsedAliases.Add((type,formatted));
                 return chosen;
             }
+            if(names.Count==1) return names[0];
             return null;
         };
         Action<Client.EnumInfo,string,string,string,string> emitRow=(info,type,member,formatted,site)=>{
@@ -1087,40 +1112,50 @@ static partial class BindingScan
             }
             scan.BodyFailures.Add("unresolved enum value: "+type+"="+formatted+" at "+site);
         };
+        Action<string,EnumSlot,string> recordSlot=(rawType,slot,site)=>{
+            if(slot.Overflow) {
+                var (oasm,otype)=UnwrapScoped(rawType);
+                if(client.EnumOf(oasm,otype)!=null) scan.BodyFailures.Add("enum constant set overflow: "+otype+" at "+site);
+                return;
+            }
+            if(slot.Consts!=null) foreach(long v in slot.Consts) record(rawType,v,site);
+        };
         Action<string,HashSet<long>,string> recordAll=(rawType,vals,site)=>{ if(vals!=null) foreach(long v in vals) record(rawType,v,site); };
-        Action<EnumSlot,EnumSlot,string,string> checkRange=(lhs,rhs,opName,site)=>{
-            if(rhs.Consts==null || rhs.Consts.Count!=1) return;
+        Func<EnumSlot,EnumSlot,string,string,bool> checkRange=(lhs,rhs,opName,site)=>{
+            if(rhs.Consts==null || rhs.Consts.Count!=1) return false;
             long bound=rhs.Consts.First();
             bool inclusive=opName=="ble.un" || opName=="ble.un.s" || opName=="bgt.un" || opName=="bgt.un.s" || opName=="cgt.un";
             bool exclusive=opName=="blt.un" || opName=="blt.un.s" || opName=="bge.un" || opName=="bge.un.s" || opName=="clt.un";
-            if(!inclusive && !exclusive) return;
+            if(!inclusive && !exclusive) return false;
             string rawType=lhs.SwitchType; long offset=lhs.SwitchOffset;
             if(rawType==null) {
-                if(lhs.FromBitOp || lhs.Type==null) return;
+                if(lhs.FromBitOp || lhs.Type==null) return false;
                 var (lasm,ltype)=UnwrapScoped(lhs.Type);
                 var linfo=client.EnumOf(lasm,ltype);
-                if(linfo==null) return;
+                if(linfo==null) return false;
                 // Exclude flag != 0 / == 0 tests (e.g. (flags & C) > 0, value == 0).
-                if(bound==0 || (exclusive && bound==1 && linfo.IsFlags)) return;
-                if(linfo.IsFlags) return;
+                if(bound==0 || (exclusive && bound==1 && linfo.IsFlags)) return false;
+                if(linfo.IsFlags) return false;
                 rawType=lhs.Type; offset=0;
             }
             long span=inclusive?bound:bound-1;
-            if(span<0) return;
-            if(span>32) {
+            if(span<0) return false;
+            if(span>=32) {
                 var (_,rt)=UnwrapScoped(rawType);
                 scan.BodyFailures.Add("enum range too wide: "+rt+" span="+(span+1)+" at "+site);
-                return;
+                return true;
             }
             for(long i=0;i<=span;i++) record(rawType,offset+i,site);
+            return true;
         };
         Action<EnumSlot,EnumSlot,string,string> recordCompare=(a,b,opName,site)=>{
-            if(a.Type!=null) recordAll(a.Type,b.Consts,site);
-            if(b.Type!=null) recordAll(b.Type,a.Consts,site);
-            // C# compiles dense switch ranges to (uint)(value - base) <= span (or (uint)value <= span when zero-based).
-            checkRange(a,b,opName,site);
+            // Check dense ranges BEFORE plain equality so exclusive (uint)state < 5 does not also pin excluded bound 5.
+            bool ranged=checkRange(a,b,opName,site);
             string flipped=FlipUnsignedOp(opName);
-            if(flipped!=null) checkRange(b,a,flipped,site);
+            if(!ranged && flipped!=null) ranged=checkRange(b,a,flipped,site);
+            if(ranged) return;
+            if(a.Type!=null) recordSlot(a.Type,b,site);
+            if(b.Type!=null) recordSlot(b.Type,a,site);
         };
         foreach(var mh in md.MethodDefinitions) {
             if(only!=null && !only.Contains(mh)) continue;
@@ -1172,20 +1207,32 @@ static partial class BindingScan
             var initArgs=new Dictionary<int,EnumSlot>();
             for(int i=0;i<paramTypes.Length;i++) initArgs[i+(instance?1:0)]=new EnumSlot { Type=paramTypes[i], OutParam=outParams[i] };
             var inStates=new Dictionary<int,EnumCfgState>();
-            var queue=new Queue<int>();
-            var queued=new HashSet<int>();
+            var queue=new SortedSet<int>();
             Action<int,List<EnumSlot>,Dictionary<int,EnumSlot>,Dictionary<int,EnumSlot>> enqueue=(target,st,loc,ar)=>{
                 if(!offsetToIdx.ContainsKey(target)) return;
-                if(MergeEnumState(inStates,target,st,loc,ar) && queued.Add(target)) queue.Enqueue(target);
+                if(MergeEnumState(inStates,target,st,loc,ar)) queue.Add(target);
             };
             enqueue(instrs[0].Offset,new List<EnumSlot>(),new Dictionary<int,EnumSlot>(),initArgs);
-            int budget=Math.Max(2000,instrs.Count*32), steps=0;
+            var ehRegions=body.ExceptionRegions;
+            int budget=Math.Max(20000,instrs.Count*256), steps=0;
             while(queue.Count>0 && ++steps<=budget) {
-                int startOff=queue.Dequeue(); queued.Remove(startOff);
+                int startOff=queue.Min; queue.Remove(startOff);
                 var st=inStates[startOff];
                 var stack=st.Stack.Select(EnumSlot.Clone).ToList();
                 var locals=st.Locals.ToDictionary(k=>k.Key,v=>EnumSlot.Clone(v.Value));
                 var args=st.Args.ToDictionary(k=>k.Key,v=>EnumSlot.Clone(v.Value));
+                // Seed catch/filter/finally/fault handlers from any reachable instruction inside their try block.
+                if(!ehRegions.IsDefaultOrEmpty) {
+                    foreach(var region in ehRegions) {
+                        if(startOff>=region.TryOffset && startOff<region.TryOffset+region.TryLength) {
+                            var hStack=region.Kind==ExceptionRegionKind.Catch || region.Kind==ExceptionRegionKind.Filter
+                                ?new List<EnumSlot>{EnumSlot.Empty}:new List<EnumSlot>();
+                            enqueue(region.HandlerOffset,hStack,locals,args);
+                            if(region.Kind==ExceptionRegionKind.Filter && region.FilterOffset>=0)
+                                enqueue(region.FilterOffset,new List<EnumSlot>{EnumSlot.Empty},locals,args);
+                        }
+                    }
+                }
                 int idx=offsetToIdx[startOff];
                 var ins=instrs[idx];
                 var op=ins.Op; string name=op.Name;
@@ -1348,7 +1395,7 @@ static partial class BindingScan
                     var callArgs=new EnumSlot[msig.ParameterTypes.Length];
                     for(int i=callArgs.Length-1;i>=0;i--) callArgs[i]=pop();
                     if(msig.Header.IsInstance && name!="newobj") pop();
-                    if(owner=="System.Runtime.CompilerServices.RuntimeHelpers" && mname=="InitializeArray" && callArgs.Length==2 && !callArgs[1].FieldToken.IsNil) {
+                    if(UnwrapScoped(owner).type=="System.Runtime.CompilerServices.RuntimeHelpers" && mname=="InitializeArray" && callArgs.Length==2 && !callArgs[1].FieldToken.IsNil) {
                         string et=ArrayElement(callArgs[0].Type);
                         var (easm,etype)=UnwrapScoped(et);
                         var einfo=client.EnumOf(easm,etype);
@@ -1371,13 +1418,13 @@ static partial class BindingScan
                         if(owner!=null && owner.IndexOf('<') is int lt && lt>=0 && owner.EndsWith(">",StringComparison.Ordinal))
                             ownerArgs=SplitGenericArgs(owner.Substring(lt+1,owner.Length-lt-2));
                         for(int i=0;i<callArgs.Length;i++)
-                            recordAll(SubstituteGeneric(msig.ParameterTypes[i],ownerArgs,methodArgs),callArgs[i].Consts,site);
+                            recordSlot(SubstituteGeneric(msig.ParameterTypes[i],ownerArgs,methodArgs),callArgs[i],site);
                         if(name=="newobj") push(new EnumSlot { Type=owner });
                         else if(msig.ReturnType!="System.Void") push(new EnumSlot { Type=SubstituteGeneric(msig.ReturnType,ownerArgs,methodArgs) });
                     }
                 }
                 else if(name=="ret") {
-                    if(sig.ReturnType!="System.Void" && stack.Count>0) { var v=pop(); recordAll(sig.ReturnType,v.Consts,site); }
+                    if(sig.ReturnType!="System.Void" && stack.Count>0) { var v=pop(); recordSlot(sig.ReturnType,v,site); }
                     continue;
                 }
                 else if(name=="stind.i4" || name=="stind.i2" || name=="stind.i1" || name=="stind.i8") {
@@ -1400,6 +1447,7 @@ static partial class BindingScan
                 }
                 enqueue(ins.NextOffset,stack,locals,args);
             }
+            if(queue.Count>0) scan.BodyFailures.Add("enum CFG analysis did not converge at "+site);
         }
     }
     static int PopCountBits(ulong v) { int n=0; while(v!=0) { v&=v-1; n++; } return n; }
