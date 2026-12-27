@@ -284,7 +284,7 @@ internal static class LocalUiTextChecks
         var before = (byte[])buffer.Clone();
         BugButtonIcon.Compose(buffer);
 
-        int goldPixels = 0, darkPixels = 0, outerChanged = 0, alphaChanged = 0, asymPixels = 0;
+        int greenPixels = 0, darkPixels = 0, outerChanged = 0, alphaChanged = 0, asymPixels = 0;
         for (int y = 0; y < BugButtonIcon.PixelsHigh; y++)
         {
             float py = (y + 0.5f) / BugButtonIcon.Scale;
@@ -298,13 +298,13 @@ internal static class LocalUiTextChecks
                 if (far > BugButtonIcon.GearRadius + 1f
                     && (buffer[at] != before[at] || buffer[at + 1] != before[at + 1] || buffer[at + 2] != before[at + 2]))
                     outerChanged++;
-                if (far < 12f)
+                if (far < 15f)
                 {
-                    if (buffer[at] > 140 && buffer[at] > buffer[at + 2] + 35) goldPixels++;
+                    if (buffer[at + 1] > 150 && buffer[at + 1] > buffer[at] + 25 && buffer[at + 1] > buffer[at + 2] + 40) greenPixels++;
                     else if (buffer[at] < 45 && buffer[at + 1] < 45 && buffer[at + 2] < 45) darkPixels++;
                 }
                 int mirrorX = (int)MathF.Round(2f * BugButtonIcon.GearX * BugButtonIcon.Scale - 1f - x);
-                if (mirrorX >= 0 && mirrorX < BugButtonIcon.PixelsWide && far < 12f)
+                if (mirrorX >= 0 && mirrorX < BugButtonIcon.PixelsWide && far < 15f)
                 {
                     int mAt = (y * BugButtonIcon.PixelsWide + mirrorX) * 4;
                     if (Math.Abs(buffer[at] - buffer[mAt]) > 1 || Math.Abs(buffer[at + 1] - buffer[mAt + 1]) > 1)
@@ -312,8 +312,8 @@ internal static class LocalUiTextChecks
                 }
             }
         }
-        check(alphaChanged == 0 && outerChanged == 0 && goldPixels > 200 && darkPixels > 200 && asymPixels == 0,
-            $"BugButtonIcon draws symmetric gold beetle inside hole without touching outer frame or alpha (gold={goldPixels}, dark={darkPixels}, outer={outerChanged}, alpha={alphaChanged}, asym={asymPixels})");
+        check(alphaChanged == 0 && outerChanged == 0 && greenPixels > 400 && darkPixels > 200 && asymPixels == 0,
+            $"BugButtonIcon draws symmetric emerald beetle inside hole without touching outer frame or alpha (green={greenPixels}, dark={darkPixels}, outer={outerChanged}, alpha={alphaChanged}, asym={asymPixels})");
     }
 
     private static void CheckCreditsControls(Action<bool, string> check, Dictionary<string, string> english, Dictionary<string, string> chinese)
