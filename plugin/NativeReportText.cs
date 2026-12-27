@@ -14,29 +14,29 @@ internal static class NativeReportText
 
     internal static string MenuLabel => LocalUiText.Get("menu.report-issue", "Report Bug");
     internal static string Header => LocalUiText.Get("report.title", "REPORT A BUG");
-    internal static string ExportLabel => LocalUiText.Get("report.export", "EXPORT & OPEN DISCORD");
+    internal static string ExportLabel => LocalUiText.Get("report.export", "EXPORT LOGS");
 
     internal const string BodyWindowsFormat =
-        "Clicking <b>Export & Open Discord</b> will:\n" +
+        "Clicking <b>Export Logs</b> will:\n" +
         "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Highlight the zip in Explorer.\n\n" +
         "Make a new post, describe the bug, and attach the zip.\n" +
-        "Not on the server yet? Join at {0}.";
+        "Need an invite? {0}";
     internal const string BodyMacFormat =
-        "Clicking <b>Export & Open Discord</b> will:\n" +
+        "Clicking <b>Export Logs</b> will:\n" +
         "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Highlight the zip in Finder.\n\n" +
         "Make a new post, describe the bug, and attach the zip.\n" +
-        "Not on the server yet? Join at {0}.";
+        "Need an invite? {0}";
     internal const string BodyFallbackFormat =
-        "Clicking <b>Export & Open Discord</b> will:\n" +
+        "Clicking <b>Export Logs</b> will:\n" +
         "1. Save a zip of your game logs (personal info removed, nothing uploaded).\n" +
         "2. Open #bug-reports on Discord.\n" +
         "3. Show the zip in your file manager (or copy its path).\n\n" +
         "Make a new post, describe the bug, and attach the zip.\n" +
-        "Not on the server yet? Join at {0}.";
+        "Need an invite? {0}";
 
     internal static string Body(bool isMacOs, bool isWine) =>
         isMacOs ? LocalUiText.Format("report.body.macos", BodyMacFormat, NativeHelpText.DiscordInvite)

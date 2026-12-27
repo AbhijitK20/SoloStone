@@ -48,7 +48,7 @@ internal static class LocalUiTextChecks
         {
             check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "报告问题",
                 "Chinese game menu entries");
-            check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出并打开 Discord",
+            check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出日志",
                 "Chinese report dialog header and button");
             check(NativeReportText.Body(false, false).Contains("资源管理器") && NativeReportText.Body(true, false).Contains("访达")
                 && NativeReportText.Body(false, true).Contains("在文件管理器中显示") && NativeReportText.Body(false, true).Contains("路径")
@@ -135,7 +135,7 @@ internal static class LocalUiTextChecks
                 key + " includes invite and #bug-reports");
         }
         check(english["menu.report-issue"] == "Report Bug" && english["report.title"] == "REPORT A BUG"
-            && english["report.export"] == "EXPORT & OPEN DISCORD", "English report labels match");
+            && english["report.export"] == "EXPORT LOGS", "English report labels match");
         check(NativeReportText.BugReportsAppUrl.StartsWith("discord://discord.com/channels/", StringComparison.Ordinal)
             && NativeReportText.BugReportsWebUrl.StartsWith("https://discord.com/channels/", StringComparison.Ordinal)
             && NativeReportText.DiscordEnabled, "report Discord URLs point to #bug-reports channel");
