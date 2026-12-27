@@ -119,6 +119,8 @@ namespace SabberStoneCore.Actions
                 }
                 return;
             }
+            if (ids.Any(IsZilliaxModule))
+                throw new InvalidOperationException("Zilliax modules cannot appear in the main deck.");
             foreach (var row in sideboards ?? new Dictionary<string, string[]>())
             {
                 if (!HasSideboard(row.Key) || !ids.Contains(row.Key) || row.Value == null || row.Value.Length > SlotCount(row.Key)

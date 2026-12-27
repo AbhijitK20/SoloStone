@@ -116,9 +116,16 @@ internal static class SideboardWildCardsProof
         Check(!CompositeLocationRules.Eligible(gEliseNotReady.Player1),
             "Elise does not count base Zilliax cost 0 when deck only has costs 1..9 plus 9-cost Zilliax");
 
-        // Raw cosmetic token placed directly into a main deck (not composed via TOY_330) must still be rejected.
-        Reject(() => StartWildDeck(CardClass.MAGE, new[] { "TOY_330t8", "CS2_182" }, zilliaxBoard, seed: 403),
-            "uncomposed Zilliax cosmetic token in main deck is rejected");
+        // Raw Zilliax modules (both cosmetic TOY_330t5-t12 and functional TOY_330t92-t99) placed directly into a main deck
+        // must be rejected both without any sideboard and alongside a valid composed TOY_330.
+        Reject(() => StartWildDeck(CardClass.MAGE, new[] { "TOY_330t8", "CS2_182" }, null, seed: 403),
+            "uncomposed Zilliax cosmetic module in main deck without sideboard is rejected");
+        Reject(() => StartWildDeck(CardClass.MAGE, new[] { Perfect, "CS2_182" }, null, seed: 404),
+            "uncomposed Zilliax functional module in main deck without sideboard is rejected");
+        Reject(() => StartWildDeck(CardClass.MAGE, new[] { DeckbuildingRules.Zilliax, "TOY_330t8", "CS2_182" }, zilliaxBoard, seed: 405),
+            "raw Zilliax cosmetic module alongside valid TOY_330 in main deck is rejected");
+        Reject(() => StartWildDeck(CardClass.MAGE, new[] { DeckbuildingRules.Zilliax, Perfect, "CS2_182" }, zilliaxBoard, seed: 406),
+            "raw Zilliax functional module alongside valid TOY_330 in main deck is rejected");
     }
 
     private static void ZilliaxDefinitionsAndValidation()
