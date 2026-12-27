@@ -261,6 +261,22 @@ internal static partial class Program
                 Check(profile.OwnedCount("TOY_330t98") == 0 && profile.OwnedCount("TOY_330t99") == 0 && profile.OwnedCount("TOY_330t11") == 0,
                     "Zilliax modules are not in the collection ledger");
 
+                // Native Wild ruleset validation (DeckRule_IsCardPlayable + DeckRule_IsInFormat on ZilliaxSideboardDeck):
+                // all 16 non-collectible Zilliax modules must pass Wild playability and Wild format checks once TOY_330 is admitted,
+                // while staying excluded from main-deck legality (IsLegalWildCard / WildUsable) and keeping other tokens rejected.
+                foreach (string moduleId in DeckbuildingRules.ZilliaxFunctionalModules.Concat(DeckbuildingRules.ZilliaxCosmeticModules))
+                {
+                    Check(NativeUIProjection.ForcesWildPlayability(true, moduleId)
+                        && !NativeUIProjection.ForcesWildPlayability(false, moduleId)
+                        && NativeUIProjection.NativeCardValidForWild(moduleId)
+                        && !LocalDecks.IsLegalWildCard(moduleId)
+                        && !NativeDeckCodeImport.WildUsable(moduleId),
+                        "Zilliax module passes native Wild playability/format ruleset checks without leaking into main-deck legality: " + moduleId);
+                }
+                Check(!NativeUIProjection.ForcesWildPlayability(true, "EX1_116t")
+                    && !NativeUIProjection.NativeCardValidForWild("EX1_116t"),
+                    "ordinary non-collectible token remains rejected by native Wild playability/format checks");
+
                 // Build a 30-card Wild Mage deck with both ETC_080 (3-card band) and TOY_330 (2 functional + 1 cosmetic).
                 // Main uses 1x GVG_001 (crafted 2), band uses 1x GVG_001 + 1x GVG_002 + 1x GVG_110.
                 string[] pairs = {

@@ -1566,6 +1566,19 @@ public static class LocalDecks
 #endif
     }
 
+    // Non-collectible virtual sideboard modules whose owner is admitted in Wild (Zilliax TOY_330t5-t12, TOY_330t92-t99).
+    // Kept separate from IsLegalWildCard / IsWildCollectionCard so main decks and collection filters still reject raw modules.
+    internal static bool IsAdmittedWildVirtualSideboardCard(string cardId)
+    {
+#if ENGINE_SOURCE
+        return cardId != null
+            && IsAdmittedWildCard(SabberStoneCore.Actions.DeckbuildingRules.Zilliax)
+            && SabberStoneCore.Actions.DeckbuildingRules.IsZilliaxModule(cardId);
+#else
+        return false;
+#endif
+    }
+
     // A card the client treats as a sideboard owner that SoloStone does not model:
     // ValidateNativeSave refuses it in a main deck, so deck-code import drops it before saving.
     internal static bool IsUnsupportedSideboardOwner(string id)

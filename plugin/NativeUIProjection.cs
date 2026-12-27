@@ -206,9 +206,15 @@ internal static class NativeUIProjection
     internal static bool ForcesTestPlayability(bool active, string cardId) =>
         active && cardId != null && (testStandardIds.Value.Contains(cardId) || LocalDecks.IsLegalDeckbuildingCard(cardId));
 
-    // Legacy and admitted Wild expansions need no server launch event. Ownership and format rules still apply.
+    // Legacy and admitted Wild expansions (plus virtual sideboard modules of admitted Wild owners, e.g. Zilliax)
+    // need no server launch event. Ownership and format rules still apply.
     internal static bool ForcesWildPlayability(bool active, string cardId) =>
-        active && LocalDecks.IsWildCollectionCard(cardId);
+        active && (LocalDecks.IsWildCollectionCard(cardId) || LocalDecks.IsAdmittedWildVirtualSideboardCard(cardId));
+
+    // Native DeckRule_IsInFormat validates sideboard slots (including ZilliaxSideboardDeck's non-collectible modules)
+    // through GameUtils.IsCardValidForFormat(FT_WILD, def). Keep LocalDecks.IsLegalWildCard collectible-only for main decks.
+    internal static bool NativeCardValidForWild(string cardId) =>
+        LocalDecks.IsLegalWildCard(cardId) || LocalDecks.IsAdmittedWildVirtualSideboardCard(cardId);
 
     // A deck's hero card goes through the same event check when its deck box is opened or picked. The client ties
     // Illidan (HERO_10) to the "bt_gameplay" event, which is never active offline, so Demon Hunter decks showed
