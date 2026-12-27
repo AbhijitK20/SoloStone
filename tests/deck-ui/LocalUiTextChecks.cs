@@ -24,6 +24,7 @@ internal static class LocalUiTextChecks
         check(englishHelp.Contains("Requires Hearthstone. Blizzard IP & contributors: see Credits."),
             "English Help states client requirement and points to Credits");
         CheckHelpControls(check);
+        CheckReportText(check, english);
         CheckCreditsControls(check, english, Read(prefix + "zhCN.json"));
         var files = assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
         check(files.Contains(prefix + "zhCN.json"), "Chinese translations are embedded");
@@ -45,12 +46,34 @@ internal static class LocalUiTextChecks
         LocalUiText.LocaleProvider = () => locale;
         try
         {
-            check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "反馈问题",
+            check(LocalUiText.Get("menu.change-profile", "") == "切换存档" && LocalUiText.Get("menu.report-issue", "") == "报告问题",
                 "Chinese game menu entries");
-            check(LocalUiText.Get("report.include", "").EndsWith("开") && LocalUiText.Get("report.exclude", "").EndsWith("关"),
-                "report save opt-in is explicit");
-            check(LocalUiText.Format("report.summary", "", 2, "4 KB", LocalUiText.Get("report.excluded", ""), 3)
-                == "压缩包内有 2 个文件，共 4 KB。\n未附带存档。\n已替换 3 处个人信息。\n未上传任何内容。", "report preview and privacy notice");
+            check(LocalUiText.Get("report.title", "") == "报告问题" && LocalUiText.Get("report.export", "") == "导出日志"
+                && NativeReportText.BusyHeader == "正在导出日志" && NativeReportText.BusyBody.Contains("Discord")
+                && NativeReportText.ReadyHeader == "报告已就绪",
+                "Chinese report dialog header and button");
+            check(NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("资源管理器")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("剪贴板")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("文件选择器")
+                && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("文件位置：")
+                && NativeReportText.ExportedReady("/tmp/r.zip", true, false, true).Contains("访达")
+                && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("文件管理器")
+                && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("未能自动复制"),
+                "Chinese report ready popup matches platform and copy state");
+            foreach (bool isMacOs in new[] { false, true })
+            foreach (bool isWine in new[] { false, true })
+            foreach (bool copied in new[] { true, false })
+            {
+                if (isMacOs && isWine) continue;
+                string zhReady = NativeReportText.ExportedReady(new string('a', 160), isMacOs, isWine, copied);
+                string[] zhLines = zhReady.Split('\n');
+                check(zhReady.Length <= 720 && zhLines.Length <= 14 && zhLines.All(line => line.Length <= 120),
+                    $"Chinese ExportedReady fits popup budget ({isMacOs},{isWine},{copied})");
+            }
+            check(NativeReportText.Body(false, false).Contains("资源管理器") && NativeReportText.Body(true, false).Contains("访达")
+                && NativeReportText.Body(false, true).Contains("在文件管理器中显示") && NativeReportText.Body(false, true).Contains("路径")
+                && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
+                "Chinese report bodies match platform and preserve invite");
             check(LocalUiText.Get("save.choose", "") == "选择存档" && LocalUiText.Get("save.create", "") == "创建存档", "Chinese save headers");
             check(LocalUiText.Get("save.cosmetics", "") == "解锁全部外观" && LocalUiText.Get("save.cards", "") == "解锁当前环境全部卡牌"
                 && LocalUiText.Get("save.hint", "").Contains("无法更改"), "Chinese sandbox options and lock warning");
@@ -87,7 +110,8 @@ internal static class LocalUiTextChecks
             check(LocalUiText.Get("options.tracker.enable-all", "") == "全部开启" && LocalUiText.Get("options.tracker.disable-all", "") == "全部关闭",
                 "Chinese tracker master switch");
             string help = LocalUiText.Format("help.body", "", "invite");
-            check(LocalUiText.Get("help.discord", "") == "加入 Discord" && help.Contains("Discord：invite\n\n")
+            check(LocalUiText.Get("credits.button", "") == "致谢" && NativeReportText.BarTooltip.Contains("Discord")
+                && help.Contains("Discord：invite\n\n")
                 && help.StartsWith("SoloStone 是由社区推动的免费项目（github.com/KeyStarr/SoloStone）")
                 && help.Contains("应要求退款。\n\n<b>构筑对战</b>") && help.Contains("暴雪知识产权声明与贡献者见「致谢」"),
                 "Chinese Help starts with the refund notice, points to Credits for Blizzard IP, and preserves the supplied invite");
@@ -99,8 +123,12 @@ internal static class LocalUiTextChecks
                 check(LocalUiText.Get("options.tracker", "") == "Tracker Options" && LocalUiText.Format("options.difficulty", "", SaveMenuText.Level("hard")) == "NPC Difficulty: Hard"
                     && help.Contains("Discord: invite") && help.StartsWith("SoloStone is a free, community-driven project (github.com/KeyStarr/SoloStone).")
                     && help.Contains("should ask for a refund.\n\n<b>Constructed</b>"), "English options and Help fallback");
-                check(LocalUiText.Get("menu.change-profile", "") == "Change Profile" && LocalUiText.Get("menu.report-issue", "") == "Report Issue",
+                check(LocalUiText.Get("menu.change-profile", "") == "Change Profile" && LocalUiText.Get("menu.report-issue", "") == "Report Bug",
                     "English game menu fallback");
+                check(NativeReportText.Body(false, false).Contains("Explorer") && NativeReportText.Body(true, false).Contains("Finder")
+                    && NativeReportText.Body(false, true).Contains("Show the zip in your file manager") && NativeReportText.Body(false, true).Contains("path")
+                    && NativeReportText.Body(false, false).Contains(NativeHelpText.DiscordInvite),
+                    "English report bodies match platform and preserve invite");
                 check(LocalUiText.Get("save.cosmetics", "") == "All cosmetics" && SaveMenuText.Level("medium") == "Medium"
                     && SaveMenuText.Estimate("2.6", "31") == "one meta deck ~2.6 h · half collection ~31 h", "English fallback");
                 check(NativeSaveDeleteText.Body("My Save", created, true, false, "Gold 1", 1234, false, 1) ==
@@ -111,26 +139,186 @@ internal static class LocalUiTextChecks
         finally { LocalUiText.LocaleProvider = null; }
     }
 
+    private static void CheckReportText(Action<bool, string> check, Dictionary<string, string> english)
+    {
+        foreach (var (key, fallback, args) in new[] {
+            ("report.body.windows", NativeReportText.BodyWindowsFormat, new[] { NativeHelpText.DiscordInvite }),
+            ("report.body.macos", NativeReportText.BodyMacFormat, new[] { NativeHelpText.DiscordInvite }),
+            ("report.body.fallback", NativeReportText.BodyFallbackFormat, new[] { NativeHelpText.DiscordInvite })
+        })
+        {
+            string formatted = string.Format(english[key], args);
+            string[] lines = formatted.Split('\n');
+            check(english[key] == fallback, key + " matches native fallback");
+            check(formatted.Length <= 720 && lines.Length <= 14 && lines.All(line => line.Length <= 120),
+                key + " fits the 1280x720 popup budget");
+            check(formatted.Contains(NativeHelpText.DiscordInvite) && formatted.Contains("#bug-reports"),
+                key + " includes invite and #bug-reports");
+        }
+        check(english["menu.report-issue"] == "Report Bug" && english["report.title"] == "REPORT A BUG"
+            && english["report.busy.title"] == "EXPORTING LOGS" && NativeReportText.BusyHeader == "EXPORTING LOGS"
+            && english["report.busy.body"] == NativeReportText.BusyBody
+            && english["report.ready.title"] == "REPORT READY" && NativeReportText.ReadyHeader == "REPORT READY"
+            && english["report.export"] == "EXPORT LOGS", "English report labels match");
+        string[] busyLines = NativeReportText.BusyBody.Split('\n');
+        check(NativeReportText.BusyBody.Length <= 720 && busyLines.Length <= 14 && busyLines.All(line => line.Length <= 120),
+            "report.busy.body fits the 1280x720 popup budget");
+        check(NativeReportText.BugReportsAppUrl.StartsWith("discord://discord.com/channels/", StringComparison.Ordinal)
+            && NativeReportText.BugReportsWebUrl.StartsWith("https://discord.com/channels/", StringComparison.Ordinal)
+            && NativeReportText.DiscordEnabled, "report Discord URLs point to #bug-reports channel");
+        check(NativeReportText.IsPopupId(NativeReportText.PopupId) && NativeReportText.IsPopupId(NativeReportText.BusyPopupId)
+            && NativeReportText.IsPopupId(NativeReportText.ResultPopupId)
+            && !NativeReportText.IsPopupId(NativeHelpText.PopupId), "report popup ids");
+        check(NativeReportText.DialogButtonId(NativeReportText.PopupId, "confirm") == NativeReportText.ExportId
+            && NativeReportText.DialogButtonId(NativeReportText.PopupId, "cancel") == NativeReportText.CloseId
+            && NativeReportText.DialogButtonId(NativeReportText.PopupId, "okay") == null
+            && NativeReportText.DialogButtonId(NativeReportText.BusyPopupId, "confirm") == null
+            && NativeReportText.DialogButtonId(NativeReportText.BusyPopupId, "cancel") == null
+            && NativeReportText.DialogButtonId(NativeReportText.BusyPopupId, "okay") == null
+            && NativeReportText.DialogButtonId(NativeReportText.ResultPopupId, "okay") == NativeReportText.ResultOkId
+            && NativeReportText.DialogButtonId(NativeReportText.ResultPopupId, "cancel") == NativeReportText.ResultOkId
+            && NativeReportText.DialogButtonId(NativeHelpText.PopupId, "confirm") == null, "report dialog button id mapping");
+        check(NativeReportText.IsDialogButtonId(NativeReportText.ExportId) && NativeReportText.IsDialogButtonId(NativeReportText.CloseId)
+            && NativeReportText.IsDialogButtonId(NativeReportText.ResultOkId) && !NativeReportText.IsDialogButtonId(NativeReportText.MenuId),
+            "report dialog button ids");
+        check(NativeReportText.IsControl(NativeReportText.MenuId) && NativeReportText.IsControl(NativeReportText.BarButtonId)
+            && NativeReportText.IsControl(NativeReportText.HomeButtonId) && NativeReportText.IsControl(NativeReportText.ExportId)
+            && NativeReportText.IsControl(NativeReportText.CloseId) && NativeReportText.IsControl(NativeReportText.ResultOkId)
+            && !NativeReportText.IsControl("report.include-save") && !NativeReportText.IsControl("report.save"),
+            "report control ids updated to 2-step flow");
+        check(NativeReportText.BarTooltip.Contains("Discord"), "English bar bug button tooltip mentions Discord");
+        CheckBugButtonIcon(check);
+        check(!NativeReportText.DryRun(0) && NativeReportText.DryRun(1), "DryRun lane gating");
+        NativeReportText.TestRelease(() => check(NativeReportText.DryRun(0), "DryRun active inside TestRelease"));
+        check(!NativeReportText.DryRun(0), "DryRun cleared after TestRelease");
+        check(NativeReportText.WrapPath(new string('a', 100)).Split('\n').Select(s => s.Length).SequenceEqual(new[] { 48, 48, 4 }),
+            "WrapPath wraps at 48 chars");
+        const string sampleWinPath = @"D:\Games\Installed\SoloStone\AppData\reports\bug-reports\SoloStone-report-SR-20261227-201806-nomatch-56fb.zip";
+        string wrappedSample = NativeReportText.WrapPath(sampleWinPath);
+        string[] sampleLines = wrappedSample.Split('\n');
+        check(sampleLines.All(line => line.Length <= 48)
+            && string.Concat(sampleLines) == sampleWinPath
+            && sampleLines.Take(sampleLines.Length - 1).All(line => line.EndsWith("\\") || line.EndsWith("/") || line.EndsWith("-"))
+            && !wrappedSample.Contains("report\ns"),
+            "WrapPath breaks cleanly after path separators or dashes");
+        string deepUnixPath = string.Concat(Enumerable.Repeat("/" + new string('d', 25), 11)) + "/report.zip";
+        string deepReady = NativeReportText.ExportedReady(deepUnixPath, false, true, true);
+        string[] deepLines = deepReady.Split('\n');
+        check(deepLines.Length <= 14 && deepLines.All(line => line.Length <= 120) && string.Concat(NativeReportText.WrapPath(deepUnixPath).Split('\n')) == deepUnixPath,
+            "WrapPath falls back to fixed width on deeply nested paths to stay within 14 lines");
+        check(NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Explorer")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Tried to open")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("already copied to clipboard")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("file picker")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("Saved at:")
+            && NativeReportText.ExportedReady("C:\\r.zip", false, false, true).Contains("C:\\r.zip")
+            && NativeReportText.ExportedReady("/tmp/r.zip", true, false, true).Contains("Finder")
+            && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("your file manager")
+            && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("could not copy")
+            && NativeReportText.ExportedReady("/home/deck/r.zip", false, true, false).Contains("#bug-reports"),
+            "ExportedReady matches platform and clipboard copy state");
+        foreach (bool isMacOs in new[] { false, true })
+        foreach (bool isWine in new[] { false, true })
+        foreach (bool copied in new[] { true, false })
+        {
+            if (isMacOs && isWine) continue;
+            string readyLong = NativeReportText.ExportedReady(new string('a', 160), isMacOs, isWine, copied);
+            string[] readyLines = readyLong.Split('\n');
+            check(readyLong.Length <= 720 && readyLines.Length <= 14 && readyLines.All(line => line.Length <= 120),
+                $"ExportedReady fits the 1280x720 popup budget ({isMacOs},{isWine},{copied})");
+        }
+        check(NativeReportText.ExportedFallback("C:\\r.zip", true).Contains("copied")
+            && NativeReportText.ExportedFallback("C:\\r.zip", false).Contains("could not copy"),
+            "ExportedFallback distinguishes clipboard copy success vs failure");
+        check(NativeReportText.EscapeArg("a\\b\"c") == "a\\\\b\\\"c", "EscapeArg escapes backslash and quote");
+        check(NativeReportText.UnixDirectory("/home/deck/bug reports/a.zip") == "/home/deck/bug reports"
+            && NativeReportText.UnixDirectory("/a.zip") == "/"
+            && NativeReportText.UnixDirectory("relative/a.zip") == null
+            && NativeReportText.UnixDirectory("") == null, "UnixDirectory handles nested, root, and invalid paths");
+        check(NativeReportText.FileUri("/home/deck/my #1? 50%/r.zip") == "file:///home/deck/my%20%231%3F%2050%25/r.zip"
+            && NativeReportText.FileUri("C:\\a.zip") == null
+            && NativeReportText.FileUri(null) == null, "FileUri percent-encodes segments and rejects non-Unix paths");
+        check(NativeReportText.WinePathToUnix(@"Z:\home\deck\r.zip", "/real/path.zip") == "/real/path.zip"
+            && NativeReportText.WinePathToUnix(@"Z:\home\deck\r.zip", null) == "/home/deck/r.zip"
+            && NativeReportText.WinePathToUnix(@"\??\Z:\home\deck\r.zip", "") == "/home/deck/r.zip"
+            && NativeReportText.WinePathToUnix(@"D:\SoloStone\r.zip", @"D:\SoloStone\r.zip") == null,
+            "WinePathToUnix converts valid Wine Unix/Z: paths and rejects unusable Windows paths");
+        string id = NativeReportText.ReportId(new DateTime(2026, 12, 26, 19, 0, 0, DateTimeKind.Utc), "abc-123");
+        check(Regex.IsMatch(id, @"^SR-20261226-190000-abc123-[a-f0-9]{4}$"), "ReportId format: " + id);
+    }
+
     private static void CheckHelpControls(Action<bool, string> check)
     {
-        check(NativeHelpText.IsDialogButtonId("help.discord") && NativeHelpText.IsDialogButtonId("help.close")
+        check(NativeHelpText.IsDialogButtonId("help.credits") && NativeHelpText.IsDialogButtonId("help.close")
+            && NativeHelpText.DialogButtonId(NativeHelpText.PopupId, "confirm") == NativeHelpText.CreditsId
+            && NativeHelpText.DialogButtonId(NativeHelpText.PopupId, "cancel") == NativeHelpText.CloseId
             && !NativeHelpText.IsDialogButtonId("home.help") && !NativeHelpText.IsDialogButtonId("help.close#2"),
             "only Help's exact dialog button ids receive the context exemption");
 
         var snapshot = new UiSnapshot();
-        snapshot.Elements.Add(new UiElement { Id = "help.discord", Type = "Button", Label = NativeHelpText.DiscordLabel, Context = NativeHelpText.Body });
+        snapshot.Elements.Add(new UiElement { Id = "help.credits", Type = "Button", Label = NativeHelpText.CreditsLabel, Context = NativeHelpText.Body });
         snapshot.Elements.Add(new UiElement { Id = "help.close", Type = "Button", Label = NativeHelpText.CloseLabel, Context = NativeHelpText.Body });
         snapshot.Elements.Add(new UiElement { Id = "dialog.confirm", Type = "Button", Label = "OK", Context = NativeHelpText.Body });
         UiRules.Finish(snapshot);
-        check(snapshot.Find("help.discord").Denied == null && snapshot.Find("help.close").Denied == null,
+        check(snapshot.Find("help.credits").Denied == null && snapshot.Find("help.close").Denied == null,
             "TestControl allows both Help buttons with the anti-scam body as context");
         check(snapshot.Find("dialog.confirm").Denied == "denylist:money", "other dialogs still check their context");
 
-        snapshot.Find("help.discord").Label = "Payment";
+        snapshot.Find("help.credits").Label = "Payment";
         snapshot.Find("help.close").Type = "CheckoutButton";
         UiRules.Finish(snapshot);
-        check(snapshot.Find("help.discord").Denied == "denylist:payment" && snapshot.Find("help.close").Denied == "denylist:checkout",
+        check(snapshot.Find("help.credits").Denied == "denylist:payment" && snapshot.Find("help.close").Denied == "denylist:checkout",
             "Help buttons still check their label and type");
+    }
+
+    private static void CheckBugButtonIcon(Action<bool, string> check)
+    {
+        bool threwNull = false, threwSize = false;
+        try { BugButtonIcon.Compose(null); } catch (ArgumentException) { threwNull = true; }
+        try { BugButtonIcon.Compose(new byte[16]); } catch (ArgumentException) { threwSize = true; }
+        check(threwNull && threwSize, "BugButtonIcon rejects null and wrong-size buffers");
+
+        var buffer = new byte[BugButtonIcon.PixelsWide * BugButtonIcon.PixelsHigh * 4];
+        for (int i = 0; i < buffer.Length; i += 4)
+        {
+            buffer[i] = 100;
+            buffer[i + 1] = 120;
+            buffer[i + 2] = 140;
+            buffer[i + 3] = (byte)(i % 256);
+        }
+        var before = (byte[])buffer.Clone();
+        BugButtonIcon.Compose(buffer);
+
+        int greenPixels = 0, darkPixels = 0, outerChanged = 0, alphaChanged = 0, asymPixels = 0;
+        for (int y = 0; y < BugButtonIcon.PixelsHigh; y++)
+        {
+            float py = (y + 0.5f) / BugButtonIcon.Scale;
+            for (int x = 0; x < BugButtonIcon.PixelsWide; x++)
+            {
+                int at = (y * BugButtonIcon.PixelsWide + x) * 4;
+                if (buffer[at + 3] != before[at + 3]) alphaChanged++;
+                float px = (x + 0.5f) / BugButtonIcon.Scale;
+                float dx = px - BugButtonIcon.GearX, dy = py - BugButtonIcon.GearY;
+                float far = MathF.Sqrt(dx * dx + dy * dy);
+                if (far > BugButtonIcon.GearRadius + 1f
+                    && (buffer[at] != before[at] || buffer[at + 1] != before[at + 1] || buffer[at + 2] != before[at + 2]))
+                    outerChanged++;
+                if (far < 15f)
+                {
+                    if (buffer[at + 1] > 150 && buffer[at + 1] > buffer[at] + 25 && buffer[at + 1] > buffer[at + 2] + 40) greenPixels++;
+                    else if (buffer[at] < 45 && buffer[at + 1] < 45 && buffer[at + 2] < 45) darkPixels++;
+                }
+                int mirrorX = (int)MathF.Round(2f * BugButtonIcon.GearX * BugButtonIcon.Scale - 1f - x);
+                if (mirrorX >= 0 && mirrorX < BugButtonIcon.PixelsWide && far < 15f)
+                {
+                    int mAt = (y * BugButtonIcon.PixelsWide + mirrorX) * 4;
+                    if (Math.Abs(buffer[at] - buffer[mAt]) > 1 || Math.Abs(buffer[at + 1] - buffer[mAt + 1]) > 1)
+                        asymPixels++;
+                }
+            }
+        }
+        check(alphaChanged == 0 && outerChanged == 0 && greenPixels > 400 && darkPixels > 200 && asymPixels == 0,
+            $"BugButtonIcon draws symmetric emerald beetle inside hole without touching outer frame or alpha (green={greenPixels}, dark={darkPixels}, outer={outerChanged}, alpha={alphaChanged}, asym={asymPixels})");
     }
 
     private static void CheckCreditsControls(Action<bool, string> check, Dictionary<string, string> english, Dictionary<string, string> chinese)
@@ -201,9 +389,34 @@ internal static class LocalUiTextChecks
         }
         check(NativeCreditsText.PageHeader(0, "致谢") == "致谢 (1/7)", "Credits header supports localized role title");
         var hubSnap = new UiSnapshot();
-        hubSnap.Elements.Add(new UiElement { Id = NativeCreditsText.HomeId, Type = "UIBButton", Label = NativeCreditsText.ButtonLabel });
+        hubSnap.Elements.Add(new UiElement { Id = NativeReportText.HomeButtonId, Type = "UIBButton", Label = NativeReportText.MenuLabel });
         UiRules.Finish(hubSnap);
-        check(hubSnap.Elements.All(e => e.Denied == null), "TestControl allows Credits HUB button");
+        check(hubSnap.Elements.All(e => e.Denied == null), "TestControl allows Phone Report Bug HUB button");
+
+        var barUnverified = new UiSnapshot();
+        barUnverified.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = NativeReportText.MenuLabel });
+        UiRules.Finish(barUnverified);
+        check(barUnverified.Find(NativeReportText.BarButtonId).Denied == "denylist:bnet",
+            "TestControl denies unverified bar.report-bug handle");
+
+        var prevAllowed = UiRules.GameMenuControlAllowed;
+        try
+        {
+            object gearHandle = new object(), bugHandle = new object();
+            UiRules.GameMenuControlAllowed = element =>
+                (element.Id == UiRules.GameMenuId && ReferenceEquals(element.Handle, gearHandle))
+                || (element.Id == NativeReportText.BarButtonId && ReferenceEquals(element.Handle, bugHandle));
+            var barSnap = new UiSnapshot();
+            barSnap.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = NativeReportText.MenuLabel, Handle = bugHandle });
+            barSnap.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = "Payment", Handle = bugHandle });
+            barSnap.Elements.Add(new UiElement { Id = NativeReportText.BarButtonId, Type = "BnetBarMenuButton", Label = NativeReportText.MenuLabel, Handle = gearHandle });
+            UiRules.Finish(barSnap);
+            check(barSnap.Elements[0].Denied == null
+                && barSnap.Elements[1].Denied == "denylist:payment"
+                && barSnap.Elements[2].Denied == "denylist:bnet",
+                "TestControl requires exact handle-to-id match and still checks label for bar.report-bug");
+        }
+        finally { UiRules.GameMenuControlAllowed = prevAllowed; }
 
         foreach (string badId in new[] { "LOCAL_SOLOSTONE_CREDITS_", "LOCAL_SOLOSTONE_CREDITS_7", "LOCAL_SOLOSTONE_CREDITS_-1",
             "LOCAL_SOLOSTONE_CREDITS_00", "LOCAL_SOLOSTONE_CREDITS_foo", NativeHelpText.PopupId, null })
@@ -236,6 +449,23 @@ internal static class LocalUiTextChecks
         int token = flow.BeginSession();
         check(!flow.Pending, "new Credits session starts non-pending");
 
+        // TryBeginOpen from About uses the same generation-guarded 50 ms handoff.
+        check(flow.TryBeginOpen(100f, out int openToken) && flow.Pending, "TryBeginOpen marks session pending");
+        check(flow.CanOpenScheduled(openToken, hubSettled: true, now: 100.05f) && !flow.Pending,
+            "TryBeginOpen opens page 0 when HUB is settled");
+        check(flow.TryBeginOpen(101f, out int openCancelled) && flow.Pending, "TryBeginOpen queued before cancel");
+        flow.Cancel();
+        check(!flow.Pending && !flow.CanOpenScheduled(openCancelled, hubSettled: true, now: 101.05f),
+            "Cancel invalidates TryBeginOpen callback");
+        check(flow.TryBeginOpen(102f, out int openTimeout), "TryBeginOpen queued before timeout");
+        flow.Tick(atHome: true, now: 103.2f);
+        check(!flow.Pending && !flow.CanOpenScheduled(openTimeout, hubSettled: true, now: 103.25f),
+            "timeout invalidates TryBeginOpen callback");
+        check(flow.TryBeginOpen(104f, out int openLeftHub), "TryBeginOpen queued before leaving HUB");
+        flow.Tick(atHome: false, now: 104.05f);
+        check(!flow.Pending && !flow.CanOpenScheduled(openLeftHub, hubSettled: true, now: 104.1f),
+            "leaving HUB invalidates TryBeginOpen callback");
+        token = flow.BeginSession();
         // Normal step-through 0 -> 6, then final page refuses advance.
         for (int page = 0; page < NativeCreditsText.PageCount - 1; page++)
         {
