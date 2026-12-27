@@ -708,7 +708,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         {
             if (c.SecretZone.IsFull) return;
             var secrets = c.DeckZone.OfType<Spell>()
-                .Where(x => x.Card.IsSecret && !c.SecretZone.Any(z => z.Card.Id == x.Card.Id))
+                .Where(x => x.Card.IsSecret && !c.SecretZone.Any(z => z.Card.IsSameCardAs(x.Card)))
                 .ToArray();
             if (secrets.Length == 0) return;
             var picked = secrets.Length == 1 ? secrets[0] : secrets[g.Random.Next(secrets.Length)];
@@ -809,7 +809,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         {
             if (!HealingRules.RestoredHealthThisTurn(c)) return Array.Empty<Card>();
             var spells = c.DeckZone.Where(p => p is Spell)
-                .GroupBy(p => p.Card.Id)
+                .GroupBy(p => p.Card.Identity)
                 .Select(grp => grp.First().Card)
                 .ToList();
             return BarrensShared.PickDistinct(g, spells, 3);
@@ -820,7 +820,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             var chosen = stack.Playables.FirstOrDefault();
             stack.Playables.Clear();
             if (chosen == null) return;
-            var inDeck = c.DeckZone.FirstOrDefault(p => p.Card.Id == chosen.Card.Id);
+            var inDeck = c.DeckZone.FirstOrDefault(p => p.Card.IsSameCardAs(chosen.Card));
             if (inDeck != null)
                 Generic.Draw(c, inDeck);
         }

@@ -252,6 +252,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
                 {
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
+                        // untouchable-ok: checks the enchantment's own dormant minion target
                         if (s is Enchantment e && e.Target is Minion m && m.IsDormant)
                             BarrensShared.AddCardToHand(c, m, BarrensShared.RandomDreamCard(g));
                     })

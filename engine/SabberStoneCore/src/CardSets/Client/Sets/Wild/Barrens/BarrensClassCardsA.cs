@@ -419,7 +419,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         private static Card[] DiscoverBeastFromDeck(Game g, Controller c, IEntity s, TaskStack stack)
         {
             var beasts = c.DeckZone.Where(p => p.Card.Type == CardType.MINION && p.Card.IsRace(Race.BEAST))
-                .GroupBy(p => p.Card.Id)
+                .GroupBy(p => p.Card.Identity)
                 .Select(grp => grp.First().Card)
                 .ToList();
             return BarrensShared.PickDistinct(g, beasts, 3);
@@ -430,12 +430,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
             var chosen = stack.Playables.FirstOrDefault();
             stack.Playables.Clear();
             if (chosen == null) return;
-            string id = chosen.Card.Id;
-            var inDeck = c.DeckZone.FirstOrDefault(p => p.Card.Id == id);
+            var inDeck = c.DeckZone.FirstOrDefault(p => p.Card.IsSameCardAs(chosen.Card));
             if (inDeck != null)
                 Generic.Draw(c, inDeck);
             BarrensShared.GiveAll(g, s,
-                c.HandZone.Concat(c.DeckZone).Concat(c.BoardZone.Interactable).Where(p => p.Card.Id == id),
+                c.HandZone.Concat(c.DeckZone).Concat(c.BoardZone.Interactable).Where(p => p.Card.IsSameCardAs(chosen.Card)),
                 "BAR_037e");
         }
 

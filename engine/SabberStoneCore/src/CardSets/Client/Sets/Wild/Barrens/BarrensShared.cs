@@ -255,7 +255,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Barrens
         {
             if (secretCard == null || !secretCard.IsSecret) return;
             if (controller.SecretZone.IsFull) return;
-            if (controller.SecretZone.Any(s => s.Card.Id == secretCard.Id)) return;
+            if (controller.SecretZone.Any(s => s.Card.IsSameCardAs(secretCard))) return;
             var secret = (Spell)Entity.FromCard(controller, secretCard, new EntityData
             {
                 [GameTag.CREATOR] = source?.Id ?? 0,
