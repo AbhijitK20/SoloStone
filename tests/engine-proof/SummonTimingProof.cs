@@ -255,16 +255,21 @@ internal static class SummonTimingProof
     private enum Mode { Direct, Deathrattle, Reborn, MassDeath }
 
     // Trigger blocks of the reacting source in the one cleanup that ran the summons, then after a second cleanup.
-    private static (int Same, int Later, IEntity Source) Measure(Card card, int seat, bool enemy, string candidate, Mode mode)
+    private static (int Same, int Later, IEntity Source) Measure(Card card, int seat, bool enemy, string candidate, Mode mode, int directCount = 1)
     {
         var g = Fixture();
         var owner = seat == 1 ? g.Player1 : g.Player2;
         var summoner = enemy ? owner.Opponent : owner;
-        var source = Install(g, owner, card);
-        if (source == null) return (-1, -1, null);
-        g.DeathProcessingAndAuraUpdate();
-        int from = g.PowerHistory.Full.Count;
-        if (mode == Mode.Direct) Summon(summoner, candidate);
+        IEntity source;
+        int from;
+        if (mode == Mode.Direct)
+        {
+            source = Install(g, owner, card);
+            if (source == null) return (-1, -1, null);
+            g.DeathProcessingAndAuraUpdate();
+            from = g.PowerHistory.Full.Count;
+            for (int i = 0; i < directCount; i++) Summon(summoner, candidate);
+        }
         else
         {
             var carriers = new List<Minion>();
@@ -280,6 +285,9 @@ internal static class SummonTimingProof
             foreach (var carrier in carriers.Take(mode == Mode.MassDeath ? 2 : 1))
                 if (mode == Mode.Reborn) carrier[GameTag.REBORN] = 1;
                 else new AddEnchantmentTask("CS2_038e", EntityType.TARGET).Process(g, summoner, carrier, carrier);
+            source = Install(g, owner, card);
+            if (source == null) return (-1, -1, null);
+            g.DeathProcessingAndAuraUpdate();
             if (source is Spell q && q.Card.IsQuest) q.QuestProgress = 0;
             from = g.PowerHistory.Full.Count;
             foreach (var carrier in carriers) carrier.ToBeDestroyed = true;
@@ -310,8 +318,9 @@ internal static class SummonTimingProof
                     if (direct > 0) { match = candidate; perSummon = direct; break; }
                 }
                 if (match == null) { skipped++; Console.WriteLine($"SUMMON-SWEEP {label} SKIP no candidate triggers it"); continue; }
-                var modes = new[] { (Mode.Deathrattle, 1), (Mode.Reborn, 1), (Mode.MassDeath, 2) };
-                var results = modes.Select(m => (m.Item1, Expected: perSummon * m.Item2, Got: Measure(card, seat, enemy, match, m.Item1))).ToArray();
+                var (doubleDirect, _, _) = Measure(card, seat, enemy, match, Mode.Direct, directCount: 2);
+                var modes = new[] { (Mode.Deathrattle, perSummon), (Mode.Reborn, perSummon), (Mode.MassDeath, doubleDirect) };
+                var results = modes.Select(m => (m.Item1, Expected: m.Item2, Got: Measure(card, seat, enemy, match, m.Item1))).ToArray();
                 var bad = results.Where(r => r.Got.Same != r.Expected || r.Got.Later != r.Expected).ToArray();
                 string detail = string.Join(" ", results.Select(r => $"{r.Item1}={r.Got.Same}/{r.Got.Later}of{r.Expected}"));
                 if (bad.Length == 0) { pass++; Console.WriteLine($"SUMMON-SWEEP {label} via {match} PASS {detail}"); }

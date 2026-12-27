@@ -103,6 +103,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Festival
                 {
                     TriggerSource = TriggerSource.FRIENDLY,
                     Condition = new SelfCondition(p => p is Minion m && m.IsRace(Race.BEAST)),
+                    RemoveAfterTriggered = true,
                     SingleTask = new CustomTask((g, c, s, t, k) =>
                     {
                         if (s is not Enchantment e || t is not Minion beast) return;
