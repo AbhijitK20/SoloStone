@@ -452,12 +452,18 @@ internal sealed class LocalCollectionUI
         if (!ValidDraftName()) errors.Add("Name must be 1-32 visible characters");
 
         EngineCard hero = SabberStoneCore.Model.Cards.FromId(draftHero);
+        var touristClass = SabberStoneCore.Enums.CardClass.INVALID;
+        if (hero != null)
+        {
+            try { touristClass = LocalDecks.TouristClass(draftCards.Select(SabberStoneCore.Model.Cards.FromId), hero.Class); }
+            catch (InvalidOperationException error) { errors.Add(error.Message); }
+        }
         foreach (var group in draftCards.GroupBy(id => id).OrderBy(group => group.Key, StringComparer.Ordinal))
         {
             EngineCard card = LocalDecks.CustomCards.SingleOrDefault(candidate => candidate.Id == group.Key);
             if (card == null) continue;
             int count = group.Count();
-            if (hero == null || !LocalDecks.IsAllowedInDeck(card, hero.Class))
+            if (hero == null || !LocalDecks.IsAllowedInDeck(card, hero.Class, touristClass))
                 errors.Add("Wrong class: " + CardName(card) + " (" + card.Id + ")");
             int owned = Owned(card.Id);
             if (count > owned) errors.Add("Not owned: " + CardName(card) + " " + count + "/" + owned);
@@ -466,7 +472,7 @@ internal sealed class LocalCollectionUI
         }
         if (hero != null)
         {
-            try { LocalDecks.ValidateRunes(draftCards.Select(SabberStoneCore.Model.Cards.FromId), hero.Class); }
+            try { LocalDecks.ValidateRunes(draftCards.Select(SabberStoneCore.Model.Cards.FromId), hero.Class, touristClass); }
             catch (InvalidOperationException error) { errors.Add(error.Message); }
         }
         return errors;

@@ -266,6 +266,8 @@ UNG_079|SelfAttack|NoEffect|0|
 UNG_087|SelfDamage|Priced|1|0,0,0,0,0,0,0,0,-3,0,0,0,0,0,0,0,0,0,0,0
 UNG_900|OwnMinion|Partial|0.111|0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0
 UNG_963|OwnSpell|Priced|1|0,0,0,0,0,0,1,0,0,0,0.016,0.047,-0.016,0,0,1,0,0,0,0
+VAC_424|OwnSpell|Priced|1|1,2.094,3.172,2,0.031,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+VAC_503|OwnMinion|Partial|0.111|-1,-2,-1,-2,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0
 WW_043|SelfDamage|Priced|1|0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,2,0,0,0,0
 WW_364t|SelfAttack|NoEffect|0|
 WW_402|OwnSpell|NoEffect|0|

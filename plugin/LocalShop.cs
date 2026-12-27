@@ -703,13 +703,17 @@ public sealed class LocalShop
         var cards = ids?.ToArray() ?? throw new InvalidOperationException("Missing deck cards.");
         if (string.IsNullOrWhiteSpace(name) || name.Length > 32 || name.Any(char.IsControl) || !LocalCoreProgression.Heroes.Contains(hero)
             || cards.Length > (complete ? LocalDecks.DeckSize(cards) : LocalDecks.DraftLimit(cards)) || (complete && cards.Length != LocalDecks.DeckSize(cards))
-            || cards.Any(id => !LocalProfile.KnownLedgerCard(id))
-            // A stored deck may hold copies allowed under an older rarity; play and saving enforce today's limit.
-            || cards.GroupBy(id => id).Any(group => group.Count() > (stored ? LocalEconomy.MaximumPlayset : LocalEconomy.PlayableCap(Cards.FromId(group.Key))))
-            || (!stored && !LocalCardCatalog.WithinCopyLimits(cards))
-            || cards.Any(id => (standardOnly && !IsStandardCard(Cards.FromId(id))) || !LocalDecks.IsAllowedInDeck(Cards.FromId(id), LocalDecks.HeroClass(hero))))
+            || cards.Any(id => !LocalProfile.KnownLedgerCard(id)))
             throw new InvalidOperationException((standardOnly ? "Invalid Standard recipe deck: " : "Invalid local deck: ") + name);
-        LocalDecks.ValidateRunes(cards.Select(Cards.FromId), LocalDecks.HeroClass(hero));
+        var heroClass = LocalDecks.HeroClass(hero);
+        var cardDefs = cards.Select(Cards.FromId).ToArray();
+        var touristClass = LocalDecks.TouristClass(cardDefs, heroClass);
+        if (// A stored deck may hold copies allowed under an older rarity; play and saving enforce today's limit.
+            cards.GroupBy(id => id).Any(group => group.Count() > (stored ? LocalEconomy.MaximumPlayset : LocalEconomy.PlayableCap(Cards.FromId(group.Key))))
+            || (!stored && !LocalCardCatalog.WithinCopyLimits(cards))
+            || cardDefs.Any(card => (standardOnly && !IsStandardCard(card)) || !LocalDecks.IsAllowedInDeck(card, heroClass, touristClass)))
+            throw new InvalidOperationException((standardOnly ? "Invalid Standard recipe deck: " : "Invalid local deck: ") + name);
+        LocalDecks.ValidateRunes(cardDefs, heroClass, touristClass);
         new LocalDeck(name, hero, cards).WithSideboards(sideboards, complete);
     }
     private void Validate() {

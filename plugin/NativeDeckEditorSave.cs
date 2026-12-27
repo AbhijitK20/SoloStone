@@ -449,8 +449,9 @@ internal static partial class NativeUIProbe
         && first.SourceType == second.SourceType && first.UIHeroOverrideCardID == second.UIHeroOverrideCardID
         && first.UIHeroOverridePremium == second.UIHeroOverridePremium && first.Locked == second.Locked
         && (first.GetRuneOrder().SequenceEqual(second.GetRuneOrder())
-            || NativeBaseHero(first) == "HERO_11" && NativeBaseHero(second) == "HERO_11"
-                && NativeDeckRunes.Compatible("HERO_11", first.GetCardsWithCardID(), first.GetRuneOrder()))
+            || (NativeDeckRunes.HasRunes(NativeBaseHero(first), first.GetCardsWithCardID())
+                || NativeDeckRunes.HasRunes(NativeBaseHero(second), second.GetCardsWithCardID()))
+                && NativeDeckRunes.Compatible(NativeBaseHero(first), first.GetCardsWithCardID(), first.GetRuneOrder()))
         && first.CreatedFromShareableDeck == null && second.CreatedFromShareableDeck == null
         && SupportedSideboards(first) && SupportedSideboards(second);
 
