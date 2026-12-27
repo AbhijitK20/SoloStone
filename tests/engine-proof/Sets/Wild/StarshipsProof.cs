@@ -85,7 +85,8 @@ internal static class StarshipsProof
         VerifyGdbSynergyCards();
         VerifyTerranCardsAndJimRaynor();
         VerifyCloneSnapshotAndFairViewPrivacy();
-        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot & fair-view privacy");
+        VerifyAstraRegressions();
+        Console.WriteLine($"PASS wild-starships: all {All38CollectibleIds.Length} SPACE Starship cards, uncapped pieces/launches, Spellburst, GDB_905/GDB_120, clone/snapshot, fair-view & Astra regressions");
     }
 
     private static void VerifyAll38Registered()
@@ -647,16 +648,236 @@ internal static class StarshipsProof
         Check(StarshipRules.LaunchedCount(cloned.Player1) == 1 && StarshipRules.LaunchedCount(loaded.Player1) == 1,
             "post-launch clone/snapshot preserved StarshipLaunchedFact");
 
-        // Fair-view projection for opponent: StarshipLaunchedFact stays valid & public, opponent hand/deck stay masked, stored payloads stay private.
+        // Fair-view projection for opponent: StarshipLaunchedFact stays valid & public, opponent hand/deck stay masked,
+        // and assembled pieces on a board Starship stay known while hidden hand/deck payloads stay masked.
         var projected = g.HistoryFacts.ProjectForFairView(g, g.Player2.PlayerId);
         Check(projected.Query.StarshipLaunches().Count() == 1, "fair-view projection preserves public StarshipLaunchedFact");
         foreach (var stored in PayloadRules.Entries(ship, StarshipRules.PiecePayloadKey))
-            Check(!PayloadRules.SharedWith(stored, g.Player2.PlayerId), "private PayloadRules storage does not leak through SharedWith");
+            Check(PayloadRules.SharedWith(stored, g.Player2.PlayerId), "board Starship assembled pieces stay visible on PLAY");
 #if ENGINE_SOURCE
         var fair = HistoryFairOriginProof.FairGame(FairBotState.Create(g, g.Player2.PlayerId, 1935, DeckStyle.Control));
         Check(fair.Player1.DeckZone.All(card => card is Unknown) && fair.Player1.HandZone.All(card => card is Unknown),
             "opponent fair view keeps P1 deck and hand masked alongside Starship history");
         Check(fair.HistoryFacts.Query.StarshipLaunches().Count() == 1, "fair-view game sees launched Starship fact");
 #endif
+    }
+
+    private static void VerifyAstraRegressions()
+    {
+        // 1. HIGH: Raynor relaunch reconstructs intrinsic stats/effects before summon callbacks (Khadgar + Hellbat + Stormwind Champion).
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 2001);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "SC_403a")); // 2/1 Viking
+            Kill(g, Summon(g, p, "GDB_100")); // 3/4 Taunt Arkonite Defense Crystal -> 5/5 Taunt total
+            var ship = StarshipRules.BuildingStarship(p);
+            Check(ship != null, "relaunch regression: building ship exists");
+            LaunchViaDecision(g, p, ship);
+            Kill(g, ship);
+            p.BaseMana = 10; p.UsedMana = 0;
+
+            Summon(g, p, "DAL_575"); // Khadgar: doubles summoned minions
+            Summon(g, p, "SC_412t"); // Hellbat: other friendly minions have +2 Attack and Rush
+            Summon(g, p, "CS2_222"); // Stormwind Champion: other friendly minions have +1/+1
+            var raynor = Generic.DrawCard(p, Cards.FromId("SC_400"));
+            Check(g.Process(PlayCardTask.Any(p, raynor)), "play Jim Raynor with Khadgar + Hellbat + Stormwind Champion");
+            var relaunched = p.BoardZone.Interactable.Where(StarshipRules.IsStarship).ToArray();
+            Check(relaunched.Length == 2, $"Khadgar must duplicate completed relaunched Starship (expected 2 alive, got {relaunched.Length})");
+            foreach (var r in relaunched)
+            {
+                Check(r.AttackDamage == 8 && r.BaseHealth == 6 && r.Health == 6,
+                    $"relaunched Starship must not double-bake auras (expected 8/6, got {r.AttackDamage}/{r.BaseHealth})");
+                Check(r.HasTaunt && StarshipRules.PieceCount(r) == 2 && r[StarshipRules.IsRelaunchedTag] == 1,
+                    "both relaunched Starships retain Taunt, 2 pieces, and IS_RELAUNCHED_STARSHIP=1");
+            }
+        }
+
+        // 2. HIGH: Soulbound Spire (GDB_112) uses match summon RandomPool (excludes forbidden Colossal minions at cost 7).
+        {
+            var g = NewGame(true, CardClass.DEATHKNIGHT, CardClass.MAGE, seed: 2002);
+            var p = g.Player1;
+            var spire = Summon(g, p, "GDB_112");
+            var pool7 = Cards.RandomPool(g, PoolDestination.Summon, spire, p).MinionsOfCost(7);
+            Check(pool7.Count > 0 && pool7.All(c => c[(GameTag)2247] == 0),
+                "Soulbound Spire cost-7 summon pool must exclude Colossal minions");
+            for (int trial = 0; trial < 5; trial++)
+            {
+                var tg = NewGame(false, CardClass.DEATHKNIGHT, CardClass.MAGE, seed: 2100 + trial);
+                var tp = tg.Player1;
+                var sp = Summon(tg, tp, "GDB_112");
+                sp.AttackDamage = 7;
+                Kill(tg, sp);
+                var summoned = tp.BoardZone.Interactable.FirstOrDefault(m => !StarshipRules.IsStarship(m));
+                Check(summoned != null && summoned.Card.Cost == 7 && summoned.Card[(GameTag)2247] == 0,
+                    $"Soulbound Spire 7-Attack DR summoned valid non-Colossal 7-cost minion (got {summoned?.Card.Id})");
+            }
+        }
+
+        // 3. HIGH: Launch resets BoardEntryTurn via shared readiness initialization (losing Hellbat's Rush aura on launch turn exhausts Starship).
+        {
+            var g = NewGame(true, CardClass.PALADIN, CardClass.MAGE, seed: 2003);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_100")); // Turn 1: launchpad created on Turn 1
+            var pad = StarshipRules.BuildingStarship(p);
+            Check(pad != null, "turn-1 launchpad exists");
+            Check(g.Process(EndTurnTask.Any(p)), "end P1 turn 1");
+            Check(g.Process(EndTurnTask.Any(p.Opponent)), "end P2 turn 1");
+            // Turn 2 (now g.Turn > pad's original creation turn)
+            p.BaseMana = 10; p.UsedMana = 0;
+            var enemy = Summon(g, p.Opponent, "CS2_182");
+            var hellbat = Summon(g, p, "SC_412t"); // Grants Rush to other friendly minions
+            LaunchViaDecision(g, p, pad);
+            Check(pad.BoardEntryTurn == g.Turn, $"launch must update BoardEntryTurn to current turn {g.Turn}, got {pad.BoardEntryTurn}");
+            Check(pad.IsRush && !pad.IsExhausted && pad.CanAttack, "launched Starship with Hellbat Rush aura can attack enemy minion");
+            Kill(g, hellbat);
+            Check(!pad.IsRush && pad.IsExhausted && !pad.CanAttack,
+                "launched Starship losing Hellbat Rush on launch turn must become exhausted and unable to attack");
+            Check(enemy.Zone == p.Opponent.BoardZone, "enemy untouched");
+        }
+
+        // 4. MEDIUM: Exodar's free launch clears accumulated launch discounts (while Raynor relaunch preserves them).
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 2004);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_100"));
+            var scv1 = Generic.DrawCard(p, Cards.FromId("SC_401"));
+            Check(g.Process(PlayCardTask.Any(p, scv1)), "play SCV before Exodar");
+            Check(StarshipRules.LaunchCost(p) == 3, "SCV discounted next launch to 3");
+            p.BaseMana = 10; p.UsedMana = 0;
+            var exodar = Generic.DrawCard(p, Cards.FromId("GDB_120"));
+            Check(g.Process(PlayCardTask.Any(p, exodar)), "play Exodar for free launch");
+            var choice = g.GetPendingDecisions().Single();
+            Check(g.TryAnswer(new DecisionAnswer(choice.Id, choice.ControllerId, new[] { p.Choice.Choices[0] }), out string err), "pick Exodar protocol: " + err);
+            Check(p[StarshipRules.LaunchCostDiscountTag] == 0 && StarshipRules.LaunchCost(p) == 5,
+                $"Exodar free launch must clear accumulated discounts (got cost {StarshipRules.LaunchCost(p)})");
+
+            // Raynor relaunch must NOT clear discounts.
+            p.BaseMana = 10; p.UsedMana = 0;
+            var scv2 = Generic.DrawCard(p, Cards.FromId("SC_401"));
+            Check(g.Process(PlayCardTask.Any(p, scv2)), "play SCV before Raynor");
+            Check(StarshipRules.LaunchCost(p) == 3, "second SCV discounted next launch to 3");
+            p.BaseMana = 10; p.UsedMana = 0;
+            var raynor = Generic.DrawCard(p, Cards.FromId("SC_400"));
+            Check(g.Process(PlayCardTask.Any(p, raynor)), "play Jim Raynor");
+            Check(StarshipRules.LaunchCost(p) == 3, "Raynor relaunch must preserve accumulated launch discount");
+        }
+
+        // 5. MEDIUM: Deployed Siege Tank (SC_413t) follows Combustion excess damage (Divine Shield still deals excess; Immune deals 0).
+        {
+            var g = NewGame(true, CardClass.SHAMAN, CardClass.MAGE, seed: 2005);
+            var p = g.Player1;
+            var shieldTarget = Summon(g, p.Opponent, "CS2_182");
+            shieldTarget.BaseHealth = 2;
+            shieldTarget.HasDivineShield = true;
+            int heroDmgBefore = p.Opponent.Hero.Damage;
+            var tank1 = Generic.DrawCard(p, Cards.FromId("SC_413t"));
+            Check(g.Process(PlayCardTask.Any(p, tank1)), "play Deployed Siege Tank vs 2-HP Divine Shield");
+            Check(!shieldTarget.HasDivineShield && shieldTarget.Health == 2, "Divine Shield absorbed primary hit");
+            Check(p.Opponent.Hero.Damage == heroDmgBefore + 8,
+                $"Deployed Siege Tank must deal 8 excess damage through 2-HP Divine Shield, got {p.Opponent.Hero.Damage - heroDmgBefore}");
+
+            Kill(g, shieldTarget);
+            var immuneTarget = Summon(g, p.Opponent, "CS2_182");
+            immuneTarget.BaseHealth = 2;
+            immuneTarget.IsImmune = true;
+            heroDmgBefore = p.Opponent.Hero.Damage;
+            p.BaseMana = 10; p.UsedMana = 0;
+            var tank2 = Generic.DrawCard(p, Cards.FromId("SC_413t"));
+            Check(g.Process(PlayCardTask.Any(p, tank2)), "play Deployed Siege Tank vs Immune 2-HP minion");
+            Check(p.Opponent.Hero.Damage == heroDmgBefore,
+                $"Deployed Siege Tank must deal 0 excess damage against Immune target, got {p.Opponent.Hero.Damage - heroDmgBefore}");
+        }
+
+        // 6. MEDIUM: FairBotState preserves owner-known assembled Pieces (Exodar Crew Transport returns 2 in fair sim) while masking unrevealed cards.
+#if ENGINE_SOURCE
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 2006);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "GDB_100"));
+            Kill(g, Summon(g, p, "GDB_101"));
+            while (p.HandZone.Count > 5) p.HandZone.Remove(p.HandZone.First());
+            var exodar = Generic.DrawCard(p, Cards.FromId("GDB_120"));
+            Entity.FromCard(p.Opponent, Cards.FromId("CS2_182"), zone: p.Opponent.HandZone);
+
+            var ownerFair = HistoryFairOriginProof.FairGame(FairBotState.Create(g, p.PlayerId, 2006, DeckStyle.Control));
+            var fairShip = StarshipRules.BuildingStarship(ownerFair.Player1);
+            Check(fairShip != null && StarshipRules.PieceCount(fairShip) == 2 && StarshipRules.LaunchActor(fairShip) != null,
+                $"owner FairView must preserve 2 assembled pieces and launch actor (got {StarshipRules.PieceCount(fairShip)})");
+            Check(ownerFair.Player2.HandZone.All(c => c is Unknown) && ownerFair.Player2.DeckZone.All(c => c is Unknown),
+                "owner FairView still masks unrevealed opponent hand and deck");
+
+            var fairExodar = ownerFair.Player1.HandZone.Single(c => c.Id == exodar.Id);
+            int fairHandPre = ownerFair.Player1.HandZone.Count;
+            Check(ownerFair.Process(PlayCardTask.Any(ownerFair.Player1, fairExodar)), "play Exodar inside owner FairView");
+            var fairChoice = ownerFair.GetPendingDecisions().Single();
+            int crewTransportId = ownerFair.Player1.Choice.Choices.Single(id => ownerFair.IdEntityDic[id].Card.Id == "GDB_100c");
+            Check(ownerFair.TryAnswer(new DecisionAnswer(fairChoice.Id, fairChoice.ControllerId, new[] { crewTransportId }), out string cerr),
+                "pick Crew Transport in owner FairView: " + cerr);
+            Check(ownerFair.Player1.HandZone.Count == fairHandPre - 1 + 2,
+                $"Exodar Crew Transport in owner FairView must add 2 pieces (expected {fairHandPre + 1}, got {ownerFair.Player1.HandZone.Count})");
+            Check(ownerFair.Player1.HandZone.Any(c => c.Card.Id == "GDB_100") && ownerFair.Player1.HandZone.Any(c => c.Card.Id == "GDB_101"),
+                "Crew Transport returned GDB_100 and GDB_101 in owner FairView");
+
+            // Bounced Starship in P1's hand: visible to P1, hidden to P2.
+            var gBounce = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 2007);
+            Kill(gBounce, Summon(gBounce, gBounce.Player1, "GDB_100"));
+            var bShip = StarshipRules.BuildingStarship(gBounce.Player1);
+            LaunchViaDecision(gBounce, gBounce.Player1, bShip);
+            gBounce.Player1.HandZone.Add(gBounce.Player1.BoardZone.Remove(bShip));
+            var p1HandFair = HistoryFairOriginProof.FairGame(FairBotState.Create(gBounce, gBounce.Player1.PlayerId, 2007, DeckStyle.Control));
+            var p2HandFair = HistoryFairOriginProof.FairGame(FairBotState.Create(gBounce, gBounce.Player2.PlayerId, 2007, DeckStyle.Control));
+            var p1Ship = p1HandFair.Player1.HandZone.FirstOrDefault(c => c.Id == bShip.Id) as Minion;
+            Check(p1Ship != null && StarshipRules.PieceCount(p1Ship) == 1, "owner FairView keeps pieces of own bounced Starship in hand");
+            Check(p2HandFair.Player1.HandZone.All(c => c is Unknown), "opponent FairView masks P1's bounced Starship in hand");
+            Check(p2HandFair.IdEntityDic.Values.Where(e => PayloadRules.IsStored(e) && e[PayloadRules.Key] == StarshipRules.PiecePayloadKey)
+                .All(e => e is Unknown), "opponent FairView masks stored pieces of P1's unrevealed hand Starship");
+        }
+#endif
+
+        // 7, 8, 9. MEDIUM + LOW: Launchpad UNTOUCHABLE/HIDE_STATS tags, TRIGGER/EffectIndex=1/Target=0 launch blocks, and Displacer LaunchTriggerTag clear.
+        {
+            var g = NewGame(true, CardClass.WARRIOR, CardClass.MAGE, seed: 2008);
+            var p = g.Player1;
+            Kill(g, Summon(g, p, "SC_403a")); // Viking (STARSHIP_LAUNCH_TRIGGER = 4013)
+            var ship = StarshipRules.BuildingStarship(p);
+            Check(ship != null && ship[StarshipRules.LaunchpadTag] == 1
+                && ship[GameTag.UNTOUCHABLE] == 1 && ship[GameTag.HIDE_STATS] == 1,
+                "launchpad initializes LAUNCHPAD=1, UNTOUCHABLE=1, and HIDE_STATS=1");
+
+            Kill(g, Summon(g, p, "GDB_466")); // Gravitational Displacer (TRIGGER_VISUAL = 32)
+            Kill(g, Summon(g, p, "SC_405"));  // Ultra-Capacitor (TRIGGER_VISUAL = 32)
+            Check(ship[StarshipRules.LaunchTriggerTag] == 1, "launchpad carries LaunchTriggerTag=1 before launch");
+
+            int histBeforeLaunch = g.PowerHistory.Full.Count;
+            LaunchViaDecision(g, p, ship);
+
+            // Fix #8: client tags cleared on launch (both live state and emitted TAG_CHANGE).
+            Check(ship[StarshipRules.LaunchpadTag] == 0 && ship[GameTag.UNTOUCHABLE] == 0 && ship[GameTag.HIDE_STATS] == 0,
+                "launch clears LAUNCHPAD, UNTOUCHABLE, and HIDE_STATS to 0");
+            var launchHistory = g.PowerHistory.Full.Skip(histBeforeLaunch).ToArray();
+            Check(launchHistory.OfType<PowerHistoryTagChange>().Any(t => t.EntityId == ship.Id && t.Tag == GameTag.UNTOUCHABLE && t.Value == 0),
+                "launch publishes TAG_CHANGE clearing UNTOUCHABLE to 0");
+            Check(launchHistory.OfType<PowerHistoryTagChange>().Any(t => t.EntityId == ship.Id && t.Tag == GameTag.HIDE_STATS && t.Value == 0),
+                "launch publishes TAG_CHANGE clearing HIDE_STATS to 0");
+
+            // Fix #7: launch effects serialize as BlockType.TRIGGER, EffectIndex=1, Target=0, SubOption=-1 with correct TriggerKeyword.
+            var launchBlocks = launchHistory.OfType<PowerHistoryBlockStart>()
+                .Where(b => b.Source == ship.Id && b.BlockType == BlockType.TRIGGER).ToArray();
+            var vikingBlock = launchBlocks.FirstOrDefault(b => b.TriggerKeyword == (int)StarshipRules.LaunchTriggerTag);
+            var visualBlocks = launchBlocks.Where(b => b.TriggerKeyword == (int)GameTag.TRIGGER_VISUAL).ToArray();
+            Check(vikingBlock != null && vikingBlock.EffectIndex == 1 && vikingBlock.Target == 0 && vikingBlock.Index == -1,
+                $"Viking launch effect must emit TRIGGER/slot=1/target=0/sub=-1/kw=4013 (got slot={vikingBlock?.EffectIndex}, target={vikingBlock?.Target}, sub={vikingBlock?.Index})");
+            Check(visualBlocks.Length == 2 && visualBlocks.All(b => b.EffectIndex == 1 && b.Target == 0 && b.Index == -1),
+                $"Displacer & Ultra-Capacitor launch effects must emit TRIGGER/slot=1/target=0/sub=-1/kw=32 (got {visualBlocks.Length})");
+            var badPowerBlocks = launchHistory.OfType<PowerHistoryBlockStart>()
+                .Where(b => b.Source == ship.Id && b.BlockType == BlockType.POWER && b.Target != 0).ToArray();
+            Check(badPowerBlocks.Length == 0, "launch effects must never serialize as POWER blocks targeting enchantments");
+
+            // Fix #9: Gravitational Displacer copy clears spent LaunchTriggerTag.
+            var ships = p.BoardZone.Interactable.Where(StarshipRules.IsStarship).ToArray();
+            Check(ships.Length == 2, $"Displacer created copy of launched Starship (got {ships.Length})");
+            Check(ships.All(s => s[StarshipRules.LaunchTriggerTag] == 0),
+                "both original and Displacer copy must have LaunchTriggerTag=0 after launch");
+        }
     }
 }

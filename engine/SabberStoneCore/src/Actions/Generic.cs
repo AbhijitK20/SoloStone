@@ -466,7 +466,7 @@ namespace SabberStoneCore.Actions
 					entityId > 0 && PayloadRules.UsesReferenceTag(enchantmentCard) ? entityId : 0);
                 costEnchantmentId = enchantment.Id;
 
-				if (!(target is Minion launchpad && launchpad.IsLaunchpad))
+				if (!(target is Minion ship && (ship.IsLaunchpad || (StarshipRules.RetainActor(enchantmentCard) && ship.Zone != ship.Controller.BoardZone))))
 				{
 					power.Aura?.Activate(enchantment);
 					power.Trigger?.Activate(enchantment);

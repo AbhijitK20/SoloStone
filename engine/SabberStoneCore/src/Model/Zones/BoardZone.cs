@@ -240,6 +240,7 @@ namespace SabberStoneCore.Model.Zones
 			if (!returningFromFuture) entity.OrderOfPlay = Game.NextOop;
             if (!returningFromFuture && Actions.QuestRules.IsRift(entity)) entity.IsExhausted = false;
             if (!returningFromFuture) Actions.TitanRules.EnteredBoard(entity);
+            if (!returningFromFuture) Actions.StarshipRules.EnteredBoard(entity);
 
 			ActivateAura(entity);
 

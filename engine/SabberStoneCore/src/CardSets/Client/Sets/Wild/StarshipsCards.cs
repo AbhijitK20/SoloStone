@@ -262,10 +262,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Minion me = StarshipRules.OwnerMinion(s);
                 if (me == null || c.BoardZone.IsFull) return;
                 int cost = Math.Min(10, Math.Max(0, me.AttackDamage));
-                var pool = CollectibleMinionsOfCost(cost);
-                if (pool.Length == 0) return;
+                var pool = Cards.RandomPool(g, PoolDestination.Summon, me, c);
+                if (!pool.TryMinionsOfCost(cost, out var bucket) || bucket.Count == 0) return;
                 g.OnRandomHappened(true);
-                Card summoned = pool[g.Random.Next(pool.Length)];
+                Card summoned = bucket[g.Random.Next(bucket.Count)];
                 int pos = Math.Max(0, Math.Min(me.LastBoardPosition, c.BoardZone.SlotCount));
                 Generic.SummonBlock.Invoke(g, (Minion)Entity.FromCard(c, summoned, new EntityData { [GameTag.CREATOR] = me.Id }), pos, me);
             });
@@ -358,7 +358,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             {
                 if (!(s is Minion ship) || ship.Zone != c.BoardZone || c.BoardZone.IsFull) return;
                 Generic.Copy(c, ship, ship, Zone.PLAY, zonePosition: ship.ZonePosition + 1, preserveBoardMinionState: true);
-            }));
+            }), (int)GameTag.TRIGGER_VISUAL);
             Register(111597, "GDB_466");
             Register(111599, "GDB_466e");
 
@@ -586,7 +586,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 if (n > 0) Generic.AddEnchantmentBlock(g, Cards.FromId("SC_405e"), me, me, n, n);
             });
             StarshipRules.RegisterPieceEffect("SC_405", "SC_405te");
-            StarshipRules.RegisterLaunchEffect("SC_405te", ultraCapacitorTask);
+            StarshipRules.RegisterLaunchEffect("SC_405te", ultraCapacitorTask, (int)GameTag.TRIGGER_VISUAL);
             Register(112866, "SC_405", card => card.Power = new Power { PowerTask = ultraCapacitorTask });
             Register(113854, "SC_405e", card => card.Power = new Power { Enchant = new Enchant(Effects.AttackHealth_N(0)) { UseScriptTag = true } });
             Register(112870, "SC_405te");
@@ -770,10 +770,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             return offers;
         }
 
-        private static Card[] CollectibleMinionsOfCost(int cost) =>
-            Cards.All.Where(x => x.Collectible && x.Implemented
-                && x.Type == CardType.MINION && x.Cost == cost).ToArray();
-
         private static Card[] ExodarProtocolOffers(Game g, Controller c, IEntity s, TaskStack stack)
         {
             Minion ship = StarshipRules.BuildingStarship(c);
@@ -847,10 +843,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
             if (enemies.Length == 0) return;
             g.OnRandomHappened(true);
             Minion victim = enemies[g.Random.Next(enemies.Length)];
+            bool immune = victim.IsImmune;
             int preHealth = victim.Health;
-            bool hadShield = victim.HasDivineShield;
             Generic.DamageCharFunc(source, victim, 10, false);
-            if (!excessToHero || hadShield) return;
+            if (!excessToHero || immune) return;
             int excess = Math.Max(0, 10 - preHealth);
             if (excess > 0 && !c.Opponent.Hero.IsDead && !c.Opponent.Hero.ToBeDestroyed)
                 Generic.DamageCharFunc(source, c.Opponent.Hero, excess, false);
