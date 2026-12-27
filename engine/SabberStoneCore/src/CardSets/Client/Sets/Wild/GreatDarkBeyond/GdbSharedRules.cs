@@ -40,6 +40,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
         internal const GameTag StarCollisionGuard = (GameTag)35119;
         internal const GameTag PocketDimSawRepeat = (GameTag)35120;
         internal const GameTag KiljaedenPortalActive = (GameTag)35121;
+        internal const GameTag KiljaedenPortalCard = (GameTag)35122;
 
         // Shared with BtPaladinCards.cs so Outland and Great Dark Beyond Librams share one game-wide discount.
         internal const GameTag LibramDiscount = (GameTag)34801;
@@ -79,6 +80,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             WildEffectHooks.OnDiscoverRepeatCheck = OnDiscoverRepeatCheck;
             WildEffectHooks.OnConsumeNextComboTwice = OnConsumeNextComboTwice;
             WildEffectHooks.OnRebornSummoned = OnRebornSummoned;
+            WildEffectHooks.OnPreDrawEmptyDeck = GdbNeutralCards.EnsureKiljaedenPortal;
         }
 
         internal static void Register(Action<int, string, Action<Card>> register, int dbf, string id, Action<Card> configure = null)
@@ -126,6 +128,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
 
         internal static bool IsLibram(IPlayable p) => p != null && p.Card[LibramTag] > 0;
         internal static bool IsCrewmate(IPlayable p) => p != null && p.Card[CrewmateTag] > 0;
+        internal static bool MatchesRace(IReadOnlyList<Race> races, Race target) =>
+            races != null && (races.Contains(target) || races.Contains(Race.ALL));
 
         internal static void GiveEnchant(Game g, IEntity source, IEntity target, string enchantId, int data1 = 0, int data2 = 0)
         {
@@ -182,16 +186,12 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
         {
             var cards = c.HandZone.GetAll().ToList();
             if (cards.Count < 2) return;
-            using (c.HandZone.BeginCardStateMutation())
+            for (int i = cards.Count - 1; i > 0; i--)
             {
-                foreach (var p in cards) c.HandZone.DetachForEscrow(p);
-                for (int i = cards.Count - 1; i > 0; i--)
-                {
-                    int j = g.Random.Next(i + 1);
-                    var tmp = cards[i]; cards[i] = cards[j]; cards[j] = tmp;
-                }
-                foreach (var p in cards) c.HandZone.Add(p);
+                int j = g.Random.Next(i + 1);
+                var tmp = cards[i]; cards[i] = cards[j]; cards[j] = tmp;
             }
+            c.HandZone.Reorder(cards);
             CheckStarCollisions(c);
         }
 

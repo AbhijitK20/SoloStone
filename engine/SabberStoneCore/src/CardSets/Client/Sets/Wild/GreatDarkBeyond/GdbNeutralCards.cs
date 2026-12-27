@@ -79,23 +79,30 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                         {
                             var playedDraenei = g.HistoryFacts.Query.Plays()
                                 .Where(f => f.ControllerId == c.Id && f.EntityId != s.Id
-                                    && f.CardType == CardType.MINION && f.Races.Contains(Race.DRAENEI)
+                                    && f.CardType == CardType.MINION && GdbSharedRules.MatchesRace(f.Races, Race.DRAENEI)
                                     && f.DefinitionKnown)
                                 .ToArray();
                             foreach (var fact in playedDraenei)
                             {
                                 if (g.State == State.COMPLETE) break;
                                 var cardDef = fact.Definition.ReadDefinition();
-                                if (cardDef.Power?.PowerTask != null && !(cardDef.Power.PowerTask is DecisionBattlecryTask))
+                                if (cardDef.Power?.PowerTask != null)
                                 {
                                     ICharacter autoTarget = PickAutoTarget(g, c, cardDef);
-                                    g.TaskQueue.StartEvent();
-                                    try
+                                    if (cardDef.Power.PowerTask is DecisionBattlecryTask)
                                     {
                                         cardDef.Power.PowerTask.Process(g, c, s, autoTarget as IPlayable, new TaskStack());
-                                        g.ProcessTasks();
                                     }
-                                    finally { g.TaskQueue.EndEvent(); }
+                                    else
+                                    {
+                                        g.TaskQueue.StartEvent();
+                                        try
+                                        {
+                                            cardDef.Power.PowerTask.Process(g, c, s, autoTarget as IPlayable, new TaskStack());
+                                            g.ProcessTasks();
+                                        }
+                                        finally { g.TaskQueue.EndEvent(); }
+                                    }
                                 }
                                 if (g.State == State.COMPLETE) break;
                                 if (cardDef.Power?.DeathrattleTask != null)
@@ -191,10 +198,14 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                     SingleTask = new CustomTask((g, c, s, t, stack) =>
                     {
                         if (!(s is Enchantment e) || !(e.Target is Minion holder)
+                            || e[GameTag.TAG_SCRIPT_DATA_NUM_1] != 0
                             || holder.Zone != c.BoardZone || holder.IsSilenced || holder.Untouchable
-                            || holder.IsDead || holder.ToBeDestroyed || holder[GameTag.SPELLBURST] == 0) return;
-                        holder[GameTag.SPELLBURST] = 0;
+                            || holder.IsDead || holder.ToBeDestroyed) return;
+                        e[GameTag.TAG_SCRIPT_DATA_NUM_1] = 1;
                         e.ActivatedTrigger?.Remove();
+                        bool otherLiveSpellburst = holder.ActivatedTrigger is SpellburstRules.SpellburstTrigger
+                            || holder.AppliedEnchantments?.Any(x => x != e && x.Card.Id == "GDB_143e" && x[GameTag.TAG_SCRIPT_DATA_NUM_1] == 0) == true;
+                        if (!otherLiveSpellburst) holder[GameTag.SPELLBURST] = 0;
                         shaffarBuff.Process(g, c, holder, t, stack);
                     })
                 }
@@ -227,7 +238,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                             if (!(s is Enchantment e)) return;
                             int growth = e[GameTag.TAG_SCRIPT_DATA_NUM_2];
                             if ((t ?? g.CurrentEventData?.EventSource as IPlayable) is Minion drawn
-                                && drawn.Zone == c.HandZone && growth > 0)
+                                && drawn.Zone == c.HandZone
+                                && drawn.NativeTags.Remove(GdbSharedRules.KiljaedenPortalCard)
+                                && drawn.IsRace(Race.DEMON) && growth > 0)
                                 GdbSharedRules.GiveEnchant(g, e.Creator ?? (IEntity)drawn, drawn, "GDB_145e2", growth, growth);
                             RefillKiljaedenPortal(g, c, s);
                         })
@@ -385,7 +398,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                     {
                         var last = g.HistoryFacts.Query.Plays()
                             .Where(f => f.ControllerId == c.Id && f.EntityId != s.Id
-                                && f.CardType == CardType.MINION && f.Races.Contains(Race.DRAENEI) && f.DefinitionKnown)
+                                && f.CardType == CardType.MINION && GdbSharedRules.MatchesRace(f.Races, Race.DRAENEI) && f.DefinitionKnown)
                             .LastOrDefault();
                         if (last != null)
                             GdbSharedRules.AddGeneratedToHand(c, s, last.Definition.ReadDefinition());
@@ -561,7 +574,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
 
         private static bool HasPlayedDraenei(IPlayable card) =>
             card != null && card.Game.HistoryFacts.Query.Plays()
-                .Any(f => f.ControllerId == card.Controller.Id && f.CardType == CardType.MINION && f.Races.Contains(Race.DRAENEI));
+                .Any(f => f.ControllerId == card.Controller.Id && f.CardType == CardType.MINION && GdbSharedRules.MatchesRace(f.Races, Race.DRAENEI));
 
         private static int CeaselessDiscount(IPlayable card)
         {
@@ -578,6 +591,13 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
             return OfflineCardPools.SampleDistinct(g, DiscoverDemon, c.HeroClass, 111330, PoolDestination.Hand, controller: c);
         }
 
+        internal static void EnsureKiljaedenPortal(Controller c)
+        {
+            if (c == null || c[GdbSharedRules.KiljaedenPortalActive] == 0 || !c.DeckZone.IsEmpty) return;
+            var portal = c.AppliedEnchantments?.FirstOrDefault(e => e.Card.Id == "GDB_145e");
+            RefillKiljaedenPortal(c.Game, c, portal?.Creator ?? (IEntity)c.Hero);
+        }
+
         private static void RefillKiljaedenPortal(Game g, Controller c, IEntity source)
         {
             while (c.DeckZone.Count < 30 && !c.DeckZone.IsFull)
@@ -585,6 +605,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                 var demon = OfflineCardPools.Pick(g, RandomCollectibleDemon, c.HeroClass, 112361, PoolDestination.Deck, c);
                 if (demon == null) break;
                 var entity = Entity.FromCard(c, demon, new EntityData { [GameTag.CREATOR] = source.Id });
+                entity[GdbSharedRules.KiljaedenPortalCard] = 1;
                 c.DeckZone.Add(entity);
             }
         }

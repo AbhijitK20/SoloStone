@@ -151,6 +151,8 @@ namespace SabberStoneCore.Actions
 
         private static bool PreDrawPhase(Controller controller, bool emptySource = false)
         {
+            if (!emptySource && controller.DeckZone.IsEmpty)
+                CardSets.Client.WildEffectHooks.OnPreDrawEmptyDeck?.Invoke(controller);
             if (!emptySource && !controller.DeckZone.IsEmpty) return true;
             ApplyFatigue(controller.Hero);
             return false;

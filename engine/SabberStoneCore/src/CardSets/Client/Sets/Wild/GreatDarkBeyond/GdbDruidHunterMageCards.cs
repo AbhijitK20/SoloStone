@@ -378,8 +378,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                         bool keep = (top is Spell && top.Card[GameTag.SPELL_SCHOOL] == GdbSharedRules.SchoolFire)
                             || (top is Minion m && m.IsRace(Race.ELEMENTAL));
                         if (keep) Generic.Draw(c, top);
-                        else if (!DrawReplacementRules.DestroyOffboard(top))
-                            c.GraveyardZone.Add(c.DeckZone.Remove(top));
+                        else DrawReplacementRules.DestroyOffboardCard(top, s);
                     }
                 })
             });
@@ -479,7 +478,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
 
         private static void RollUluuChoices(Game g, Controller c, IPlayable uluu)
         {
-            var options = Cards.All
+            var options = Cards.RandomPool(g, source: uluu, controller: c).All
                 .Where(x => x.Implemented && x.Collectible && x.ChooseOne && x.Id != uluu.Card.Id
                     && (x.Text == null || (!x.Text.Contains("Transform") && !x.Text.Contains("transform"))))
                 .SelectMany(x => ChooseOneOptions.Resolve(x) ?? Array.Empty<Card>())

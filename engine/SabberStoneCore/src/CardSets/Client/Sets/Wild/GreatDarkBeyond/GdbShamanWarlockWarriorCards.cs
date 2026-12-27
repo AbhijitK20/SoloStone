@@ -228,8 +228,8 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                 {
                     PowerTask = new CustomTask((g, c, s, t, stack) =>
                     {
-                        if (!(t is Minion victim)) return;
-                        Generic.DamageCharFunc((IPlayable)s, victim, 3, false);
+                        if (t is Minion victim)
+                            Generic.DamageCharFunc((IPlayable)s, victim, 3, false);
                         GdbSharedRules.ShuffleAsteroids(c, s, 3);
                     })
                 };
@@ -332,7 +332,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                     {
                         var playedDemons = g.HistoryFacts.Query.Plays()
                             .Where(f => f.ControllerId == c.Id && f.EntityId != s.Id
-                                && f.CardType == CardType.MINION && f.Races.Contains(Race.DEMON)
+                                && f.CardType == CardType.MINION && GdbSharedRules.MatchesRace(f.Races, Race.DEMON)
                                 && f.DefinitionKnown && f.OriginKnown && !f.StartedInDeck)
                             .ToArray();
                         foreach (var fact in playedDemons)

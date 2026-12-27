@@ -38,6 +38,8 @@ namespace SabberStoneCore.CardSets.Client
         internal static Action<Controller> OnConsumeNextComboTwice;
         /// <summary>Called after a Reborn minion is summoned onto BoardZone (e.g. Auchenai Death-Speaker, GDB_469).</summary>
         internal static Action<Minion> OnRebornSummoned;
+        /// <summary>Called in PreDrawPhase when a player's deck is empty before Fatigue (e.g. Kil'jaeden portal refill).</summary>
+        internal static Action<Controller> OnPreDrawEmptyDeck;
     }
 
     /// <summary>

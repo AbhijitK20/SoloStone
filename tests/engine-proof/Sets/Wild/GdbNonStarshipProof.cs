@@ -57,6 +57,7 @@ internal static class GdbNonStarshipProof
         TestWarriorCards();
         TestNeutralAndNextDraeneiCards();
         TestCloneAndSnapshotRoundTrip();
+        TestAstraReviewRegressions();
 
         var missing = ExpectedCollectibleIds.Where(id => !Verified.Contains(id)).ToArray();
         Check(missing.Length == 0, "Every collectible GDB card must be verified: missing " + string.Join(",", missing));
@@ -1250,5 +1251,212 @@ internal static class GdbNonStarshipProof
         Play(restored, PutHand(restored.Player1, "GDB_463")); // 2/1 Draenei -> 4/2!
         var boosted = restored.Player1.BoardZone.Interactable.First(m => m.Card.Id == "GDB_463");
         Check(boosted.AttackDamage == 4 && boosted.Health == 2, "Snapshot preserves Next Draenei buff");
+    }
+
+    private static void TestAstraReviewRegressions()
+    {
+        // 1. Uluu (GDB_854) rolls Choose One choices from Cards.RandomPool (respecting match format & generation bans)
+        {
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.DRUID,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                Shuffle = false,
+                History = true,
+                RandomSeed = 1935,
+                PoolFormat = GenerationFormat.Standard,
+                Player1Deck = Enumerable.Repeat("CS2_182", 15).Select(Cards.FromId).ToList(),
+                Player2Deck = Enumerable.Repeat("CS2_182", 15).Select(Cards.FromId).ToList(),
+            });
+            g.StartGame();
+            g.Player1.Choice = null;
+            g.Player2.Choice = null;
+            g.State = State.RUNNING;
+            g.Step = Step.MAIN_ACTION;
+            g.CurrentPlayer = g.Player1;
+            ClearHand(g.Player1);
+            var uluu = PutHand(g.Player1, "GDB_854");
+            var allowedOptionIds = Cards.RandomPool(g, source: uluu, controller: g.Player1).All
+                .Where(x => x.Implemented && x.Collectible && x.ChooseOne && x.Id != uluu.Card.Id)
+                .SelectMany(x => SabberStoneCore.Loader.ChooseOneOptions.Resolve(x) ?? Array.Empty<Card>())
+                .Where(o => o != null && o.Implemented)
+                .Select(o => o.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            g.Process(EndTurnTask.Any(g.Player1));
+            g.Process(EndTurnTask.Any(g.Player2));
+            Check(uluu.ChooseOne && uluu.ChooseOnePlayables?.Length == 2, "R1: Uluu rolled 2 Standard Choose One options");
+            Check(uluu.ChooseOnePlayables.All(p => allowedOptionIds.Contains(p.Card.Id)),
+                "R1: Uluu choices stay inside match RandomPool (no Wild-only leaks in Standard)");
+        }
+
+        // 2. Velen (GDB_131) replays DecisionBattlecryTask Draenei (GDB_443 Cosmonaut & GDB_136 Exarch Hataaru)
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR, p1Deck: new[] { "CS2_029", "CS2_029" }); // 2 Fireballs (4 mana)
+            ClearHand(g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_443")); // Cosmonaut -> Discover spell from deck, -5 cost
+            PickFirstChoice(g, g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_136")); // Exarch Hataaru -> Discover spell, -1 cost
+            PickFirstChoice(g, g.Player1);
+            ClearHand(g.Player1);
+            Check(g.Player1.DeckZone.Count == 1, "R2: 1 Fireball remains in deck for Velen Cosmonaut replay");
+            var velen = PutBoard(g.Player1, "GDB_131");
+            velen.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            Check(g.Player1.DeckZone.Count == 0, "R2: Velen replayed Cosmonaut DecisionBattlecryTask and drew deck spell");
+            Check(g.Player1.HandZone.Count == 2, $"R2: Velen replayed both Cosmonaut & Hataaru (hand={g.Player1.HandZone.Count})");
+            Check(g.Player1.HandZone.Any(p => p.Card.Id == "CS2_029" && p.Cost == 0), "R2: Cosmonaut replay discounted drawn Fireball to 0");
+            Check(g.Player1.HandZone.Any(p => p is Spell && p.Cost == Math.Max(0, p.Card.Cost - 1)), "R2: Hataaru replay added discounted discovered spell");
+        }
+
+        // 3 & 5. Kil'jaeden (GDB_145): refills empty deck before Fatigue (Azari) AND only buffs portal-generated Demons
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR, p1Deck: new[] { "CS2_182", "CS2_189" });
+            ClearHand(g.Player1);
+            Play(g, PutHand(g.Player1, "GDB_145"));
+            g.Process(EndTurnTask.Any(g.Player1)); // growth -> +2/+2
+            g.Process(EndTurnTask.Any(g.Player2)); // draws 1 portal Demon (+2/+2)
+            ClearHand(g.Player1);
+            // Simulate Azari destroying the entire deck
+            foreach (var p in g.Player1.DeckZone.ToArray())
+                DrawReplacementRules.DestroyOffboardCard(p);
+            Check(g.Player1.DeckZone.IsEmpty, "R3: deck wiped empty");
+            var drawnFromRefill = Generic.Draw(g.Player1) as Minion;
+            Check(g.Player1.Hero.Fatigue == 0, "R3: Kil'jaeden refilled empty deck before Fatigue");
+            Check(g.Player1.DeckZone.Count == 30, "R3: Kil'jaeden portal restored 30 Demons after draw");
+            Check(drawnFromRefill != null && drawnFromRefill.IsRace(Race.DEMON)
+                && drawnFromRefill.AttackDamage == drawnFromRefill.Card.ATK + 2
+                && drawnFromRefill.Health == drawnFromRefill.Card.Health + 2,
+                "R3: Refilled portal Demon received +2/+2 growth");
+
+            // #5: Shuffling an unrelated non-Demon (or non-portal minion) on top of deck must NOT receive Kil'jaeden growth
+            var yeti = (Minion)Entity.FromCard(g.Player1, Cards.FromId("CS2_182"));
+            g.Player1.DeckZone.Add(yeti, 0);
+            var drawnYeti = Generic.Draw(g.Player1, yeti) as Minion;
+            Check(drawnYeti != null && drawnYeti.AttackDamage == 4 && drawnYeti.Health == 5,
+                $"R5: Non-portal Yeti stays 4/5 (got {drawnYeti?.AttackDamage}/{drawnYeti?.Health})");
+        }
+
+        // 4. Ceaseless Expanse (GDB_142) counts off-board deck destructions from Blazing Accretion (GDB_302) & The 8 Hands From Beyond (GDB_477)
+        {
+            var g = NewGame(CardClass.DEATHKNIGHT, CardClass.WARRIOR,
+                p1Deck: Enumerable.Repeat("CS2_182", 14).ToArray(),
+                p2Deck: Enumerable.Repeat("CS2_182", 10).ToArray());
+            ClearHand(g.Player1);
+            var ceaseless = PutHand(g.Player1, "GDB_142");
+            int costBefore = ceaseless.Cost;
+            Play(g, PutHand(g.Player1, "GDB_302")); // destroys top 3 Yetis (+1 play, +3 off-board destroys = 4 discount)
+            g.AuraUpdate();
+            int offboardAfter302 = g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy);
+            Check(offboardAfter302 == 3, $"R4: GDB_302 recorded 3 OffboardDestroy facts (got {offboardAfter302})");
+            Check(ceaseless.Cost == costBefore - 4, $"R4: Ceaseless discounted by 1 play + 3 deck destroys (expected {costBefore - 4}, got {ceaseless.Cost})");
+
+            int costBefore477 = ceaseless.Cost;
+            Play(g, PutHand(g.Player1, "GDB_477")); // P1 has 11 -> destroys 3; P2 has 10 -> destroys 2; +1 play = 6 discount
+            g.AuraUpdate();
+            int offboardAfter477 = g.HistoryFacts.Query.Events<CardBurnedFact>().Count(f => f.Reason == HistoryBurnReason.OffboardDestroy);
+            Check(offboardAfter477 == 8, $"R4: GDB_477 recorded 5 more OffboardDestroy facts (total {offboardAfter477})");
+            Check(ceaseless.Cost == costBefore477 - 6, $"R4: Ceaseless discounted by 1 play + 5 deck destroys (expected {costBefore477 - 6}, got {ceaseless.Cost})");
+        }
+
+        // 6. Shaffar (GDB_143e) granted Spellburst fires independently even when holder's native Spellburst spends GameTag.SPELLBURST
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            ClearHand(g.Player1);
+            var saber = (Minion)PutHand(g.Player1, "GDB_322"); // 3/2 native Spellburst: Gain Divine Shield
+            PutBoard(g.Player1, "GDB_143");
+            Play(g, PutHand(g.Player1, "GAME_005")); // Shaffar buffs saber in hand with GDB_143e
+            Check(saber.AttackDamage == saber.Card.ATK + 3 && saber.Health == saber.Card.Health + 3,
+                $"R6: Shaffar buffed Lightfused Manasaber in hand (got {saber.AttackDamage}/{saber.Health})");
+            var nextTarget = (Minion)PutHand(g.Player1, "CS2_182"); // 4/5
+            Play(g, saber);
+            Play(g, PutHand(g.Player1, "GAME_005")); // triggers BOTH native Spellburst & Shaffar granted Spellburst!
+            Check(saber.HasDivineShield, "R6: Native Spellburst still fired on Lightfused Manasaber");
+            Check(nextTarget.AttackDamage == 7 && nextTarget.Health == 8,
+                $"R6: Shaffar granted Spellburst propagated despite native Spellburst (got {nextTarget.AttackDamage}/{nextTarget.Health})");
+            var extraTarget = (Minion)PutHand(g.Player1, "CS2_189"); // 1/1
+            Play(g, PutHand(g.Player1, "GAME_005")); // second spell must NOT re-trigger GDB_143e!
+            Check(extraTarget.AttackDamage == 1 && extraTarget.Health == 1, "R6: Spent Shaffar Spellburst does not fire twice");
+        }
+
+        // 7. Eldritch Being (GDB_116) hand shuffle preserves Red Giant (GDB_341) discounts & same-turn adjacency (GDB_439)
+        {
+            var g = NewGame(CardClass.DEMONHUNTER, CardClass.WARRIOR);
+            ClearHand(g.Player1);
+            var giant = PutHand(g.Player1, "GDB_341"); // 8 mana
+            var coin = PutHand(g.Player1, "GAME_005");
+            var halo = PutHand(g.Player1, "GDB_439"); // 2 mana, 0 if adjacent played this turn
+            var being = PutHand(g.Player1, "GDB_116"); // rightmost edge (Outcast!)
+            Play(g, coin); // adjacent to both giant and halo!
+            g.AuraUpdate();
+            Check(giant.Cost == 7 && halo.Cost == 0, "R7: Pre-shuffle adjacent play discounted Red Giant & Orbital Halo");
+            Play(g, being); // Outcast shuffles hand in place!
+            g.AuraUpdate();
+            Check(giant.Cost == 7, $"R7: Eldritch Being shuffle preserved Red Giant discount (got {giant.Cost})");
+            Check(halo.Cost == 0, $"R7: Eldritch Being shuffle preserved Orbital Halo same-turn adjacency (got {halo.Cost})");
+        }
+
+        // 8. Libram discount tag 34801 is filtered as an internal tag
+        Check(Generic.IsDecisionInternalTag((GameTag)34801), "R8: Tag 34801 (LibramDiscount) is registered as internal tag");
+
+        // 9. Wildcard Race.ALL matching (GDB_321 Mutating Lifeform matches Draenei for GDB_461/GDB_131 and Demon for GDB_128)
+        {
+            var g = NewGame(CardClass.WARLOCK, CardClass.WARRIOR);
+            ClearHand(g.Player1);
+            var amalgam = PutHand(g.Player1, "GDB_321"); // Race.ALL, did not start in deck
+            Play(g, amalgam);
+            var vigilant = PutHand(g.Player1, "GDB_461");
+            Check(PoweredUp.IsMet(vigilant), "R9: Astral Vigilant PoweredUp recognizes Race.ALL Amalgam as Draenei");
+            Play(g, vigilant);
+            Check(g.Player1.HandZone.Any(p => p.Card.Id == "GDB_321"), "R9: Astral Vigilant copied played Race.ALL Amalgam");
+            ClearHand(g.Player1);
+            foreach (var m in g.Player1.BoardZone.ToArray()) m.Destroy();
+            g.DeathProcessingAndAuraUpdate();
+            Play(g, PutHand(g.Player1, "GDB_128")); // Archimonde summons played non-starting-deck Demons
+            Check(g.Player1.BoardZone.AnyInteractable(m => m.Card.Id == "GDB_321"), "R9: Archimonde summoned Race.ALL Amalgam as Demon");
+        }
+
+        // 10. Lucky Comet (GDB_873) doubles Opu the Unseen (TLC_522) Combo and consumes its charge
+        {
+            var g = NewGame(CardClass.ROGUE, CardClass.WARRIOR);
+            ClearHand(g.Player1);
+            var yeti = PutBoard(g.Player2, "CS2_182"); // 4/5
+            Play(g, PutHand(g.Player1, "GDB_873"));
+            PickFirstChoice(g, g.Player1);
+            Check(g.Player1[(GameTag)35115] == 1, "R10: Lucky Comet armed NextComboTwice charge");
+            Play(g, PutHand(g.Player1, "TLC_522")); // Combo active (GDB_873 already played) -> 1 Battlecry + 2 Combo = 3 Fan of Knives!
+            Check(yeti.Damage == 3, $"R10: Lucky Comet doubled Opu Combo (expected 3 dmg on Yeti, got {yeti.Damage})");
+            Check(g.Player1[(GameTag)35115] == 0 && g.Player1.AppliedEnchantments?.Any(e => e.Card.Id == "GDB_873e") != true,
+                "R10: Opu consumed Lucky Comet charge and removed GDB_873e");
+        }
+
+        // 11. Ultraviolet Breaker (GDB_901) still shuffles 3 Asteroids when enemy board is empty
+        {
+            var g = NewGame(CardClass.SHAMAN, CardClass.WARRIOR, p1Deck: new[] { "CS2_182" });
+            ClearHand(g.Player1);
+            Check(g.Player2.BoardZone.Count == 0, "R11: Enemy board is empty");
+            Play(g, PutHand(g.Player1, "GDB_901"));
+            Check(g.Player1.DeckZone.Count(p => p.Card.Id == "GDB_430") == 3,
+                "R11: Ultraviolet Breaker shuffled 3 Asteroids with no enemy minion");
+        }
+
+        // 12. Anchorite (GDB_441) Overheal still fires on full-health minion when a HealIntentEvent subscriber is active
+        {
+            var g = NewGame(CardClass.PRIEST, CardClass.WARRIOR);
+            TriggerManager.TriggerHandler noopListener = _ => { };
+            g.TriggerManager.Events.Subscribe<SabberStoneCore.Model.Events.HealIntentEvent>(noopListener);
+            try
+            {
+                PutBoard(g.Player1, "GDB_441");
+                var yeti = PutBoard(g.Player1, "CS2_182"); // 4/5 full health
+                yeti.TakeHeal(g.Player1.Hero, 3);
+                Check(yeti.Health == 8, $"R12: Anchorite Overheal granted +3 Health despite active HealIntentEvent listener (got {yeti.Health})");
+            }
+            finally
+            {
+                g.TriggerManager.Events.Unsubscribe<SabberStoneCore.Model.Events.HealIntentEvent>(noopListener);
+            }
+        }
     }
 }

@@ -20,7 +20,7 @@ namespace SabberStoneCore.Actions
         public const GameTag PrivateDecisionOfferTag = (GameTag)(31006);
         // 31008 is live Outcast state; 31009 is reserved for future secret-pick proxies.
         public static bool IsDecisionInternalTag(GameTag tag) => (int)tag >= 31001 && (int)tag <= 31009
-            || (int)tag >= 35100 && (int)tag <= 35139
+            || (int)tag >= 35100 && (int)tag <= 35139 || tag == (GameTag)34801
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
             || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
@@ -35,8 +35,9 @@ namespace SabberStoneCore.Actions
             c[DecisionTarget] = target?.Id ?? 0;
             c[DecisionDefinition] = source.Card.AssetId;
             PayloadRules.CaptureGeneratedDecision(c, source.Card);
+            bool comboTwice = source.Combo && c.IsComboActive && ConsumeNextComboTwice(c, source);
             c[DecisionRemaining] = ((c.ExtraBattlecry || CardSets.Client.Sets.MugZee.DoubleBattlecry(source)) && (source is not Minion m || m.HasBattleCry) || DarkGifts.DoublesBattlecry(source)
-                || source.Combo && c.IsComboActive && c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1) ? 2 : 1;
+                || source.Combo && c.IsComboActive && (c.ControllerAuraEffects[GameTag.EXTRA_MINION_BATTLECRIES_BASE] == 1 || comboTwice)) ? 2 : 1;
             OverloadBlock(c, source, c.Game.History);
             RunDecisionBattlecries(c, task);
             if (!c.Game.Resolution.HasSuspendedEffect)

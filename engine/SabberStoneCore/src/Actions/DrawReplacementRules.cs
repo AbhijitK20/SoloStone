@@ -114,5 +114,14 @@ namespace SabberStoneCore.Actions
             OffboardDeathrattle(card);
             return true;
         }
+
+        internal static void DestroyOffboardCard(IPlayable card, IEntity source = null)
+        {
+            if (card == null || card.Zone != card.Controller.HandZone && card.Zone != card.Controller.DeckZone)
+                return;
+            card.Game.Facts.CardDestroyedOffboard(card, source);
+            if (!DestroyOffboard(card))
+                card.Controller.GraveyardZone.Add(card.Zone.Remove(card));
+        }
     }
 }

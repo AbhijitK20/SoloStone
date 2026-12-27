@@ -45,6 +45,18 @@ namespace SabberStoneCore.Model.Zones
 			Game.Facts.HandEntered(entity,from);
 		}
 
+        /// <summary>Reorders hand slots in place without exiting or re-entering HandZone.</summary>
+        internal void Reorder(IReadOnlyList<IPlayable> ordered)
+        {
+            if (ordered == null || ordered.Count != _count)
+                throw new ArgumentException("Reordered hand must contain the exact current hand entities.");
+            for (int i = 0; i < _count; i++)
+            {
+                _entities[i] = ordered[i];
+                _entities[i].ZonePosition = i;
+            }
+        }
+
         public int Capacity => Controller[GameTag.MAXHANDSIZE] > 0 ? Controller[GameTag.MAXHANDSIZE] : Controller.MaxHandSize;
 		public override bool IsFull => _count >= Capacity;
         public override int FreeSpace => Math.Max(0, Capacity - _count);

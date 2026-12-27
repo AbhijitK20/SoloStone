@@ -119,8 +119,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                         foreach (var p in all)
                         {
                             if (keep.Contains(p)) continue;
-                            if (!DrawReplacementRules.DestroyOffboard(p))
-                                who.GraveyardZone.Add(who.DeckZone.Remove(p));
+                            DrawReplacementRules.DestroyOffboardCard(p, s);
                         }
                     }
                 })
