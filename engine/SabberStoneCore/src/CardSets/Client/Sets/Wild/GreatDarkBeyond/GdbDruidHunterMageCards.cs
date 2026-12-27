@@ -473,7 +473,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
         private static void RollUluuChoices(Game g, Controller c, IPlayable uluu)
         {
             var options = Cards.RandomPool(g, source: uluu, controller: c).All
-                .Where(x => x.Implemented && x.Collectible && x.ChooseOne && x.Id != uluu.Card.Id
+                .Where(x => x.Implemented && x.Collectible && x.ChooseOne && !x.IsSameCardAs(uluu.Card)
                     && (x.Text == null || (!x.Text.Contains("Transform") && !x.Text.Contains("transform"))))
                 .SelectMany(x => ChooseOneOptions.Resolve(x) ?? Array.Empty<Card>())
                 .Where(o => o != null && o.Implemented)

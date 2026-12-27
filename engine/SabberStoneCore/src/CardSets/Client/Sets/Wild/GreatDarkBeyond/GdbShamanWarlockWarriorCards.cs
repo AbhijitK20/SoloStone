@@ -179,7 +179,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
                         if (chosen == null) return;
                         var cardDef = chosen.Card;
                         if (chosen.Zone == c.SetasideZone) c.SetasideZone.Remove(chosen);
-                        var deckMatch = c.DeckZone.FirstOrDefault(p => p.Card.Id == cardDef.Id);
+                        var deckMatch = c.DeckZone.FirstOrDefault(p => p.Card.IsSameCardAs(cardDef));
                         if (deckMatch != null) Generic.Draw(c, deckMatch);
                         for (int i = 0; i < 3 && !c.DeckZone.IsFull; i++)
                             Generic.ShuffleIntoDeck(c, s, Entity.FromCard(c, cardDef, new EntityData { [GameTag.CREATOR] = s.Id }));
@@ -536,10 +536,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.GreatDarkBeyond
 
         private static Card[] TriangulateOffers(Game g, Controller c, IEntity source, TaskStack stack)
         {
-            string selfId = (source as IPlayable)?.Card.Id ?? "GDB_451";
+            Card selfCard = (source as IPlayable)?.Card ?? Cards.FromId("GDB_451");
             return c.DeckZone.OfType<Spell>()
-                .Where(p => p.Card.Id != selfId)
-                .GroupBy(p => p.Card.Id)
+                .Where(p => selfCard == null || !p.Card.IsSameCardAs(selfCard))
+                .GroupBy(p => p.Card.Identity)
                 .Select(grp => grp.First().Card)
                 .OrderBy(_ => g.Random.Next())
                 .Take(3)
