@@ -601,7 +601,8 @@ internal static class WondersProof
         var p1 = g1.Player1;
         PlayCard(g1, p1, Add(p1, "WON_040"));
         Ok(p1.SecretZone.Count == 3, "fix1: WON_040 placed 3 past secrets");
-        Ok(p1.SecretZone.All(sec => sec.Power?.Trigger != null), "fix1: WON_040 secrets have triggers");
+        Ok(p1.SecretZone.All(sec => sec.Power?.Trigger != null && !p1.SetasideZone.Contains(sec)),
+            "fix1: WON_040 secrets have triggers and are not duplicated in SetasideZone");
         int secretsBeforeOpp = p1.SecretZone.Count;
         // Pass to opponent and trigger Mirror Entity (EX1_294) with a minion, Duplicate (FP1_018) with a kill, and Mana Bind (UNG_024) with a spell.
         End(g1);
@@ -619,18 +620,20 @@ internal static class WondersProof
         var p1b = g1b.Player1;
         var nighthold = PlayCard(g1b, p1b, Add(p1b, "WON_053t4"));
         Ok(g1b.Process(new ActivateLocationTask(p1b, nighthold)), "fix1: WON_053t4 activated");
-        Ok(p1b.SecretZone.Count > 0 && p1b.SecretZone.All(sec => sec.Power?.Trigger != null),
-            "fix1: WON_053t4 placed active Paladin secrets");
+        Ok(p1b.SecretZone.Count > 0 && p1b.SecretZone.All(sec => sec.Power?.Trigger != null && !p1b.SetasideZone.Contains(sec)),
+            "fix1: WON_053t4 placed active Paladin secrets not duplicated in SetasideZone");
         int palBefore = p1b.SecretZone.Count;
         var p1bDummy = PutMinion(p1b, "CS2_182");
         End(g1b);
+        var oppPlayed = PlayCard(g1b, g1b.Player2, Add(g1b.Player2, "CS2_182"));
         var attacker = PutMinion(g1b.Player2, "CS2_182");
         attacker.IsExhausted = false;
         Attack(g1b, attacker, p1b.Hero);
         Kill(g1b, p1bDummy);
         PlayCard(g1b, g1b.Player2, Add(g1b.Player2, "CS2_029"), p1b.Hero);
-        Ok(p1b.SecretZone.Count < palBefore || p1b.BoardZone.Count > 0 || p1b.HandZone.Count > 0,
-            "fix1: WON_053t4 secrets activated (triggered or armed cleanly)");
+        _ = oppPlayed;
+        Ok(p1b.SecretZone.Count < palBefore,
+            $"fix1: at least one WON_053t4 Paladin Secret actually fired and was consumed (before={palBefore}, after={p1b.SecretZone.Count})");
 
         // #2: WON_014s Invigorate grants an EMPTY Mana Crystal (uses ChangeManaCrystal).
         var g2 = Fixture(103, CardClass.DRUID);
@@ -742,15 +745,24 @@ internal static class WondersProof
         Ok(p6b.BoardZone.Count(m => m.Card.Id == "WON_011" && m.IsDormant) == 1,
             "fix6: Unearthed Raptor copying WON_011 Deathrattle summoned Dormant WON_011");
 
-        // #7: Doomcaller (OG_255) detects dead WON_135 and shuffles WON_135 back into deck.
+        // #7: Doomcaller (OG_255) ignores discarded C'Thun and restores the genuinely dead printing (WON_135).
+        var g7neg = Fixture(117, CardClass.DRUID);
+        var p7neg = g7neg.Player1;
+        ClearDeck(p7neg);
+        Generic.DiscardBlock(p7neg, Add(p7neg, "WON_135"));
+        PlayCard(g7neg, p7neg, Add(p7neg, "OG_255"));
+        Ok(!p7neg.DeckZone.Any(c => c.Card.Id == "WON_135" || c.Card.Id == "OG_280"),
+            "fix7: Doomcaller ignored discarded WON_135");
+
         var g7 = Fixture(113, CardClass.DRUID);
         var p7 = g7.Player1;
         ClearDeck(p7);
         var deadCthun = PutMinion(p7, "WON_135");
         Kill(g7, deadCthun);
+        Generic.DiscardBlock(p7, Add(p7, "OG_280")); // decoy discarded after genuine death
         PlayCard(g7, p7, Add(p7, "OG_255")); // Doomcaller
-        Ok(p7.DeckZone.Any(c => c.Card.Id == "WON_135"),
-            "fix7: Doomcaller resurrected dead WON_135 printing into deck");
+        Ok(p7.DeckZone.Any(c => c.Card.Id == "WON_135") && !p7.DeckZone.Any(c => c.Card.Id == "OG_280"),
+            "fix7: Doomcaller resurrected genuinely dead WON_135 printing (ignoring discarded OG_280)");
 
         // #8: Trial of the Jormungars (WON_028) preserves deck enchantments via Generic.Copy.
         var g8 = Fixture(114, CardClass.HUNTER);

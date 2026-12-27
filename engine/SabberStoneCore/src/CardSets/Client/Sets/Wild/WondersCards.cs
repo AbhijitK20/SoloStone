@@ -166,7 +166,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                         pool.RemoveAt(idx);
                         if (c.SecretZone.HasSameCard(secretDef)) continue;
                         var secret = (Spell)Entity.FromCard(c, secretDef,
-                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.SetasideZone);
+                            new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id });
                         ComplexTask.PlaceSecret(secret);
                         if (secret.Zone == c.SecretZone)
                             Generic.AddEnchantmentBlock(g, Cards.FromId("WON_040e"), (IPlayable)s, c, secret.Id, 0, 0);
@@ -389,7 +389,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                             pool.RemoveAt(idx);
                             if (c.SecretZone.HasSameCard(def)) continue;
                             var secret = (Spell)Entity.FromCard(c, def,
-                                new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id }, c.SetasideZone);
+                                new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id });
                             ComplexTask.PlaceSecret(secret);
                         }
                         s[GameTag.LOCATION_ACTION_COOLDOWN] = 1;
