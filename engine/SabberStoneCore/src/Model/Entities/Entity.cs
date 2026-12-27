@@ -288,6 +288,10 @@ namespace SabberStoneCore.Model.Entities
                     || t == GameTag.ALTERNATE_MOUSE_OVER_CARD || t == GameTag.ENCHANTMENT_BANNER_TEXT
                     || (int)t == 4239 || (int)t == 4240
                     || t == GameTag.PREPARED || t == GameTag.IS_USING_PREPARE_OPTION || t == GameTag.PREPARE_REVEALED
+                    || t == Actions.StarshipRules.StarshipTag || t == Actions.StarshipRules.LaunchpadTag
+                    || t == Actions.StarshipRules.LaunchpadAbilityTag || t == Actions.StarshipRules.LaunchCostDiscountTag
+                    || t == Actions.StarshipRules.LaunchTriggerTag || t == Actions.StarshipRules.IsRelaunchedTag
+                    || t == Actions.StarshipRules.HideHealthNumberTag
                     || ((t == GameTag.QUEST_REWARD_DATABASE_ID || t == GameTag.REPEATABLE)
                         && this is Spell && QuestDefinition.TryGet(Card.AssetId, out _))))
 					if (value + (AuraEffects?[t] ?? 0) != this[t])
@@ -357,6 +361,12 @@ namespace SabberStoneCore.Model.Entities
                 ? previous.ChooseOnePlayables : null;
 
 			tags = tags ?? new EntityData();
+			if (game.TryRunScriptDataNum1(controller, card.Id, out int scriptDataNum1)
+				&& !tags.ContainsKey(GameTag.TAG_SCRIPT_DATA_NUM_1))
+			{
+				tags[GameTag.TAG_SCRIPT_DATA_NUM_1] = scriptDataNum1;
+			}
+            if (Actions.TitansAnomalyRules.Golden(controller.Game, card)) tags[GameTag.PREMIUM] = 1;
 			//tags[GameTag.CARD_ID] = card.AssetId;
 
 			//if (creator != null)
@@ -449,6 +459,12 @@ namespace SabberStoneCore.Model.Entities
 				else
 				{
 					var full = PowerHistoryBuilder.FullEntity(result);
+					if (result is Hero hero && tags.ContainsKey(GameTag.HEALTH) && hero[GameTag.ZONE] == (int)Enums.Zone.PLAY)
+					{
+						// A hero installed directly in play carries maximum Health alongside its starting damage.
+						full.Entity.Tags[GameTag.HEALTH] = hero.BaseHealth;
+						full.HealthIsMaximum = true;
+					}
 					full.RebornFrom = rebornFrom;
 					controller.Game.PowerHistory.Add(full);
 				}

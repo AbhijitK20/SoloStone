@@ -16,6 +16,9 @@ if (args.Length >= 1 && args[0] == "--monster-hunt-boss-ai")
     MonsterHuntBossAiProof.Run(args.Skip(1).ToArray());
     return;
 }
+if (args.Contains("--titans-public-collectibles")) { TitansAggregateProof.Inventory(); return; }
+if (args.Contains("--titans-aggregate")) { TitansAggregateProof.Mechanics(); return; }
+if (args.Contains("--titans-class-wave-a")) { TitansClassWaveAProof.Run(); return; }
 if (args.Contains("--ai-frontier-only")) { AiFrontierProof.Run(); return; }
 if (args.Contains("--renew-replay")) { Environment.Exit(PinnedReplayEngineProof.Renew(args)); return; }
 if (args.Contains("--rerecord-replay")) { Environment.Exit(PinnedReplayEngineProof.Rerecord(args)); return; }
@@ -33,6 +36,7 @@ if (args.Contains("--wrathspike-only")) { StandardSetsProof.Run(selectedProofs: 
 if (args.Contains("--scorching-winds-only")) { StandardSetsProof.Run(selectedProofs: new Action[] { ScorchingWindsProof.Run }); return; }
 if (args.Contains("--nefarian-only")) { NefarianRisesProof.Run(); return; }
 if (args.Contains("--league-revival-only")) { LeagueRevivalProof.Run(); return; }
+if (args.Contains("--blackrock-crash-only")) { BlackrockCrashProof.Run(); return; }
 if (args.Contains("--brawl-only")) { BrawlProof.Run(); return; }
 if (args.Contains("--classic-legacy-fixtures")) { WildSetsProof.RunClassic(); return; }
 if (args.Contains("--uldum")) { UldumProof.Run(); return; }
@@ -41,10 +45,16 @@ if (args.Contains("--wild-greatest-hits")) { WildGreatestHitsProof.Run(); return
 if (args.Contains("--stormwind-low-risk-only")) { StormwindLowRiskProof.Run(); return; }
 if (args.Contains("--barrens-ranked-only")) { BarrensRankedSpellsProof.Run(); return; }
 if (args.Contains("--black-temple")) { BlackTempleProof.Run(); return; }
+if (args.Contains("--duels-primitives")) { DuelsEnginePrimitivesProof.Run(); return; }
+if (args.Contains("--duels-heroes")) { DuelsHeroesProof.Run(); return; }
+if (args.Contains("--duels-treasures")) { DuelsTreasuresProof.Run(); return; }
+if (args.Contains("--duels-season1")) { DuelsSeason1Proof.Run(); return; }
+if (args.Contains("--darkmoon")) { DarkmoonFaireProof.Run(); return; }
 if (args.Contains("--dragons")) { DragonsProof.Run(); return; }
 if (args.Contains("--wild-quick-wins")) { WildQuickWinsProof.Run(); return; }
 if (args.Contains("--barrens-battlecries")) { BarrensBattlecriesProof.Run(); return; }
 if (args.Contains("--wild-nathria-low-risk")) { WildNathriaLowRiskProof.Run(); return; }
+if (args.Contains("--wild-sc-only")) { StarcraftNonStarshipProof.Run(); return; }
 if (args.Contains("--early-wild")) { SabberStoneCore.EngineProof.EarlyWildNaxxBrmLoeProof.Run(); EarlyWildGvgProof.Run(); return; }
 if (args.Contains("--kraken")) { KrakenOgProof.Run(); KrakenKaraGangsProof.Run(); return; }
 if (args.Contains("--tgt-completion")) { TgtCompletionProof.Run(); return; }
@@ -301,6 +311,18 @@ if (args.Contains("--cross-class-only"))
     return;
 }
 
+if (args.Contains("--titans-magnetic-only")) { TitansMagneticProof.Run(); return; }
+if (args.Contains("--titans-wave-two")) { TitansCardWaveTwoProof.Run(); return; }
+if (args.Contains("--titans-wave-three")) { TitansCardWaveThreeProof.Run(); return; }
+if (args.Contains("--titans-wave-four")) { TitansCardWaveFourProof.Run(); return; }
+if (args.Contains("--conductivity-only")) { TitansConductivityProof.Run(); return; }
+if (args.Contains("--titans-druid-paladin")) { TitansDruidPaladinProof.Run(); return; }
+if (args.Contains("--plague-only")) { TitansPlagueProof.Run(); return; }
+if (args.Contains("--titans-neutral-discover")) { TitansNeutralDiscoverProof.Run(); return; }
+if (args.Contains("--titans-wave-one")) { TitansCardWaveOneProof.Run(); return; }
+if (args.Contains("--native-titans-only")) { NativeTitansProof.Run(); return; }
+if (args.Contains("--forge-only")) { ForgeProof.Run(); return; }
+
 if (args.Contains("--prepare-only"))
 {
     PrepareProof.Run();
@@ -429,6 +451,8 @@ if (args.Contains("--tokenmeta-only"))
 if (args.Contains("--bonus-review-only")) { BonusCopyRegressionProof.Run(); return; }
 
 if (args.Contains("--bonus-cards-only")) { StandardSetsProof.Run(selectedProofs: new Action[] { StoryOfGalvadonProof.Run, TyrannogillProof.Run, ShadowsOfYesterdayProof.Run, FrontlineIronbornProof.Run, DreamboundRaptorProof.Run, VioletPunisherProof.Run, StranglevineProof.Run, TwistedMonstrosityProof.Run }); return; }
+if (args.Contains("--ignis-battlecry-only")) { IgnisBattlecryProof.Run(); return; }
+if (args.Contains("--ignis-weapons-only")) { IgnisWeaponProof.Run(); return; }
 if (args.Contains("--bonus-effects-only")) { BonusEffectsProof.Run(); return; }
 
 if (args.Contains("--standard-sets-only"))
@@ -671,6 +695,7 @@ Console.WriteLine("PASS parallel seeded game isolation");
 DeathAuraTimingProof.Run();
 NefarianRisesProof.Run();
 LeagueRevivalProof.Run();
+BlackrockCrashProof.Run();
 BrawlProof.Run();
 PoisonousDamageProof.Run();
 TargetingRulesProof.Run();
@@ -693,6 +718,8 @@ WildPrintingProof.Run();
 CoreReprintsProof.Run();
 Core2026Proof.Run();
 ForcedAttackBudgetProof.Run();
+IgnisWeaponProof.Run();
+IgnisBattlecryProof.Run();
 BonusEffectsProof.Run();
 EnemyBoardCopyProof.Run();
 StandardSetsProof.Run();
@@ -700,6 +727,11 @@ UldumProof.Run();
 WildSetsProof.Run();
 WildGreatestHitsProof.Run();
 BlackTempleProof.Run();
+DuelsEnginePrimitivesProof.Run();
+DuelsHeroesProof.Run();
+DuelsTreasuresProof.Run();
+DuelsSeason1Proof.Run();
+DarkmoonFaireProof.Run();
 DragonsProof.Run();
 WildQuickWinsProof.Run();
 BarrensBattlecriesProof.Run();
@@ -755,6 +787,18 @@ HeraldProof.Run();
 CrossClassPlayabilityProof.Run(keywordOnly: false); // ~10 s for every implemented collectible: no sample mode
 ColossalProof.Run();
 FabledProof.Run();
+ForgeProof.Run();
+TitansCardWaveOneProof.Run();
+TitansMagneticProof.Run();
+TitansCardWaveTwoProof.Run();
+TitansCardWaveThreeProof.Run();
+TitansCardWaveFourProof.Run();
+TitansConductivityProof.Run();
+TitansDruidPaladinProof.Run();
+TitansClassWaveAProof.Run();
+NativeTitansProof.Run();
+TitansPlagueProof.Run();
+TitansNeutralDiscoverProof.Run();
 PrepareProof.Run();
 OutcastProof.Run();
 StateTaskListDeterminismProof.Run();

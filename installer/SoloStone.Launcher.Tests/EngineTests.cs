@@ -1008,6 +1008,60 @@ static partial class Program
         arenaGroups.Engine().RestoreBackup(arenaGroupsRollback.BackupId);
         Check(File.ReadAllText(arenaGroupsPath)==ProfileXml(29) && arenaGroups.Engine().Rollback().Outcome==RollbackOutcome.Done,
             "the original V29 backup allows rollback");
+
+        // V31 attaches Dalaran Heist, Tombs of Terror, Dungeon Run boss, and Co-op feats/skins/card backs and run
+        // tie/debug markers; a V30 build rejects those hero skin IDs and ledgers, so a V31 save must stop every rollback to V30.
+        var advFeats=NewFixture(temp,profile:ProfileXml(30),saveSchema:30);
+        Check(Update(advFeats,"2.2.0",31).Outcome==UpdateOutcome.Swapped,"swap from V30 to adventure feats V31");
+        string advFeatsCode=advFeats.Code, advFeatsPath=Path.Combine(advFeats.Saves,"profile.xml");
+        string advFeatsSave=ProfileXml(31).Replace("</LocalProfileData>",
+            "<DalaranHeistFeatUnlocks><LocalDalaranHeistFeatUnlock><Id>dalaran-heist-clear-mage</Id>"
+            +"<UnlockedUtc>2026-12-23T00:00:00.0000000Z</UnlockedUtc><Shown>true</Shown></LocalDalaranHeistFeatUnlock></DalaranHeistFeatUnlocks>"
+            +"<OwnedHeroSkins><string>DALA_Rakanishu</string></OwnedHeroSkins>"
+            +"<FavoriteHeroSkins><LocalHeroFavorite><Class>HERO_08</Class><HeroCardId>DALA_Rakanishu</HeroCardId></LocalHeroFavorite></FavoriteHeroSkins></LocalProfileData>");
+        File.WriteAllText(advFeatsPath,advFeatsSave);
+        var advFeatsTimeout=advFeats.Engine().ReportHealth(HealthOutcome.RetryLater,"First start timed out.");
+        Check(!advFeatsTimeout.Restored && advFeats.Engine().JournalActive && advFeats.Code==advFeatsCode && File.ReadAllText(advFeatsPath)==advFeatsSave,
+            "a V31 adventure feats save blocks automatic rollback to V30");
+        var advFeatsRollback=advFeats.Engine().Rollback();
+        Check(advFeatsRollback.Outcome==RollbackOutcome.SaveSchemaTooNew && advFeatsRollback.OffersBackup
+            && new Backups(advFeats.Root).Verified(advFeatsRollback.BackupId).SaveSchema==30
+            && advFeats.Code==advFeatsCode && File.ReadAllText(advFeatsPath)==advFeatsSave,
+            "manual rollback offers the V30 backup and leaves the V31 adventure feats save intact");
+
+        advFeats.Engine().RestoreBackup(advFeatsRollback.BackupId);
+        Check(File.ReadAllText(advFeatsPath)==ProfileXml(30) && advFeats.Engine().Rollback().Outcome==RollbackOutcome.Done,
+            "the original V30 backup allows rollback");
+
+        var darkmoon=NewFixture(temp,profile:ProfileXml(31),saveSchema:31);
+        Check(Update(darkmoon,"2.3.0",32).Outcome==UpdateOutcome.Swapped,"swap from V31 to Darkmoon V32");
+        string darkmoonCode=darkmoon.Code, darkmoonPath=Path.Combine(darkmoon.Saves,"profile.xml");
+        string darkmoonSave=ProfileXml(32);
+        File.WriteAllText(darkmoonPath,darkmoonSave);
+        var darkmoonTimeout=darkmoon.Engine().ReportHealth(HealthOutcome.RetryLater,"First start timed out.");
+        Check(!darkmoonTimeout.Restored && darkmoon.Engine().JournalActive && darkmoon.Code==darkmoonCode && File.ReadAllText(darkmoonPath)==darkmoonSave,
+            "a V32 Darkmoon save blocks automatic rollback to V31");
+        var darkmoonRollback=darkmoon.Engine().Rollback();
+        Check(darkmoonRollback.Outcome==RollbackOutcome.SaveSchemaTooNew && darkmoonRollback.OffersBackup
+            && new Backups(darkmoon.Root).Verified(darkmoonRollback.BackupId).SaveSchema==31
+            && darkmoon.Code==darkmoonCode && File.ReadAllText(darkmoonPath)==darkmoonSave,
+            "manual rollback offers the V31 backup and leaves the V32 Darkmoon save intact");
+
+        var blackrock=NewFixture(temp,profile:ProfileXml(32),saveSchema:32);
+        Check(Update(blackrock,"2.4.0",33).Outcome==UpdateOutcome.Swapped,"swap from V32 to Blackrock V33");
+        string blackrockCode=blackrock.Code, blackrockPath=Path.Combine(blackrock.Saves,"profile.xml");
+        string blackrockSave=ProfileXml(33).Replace("</LocalProfileData>",
+            "<SoloBrawlFeatUnlocks><LocalSoloBrawlFeatUnlock><Id>solo-brawls-blackrock-crash</Id>"
+            + "<UnlockedUtc>2026-12-27T00:00:00.0000000Z</UnlockedUtc></LocalSoloBrawlFeatUnlock></SoloBrawlFeatUnlocks></LocalProfileData>");
+        File.WriteAllText(blackrockPath,blackrockSave);
+        var blackrockTimeout=blackrock.Engine().ReportHealth(HealthOutcome.RetryLater,"First start timed out.");
+        Check(!blackrockTimeout.Restored && blackrock.Engine().JournalActive && blackrock.Code==blackrockCode && File.ReadAllText(blackrockPath)==blackrockSave,
+            "a V33 Blackrock save blocks automatic rollback to V32");
+        var blackrockRollback=blackrock.Engine().Rollback();
+        Check(blackrockRollback.Outcome==RollbackOutcome.SaveSchemaTooNew && blackrockRollback.OffersBackup
+            && new Backups(blackrock.Root).Verified(blackrockRollback.BackupId).SaveSchema==32
+            && blackrock.Code==blackrockCode && File.ReadAllText(blackrockPath)==blackrockSave,
+            "manual rollback offers the V32 backup and leaves the V33 Blackrock save intact");
         // The same number on both sides is what lets a rollback through: two releases sharing V21 roll back over each other's save.
         var sameNumber=NewFixture(temp,profile:ProfileXml(21),saveSchema:21);
         Check(Update(sameNumber,"2.0.0",21).Outcome==UpdateOutcome.Swapped,"swap between two V21 releases");

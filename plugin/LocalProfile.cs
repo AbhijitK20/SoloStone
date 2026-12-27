@@ -406,6 +406,14 @@ public sealed class LocalProfileData
     public bool ShouldSerializeMonsterHuntFeatUnlocks() => MonsterHuntFeatUnlocks?.Count > 0;
     public List<LocalSoloBrawlFeatUnlock> SoloBrawlFeatUnlocks = new List<LocalSoloBrawlFeatUnlock>();
     public bool ShouldSerializeSoloBrawlFeatUnlocks() => SoloBrawlFeatUnlocks?.Count > 0;
+    public List<LocalDalaranHeistFeatUnlock> DalaranHeistFeatUnlocks = new List<LocalDalaranHeistFeatUnlock>();
+    public bool ShouldSerializeDalaranHeistFeatUnlocks() => DalaranHeistFeatUnlocks?.Count > 0;
+    public List<LocalTombsOfTerrorFeatUnlock> TombsOfTerrorFeatUnlocks = new List<LocalTombsOfTerrorFeatUnlock>();
+    public bool ShouldSerializeTombsOfTerrorFeatUnlocks() => TombsOfTerrorFeatUnlocks?.Count > 0;
+    public List<LocalCoopStats> CoopStats = new List<LocalCoopStats>();
+    public bool ShouldSerializeCoopStats() => CoopStats?.Count > 0;
+    public List<LocalCoopFeatUnlock> CoopFeatUnlocks = new List<LocalCoopFeatUnlock>();
+    public bool ShouldSerializeCoopFeatUnlocks() => CoopFeatUnlocks?.Count > 0;
     public List<string> PendingAchievementToastMatchIds = new List<string>();
     [XmlIgnore] public bool PendingAchievementToastMatchIdsSpecified;
     public LocalCardTokens CardTokens = new LocalCardTokens();
@@ -539,6 +547,19 @@ public sealed class LocalRunSlot
     public bool ShouldSerializeCardBacks() => CardBacks != null && CardBacks.Count != 0;
     public List<int> UnshownCardBacks = new List<int>();
     public bool ShouldSerializeUnshownCardBacks() => UnshownCardBacks != null && UnshownCardBacks.Count != 0;
+    // Paid Heroic Duels draft: fee already charged and the 4 offered hero card IDs persisted so closing/reopening
+    // the client preserves the paid entry without rerolling the 4 heroes.
+    public bool PendingHeroic;
+    public bool ShouldSerializePendingHeroic() => PendingHeroic;
+    public List<string> PendingHeroicHeroes = new List<string>();
+    public bool ShouldSerializePendingHeroicHeroes() => PendingHeroicHeroes != null && PendingHeroicHeroes.Count != 0;
+    // Duels ratings and best single-run win count (displayed in the native Duels lobby).
+    public int CasualRating;
+    public bool ShouldSerializeCasualRating() => CasualRating != 0;
+    public int PaidRating;
+    public bool ShouldSerializePaidRating() => PaidRating != 0;
+    public int BestRunWins;
+    public bool ShouldSerializeBestRunWins() => BestRunWins != 0;
 }
 
 // What one finished run paid (#27): the row of the run reward table (data/runs/rewards-v1.json) its bosses defeated chose,
@@ -607,13 +628,25 @@ public sealed class LocalRunRecord
     public List<string> BossesFought = new List<string>();
     public List<string> Defeated = new List<string>();
     public int BossesDefeated;
+    public int Losses;
+    public bool ShouldSerializeLosses() => Losses > 0;
+    public string HeroPower;
+    public string SignatureTreasure;
     public string NextBoss;
     public string LostTo;
     public List<string> PendingRewards = new List<string>();
     public LocalRunOffer Offer;
     public bool RunEndSeen;
     public bool DebugRun;
+    public bool HadTie;
     public bool ShouldSerializeDebugRun() => DebugRun;
+    public bool Heroic;
+    public bool ShouldSerializeHeroic() => Heroic;
+    public bool ShouldSerializeHadTie() => HadTie;
+    public long StartedUnixSeconds;
+    public bool ShouldSerializeStartedUnixSeconds() => StartedUnixSeconds > 0;
+    public int CompletedSeconds;
+    public bool ShouldSerializeCompletedSeconds() => CompletedSeconds > 0;
 }
 
 public sealed class LocalRunOffer
@@ -725,13 +758,20 @@ public sealed partial class LocalProfile : IDisposable
     // V26 (#638): League Revival persists TB_LEAGUE_REVIVAL_Elise ownership and favourites, which V25 rejects.
     // V27: difficulty slots, typed chapter progress, deck slots, and tavern/checkpoint fields.
     private const int RunLayoutVersion = 27;
+    private const int AdventureFeatsVersion = 31;
     // V28: Wild expansion packs persist per-expansion unopened packs and counters, which a V27 build cannot read;
     // every V27 save upgrades with a .v27.bak backup.
     // V29: Monster Hunt clear/Final Challenge feats persist hunter/Hagatha hero skin ownership and favourites, which
     // a V28 build rejects during purchase/favourite validation; every V28 save upgrades with a .v28.bak backup.
     // V30 (#721): updates 20 Arena legendary packages which a V29 build's ArenaRun.Validate() rejects on load;
     // every V29 save upgrades with a .v29.bak backup.
-    private const int CurrentVersion = 30;
+    // V31: Dalaran Heist, Tombs of Terror, Dungeon Run boss, and Co-op feats/skins/card backs and run tie/debug
+    // markers; a V30 build rejects those hero skin IDs and ledgers. Every V30 save upgrades with a .v30.bak backup.
+    // V32 persists Darkmoon Faire pack types and shop product IDs unknown to V31.
+    // V33 adds timed Blackrock runs and four feats that V32 rejects. Every V32 save upgrades with a .v32.bak backup.
+    // V34: Duels runs persist Heroic/PendingHeroic/ratings/BestRunWins, 0-win Heroic reward receipts, and relaxed
+    // active-run lists that V33 rejects on load; every V33 save upgrades with a .v33.bak backup.
+    private const int CurrentVersion = 34;
     internal const int SaveVersion = CurrentVersion;
     internal const string ClassicFormat = "Classic";
     internal const string StandardFormat = "Standard";
@@ -931,7 +971,10 @@ public sealed partial class LocalProfile : IDisposable
     public string PendingNonMatchAchievementNoticeId => data.PendingNonMatchAchievementNoticeId
         ?? data.DungeonRunFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id
         ?? data.MonsterHuntFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id
-        ?? data.SoloBrawlFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id;
+        ?? data.SoloBrawlFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id
+        ?? data.DalaranHeistFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id
+        ?? data.TombsOfTerrorFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id
+        ?? data.CoopFeatUnlocks.FirstOrDefault(row => !row.Shown && !RunFeatHidden(row.Id))?.Id;
 
 #if STANDARD_PROOF
     internal static LocalProfile OpenSnapshot(string path)
@@ -945,7 +988,7 @@ public sealed partial class LocalProfile : IDisposable
 
     // Versions the constructor loads (older ones are upgraded in place). The startup preflight shares this so the two cannot drift.
     internal static bool IsSupportedVersion(int version) =>
-        version == 13 || version == 14 || version == 15 || version == ClassicMigrationVersion || version == 17 || version == 18 || version == 19 || version == 20 || version == 21 || version == 22 || version == 23 || version == 24 || version == 25 || version == 26 || version == 27 || version == 28 || version == 29 || version == CurrentVersion;
+        version == 13 || version == 14 || version == 15 || version == ClassicMigrationVersion || version == 17 || version == 18 || version == 19 || version == 20 || version == 21 || version == 22 || version == 23 || version == 24 || version == 25 || version == 26 || version == 27 || version == 28 || version == 29 || version == 30 || version == AdventureFeatsVersion || version == 32 || version == 33 || version == CurrentVersion;
 
     public LocalProfile(string path) : this(path, false) { }
 
@@ -1003,10 +1046,14 @@ public sealed partial class LocalProfile : IDisposable
                 }
                 if (upgrade) loaded.Version = CurrentVersion;
                 var classicMigration = fromVersion < ClassicMigrationVersion ? MigrateClassicToV16(loaded) : Array.Empty<string>();
-                bool huntSkinsBackfilled = BackfillMonsterHuntHeroSkins(loaded);
-                bool brawlSkinsBackfilled = BackfillSoloBrawlHeroSkins(loaded);
+                bool adventureCosmeticsBackfilled = BackfillAdventureFeatCosmetics(loaded);
                 bool classicLegendBackRestored = RestoreClassicLegendCardBack(loaded);
                 if (fromVersion < RunLayoutVersion) MigrateRunLayout(loaded);
+                if (fromVersion < AdventureFeatsVersion)
+                {
+                    MigrateRunDebugProvenance(loaded);
+                    BackfillLegacyAdventureConsumables(loaded);
+                }
                 ValidateV14(loaded, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
                 if (upgrade && !snapshot) {
                     EnsureBackup(File.ReadAllBytes(this.path), fromVersion);
@@ -1019,7 +1066,7 @@ public sealed partial class LocalProfile : IDisposable
                 if (paceChanged && !snapshot) loaded.GrindTier = successor.Id;
                 var repaired = RepairDeckPremiums(loaded, profileOptions.AllCosmetics);
                 var reprintGrants = GrantClassicReprints(loaded);
-                bool granted = huntSkinsBackfilled | brawlSkinsBackfilled | AdoptAchievementHeroSkins(loaded) | GrantCoreUnlocks(loaded) | reprintGrants.Count > 0 | GrantClassRewards(loaded, null) | LocalCardMastery.Grant(loaded, null);
+                bool granted = adventureCosmeticsBackfilled | AdoptAchievementHeroSkins(loaded) | GrantCoreUnlocks(loaded) | reprintGrants.Count > 0 | GrantClassRewards(loaded, null) | LocalCardMastery.Grant(loaded, null);
                 if ((granted || classicLegendBackRestored || paceChanged || repaired.Count > 0) && !snapshot) { Commit(loaded); LogDeckRepairs(repaired); LogDeckRepairs(reprintGrants); }
                 else data = loaded;
             }
@@ -1379,13 +1426,24 @@ public sealed partial class LocalProfile : IDisposable
         return settled.Any(row => row.NpcId == match.NpcId && row.RivalGold > 0) ? 0 : LocalNpcRecord.RivalSettleGold;
     }
 
+    static partial void RecoverInterruptedHeroicDuels(LocalProfileData replay, LocalRunSlot slot);
+
     public void RecoverInterrupted()
     {
         if (RunFightUnderway(data))
         {
-            // A run fight a quit or crash interrupted is fought again: only the marker clears; the run stays as it was.
+            // Non-Heroic run fights interrupted by a quit or crash are fought again: only the marker clears.
+            // Heroic Duels fights count as a settled loss (and pay out/end at 3 losses) so Alt+F4 cannot farm rewards.
             var replay = Snapshot();
-            foreach (var slot in replay.Runs) { slot.FightId = null; slot.BonusFightId = null; }
+            foreach (var slot in replay.Runs)
+            {
+                if (slot.FightId != null && slot.Definition != null
+                    && slot.Definition.StartsWith("duels-", StringComparison.Ordinal)
+                    && slot.Run != null && slot.Run.Heroic && slot.Run.Status == "Active" && !slot.Run.DebugRun)
+                    RecoverInterruptedHeroicDuels(replay, slot);
+                slot.FightId = null;
+                slot.BonusFightId = null;
+            }
             Commit(replay);
         }
         if (data.Pending == null) return;
@@ -1619,6 +1677,13 @@ public sealed partial class LocalProfile : IDisposable
             saved.Name = deck.Name; saved.Hero = deck.Hero; saved.Cards = deck.CardIds;
         }
         Commit(next);
+    }
+
+    public bool HasDraft(long id)
+    {
+        for (int i = 0; i < data.CustomDecks.Count; i++)
+            if (data.CustomDecks[i].Id == id) return true;
+        return false;
     }
 
     public LocalCustomDeck GetDraft(long id) => Copy(data.CustomDecks.SingleOrDefault(deck => deck.Id == id));
@@ -2318,6 +2383,8 @@ public sealed partial class LocalProfile : IDisposable
     private static Dictionary<string, int> XpMap(LocalProfileData profile) => profile.ClassXp
         .ToDictionary(entry => entry.Hero, entry => entry.Xp, StringComparer.Ordinal);
 
+    internal static bool IsFreeLegacyCard(string id) => LocalDecks.IsFreeLegacyCard(id);
+
     internal static Dictionary<string, int> OwnedCollection(LocalProfileData profile, bool availableOnly = true)
     {
         var owned = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -2328,6 +2395,8 @@ public sealed partial class LocalProfile : IDisposable
         foreach (var card in LocalDecks.ClassicCards.Value.Where(c => c.Rarity == SabberStoneCore.Enums.Rarity.FREE))
             foreach (string id in LocalDecks.VisibleCollectionPrintings(card.Id))
                 owned[id] = Math.Max(owned.TryGetValue(id, out int copies) ? copies : 0, card.MaxAllowedInDeck);
+        foreach (string id in LocalDecks.FreeLegacyIds)
+            owned[id] = Math.Max(owned.TryGetValue(id, out int copies) ? copies : 0, 2);
         foreach (var card in profile.CoreGrants)
             if (!availableOnly || LocalCoreProgression.IsAvailable(card.Id))
                 owned[card.Id] = card.Count;
@@ -2472,6 +2541,14 @@ public sealed partial class LocalProfile : IDisposable
         MonsterHuntFeatUnlocks = data.MonsterHuntFeatUnlocks.Select(row => new LocalMonsterHuntFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
         SoloBrawlFeatUnlocks = data.SoloBrawlFeatUnlocks.Select(row => new LocalSoloBrawlFeatUnlock {
+            Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
+        DalaranHeistFeatUnlocks = data.DalaranHeistFeatUnlocks.Select(row => new LocalDalaranHeistFeatUnlock {
+            Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
+        TombsOfTerrorFeatUnlocks = data.TombsOfTerrorFeatUnlocks.Select(row => new LocalTombsOfTerrorFeatUnlock {
+            Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
+        CoopStats = data.CoopStats.Select(row => new LocalCoopStats {
+            Id = row.Id, Wins = row.Wins, DebugWins = row.DebugWins }).ToList(),
+        CoopFeatUnlocks = data.CoopFeatUnlocks.Select(row => new LocalCoopFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
         PendingAchievementToastMatchIds = AchievementToastIds(data).ToList(), PendingAchievementToastMatchIdsSpecified = true,
         CardTokens = Copy(data.CardTokens), DeckKits = data.DeckKits.Select(Copy).ToList(), Trophies = data.Trophies.Select(Copy).ToList(),
@@ -2723,6 +2800,7 @@ public sealed partial class LocalProfile : IDisposable
             Require(slot.ChapterProgress != null && slot.ChapterProgress.All(row => row != null && ValidName(row.ChapterId, 64)
                     && OptionalId(row.CheckpointBossId) && (row.CheckpointBossId == null) == !row.RemainingBossHealth.HasValue
                     && (!row.RemainingBossHealth.HasValue || row.RemainingBossHealth > 0)
+                    && (!row.DebugCleared || row.Cleared)
                     && row.ClearLoadouts != null && (row.Cleared || row.ClearLoadouts.Count == 0)
                     && row.ClearLoadouts.All(loadout => loadout != null && ValidName(loadout.HeroId, 64) && OptionalId(loadout.HeroPowerId)
                         && OptionalId(loadout.StarterDeckId) && OptionalId(loadout.SignatureTreasureId))
@@ -2730,13 +2808,15 @@ public sealed partial class LocalProfile : IDisposable
                 && slot.ChapterProgress.Select(row => row.ChapterId).Distinct(StringComparer.Ordinal).Count() == slot.ChapterProgress.Count,
                 slot.Definition + " chapter progress");
             Require(slot.Counters != null && slot.Counters.All(row => row != null && ValidName(row.HeroId, 64)
-                    && ValidName(row.CounterId, 64) && row.Value >= 0)
+                    && ValidName(row.CounterId, 64) && row.Value >= 0 && row.DebugValue >= 0 && row.DebugValue <= row.Value)
                 && slot.Counters.Select(row => (row.HeroId, row.CounterId)).Distinct().Count() == slot.Counters.Count,
                 slot.Definition + " counters");
             Require(slot.BonusFightId == null || ValidName(slot.BonusFightId, 64), slot.Definition + " bonus fight marker");
             Require(!slot.BonusDebugWin || slot.BonusDefeated, slot.Definition + " bonus debug marker");
             Require(Ids(slot.UnlockedTreasures) && slot.UnlockedTreasures.Distinct(StringComparer.Ordinal).Count() == slot.UnlockedTreasures.Count, slot.Definition + " unlocked treasures");
-            Require(slot.Wins != null && slot.Wins.All(w => w != null && ValidName(w.Class, 32) && w.Bosses >= 0 && w.Runs >= 0 && w.Runs <= w.Bosses
+            bool isDuels = slot.Definition.StartsWith("duels-", StringComparison.Ordinal);
+            Require(slot.Wins != null && slot.Wins.All(w => w != null && ValidName(w.Class, 32) && w.Bosses >= 0 && w.Runs >= 0
+                    && (isDuels ? (w.Runs == 0 || w.Bosses > 0) : w.Runs <= w.Bosses)
                     && w.DebugRuns >= 0 && w.DebugRuns <= w.Runs)
                 && slot.Wins.Select(w => w.Class).Distinct(StringComparer.Ordinal).Count() == slot.Wins.Count, slot.Definition + " wins");
             // A chapter is cleared only by the won run that counts in Wins in the same commit (ResolveRunFight), and neither
@@ -2760,10 +2840,14 @@ public sealed partial class LocalProfile : IDisposable
                 && slot.RunRewards.Count(receipt => receipt?.Shown == true) <= LocalProfile.MaximumRunRewardReceipts
                 && slot.RunRewards.All(r => r != null)
                 && slot.RunRewards.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count() == slot.RunRewards.Count, slot.Definition + " run reward receipts");
+            Require(slot.CasualRating >= 0 && slot.PaidRating >= 0 && slot.BestRunWins >= 0, slot.Definition + " duels ratings/wins");
+            Require(slot.PendingHeroicHeroes != null
+                && (slot.PendingHeroic ? Ids(slot.PendingHeroicHeroes, false) : slot.PendingHeroicHeroes.Count == 0),
+                slot.Definition + " pending heroic heroes");
             foreach (var receipt in slot.RunRewards)
                 Require(Guid.TryParseExact(receipt.Id, "D", out _) && receipt.Definition == slot.Definition
                     && ValidName(receipt.Class, 32) && RunTerminalStatuses.Contains(receipt.Status)
-                    && receipt.BossesDefeated >= 1 && receipt.BossesDefeated <= 99 && receipt.TableVersion > 0
+                    && receipt.BossesDefeated >= (isDuels ? 0 : 1) && receipt.BossesDefeated <= 99 && receipt.TableVersion > 0
                     && GrindTiers.IsKnown(receipt.GrindTier)
                     && receipt.Gold >= 0 && receipt.Dust >= 0 && receipt.Gold <= LocalProfile.MaximumRunRewardAmount && receipt.Dust <= LocalProfile.MaximumRunRewardAmount
                     && receipt.PackTypes != null && receipt.PackTypes.Count <= 16
@@ -2777,7 +2861,7 @@ public sealed partial class LocalProfile : IDisposable
             Require(run.Status != "Won" || run.ChapterId == null || slot.ChapterProgress.Any(row => row.ChapterId == run.ChapterId && row.Cleared),
                 slot.Definition + " won chapter missing from cleared chapters");
             Require(run.DefinitionVersion > 0 && ValidName(run.Class, 32) && ValidName(run.Hero, 64) && RunStatuses.Contains(run.Status)
-                && run.Step >= 0 && run.BossesDefeated >= 0, slot.Definition + " run header");
+                && run.Step >= 0 && run.BossesDefeated >= 0 && run.StartedUnixSeconds >= 0 && run.CompletedSeconds >= 0, slot.Definition + " run header");
             Require(run.NextDeckSlotId >= 1 && run.DeckSlots != null
                 && run.DeckSlots.All(card => card != null && card.SlotId > 0 && card.SlotId < run.NextDeckSlotId
                     && ValidName(card.CardId, 64) && Ids(card.EnchantmentIds))
@@ -2789,12 +2873,17 @@ public sealed partial class LocalProfile : IDisposable
                 && (run.PendingTavernId == null ? !run.TavernFromEscape
                     : ValidName(run.PendingTavernId, 64) && run.Status == "Active" && run.NextBoss != null
                         && run.Offer == null && run.PendingRewards.Count == 0 && !run.CompletedTavernIds.Contains(run.PendingTavernId)), slot.Definition + " tavern progress");
-            Require(Ids(run.BossesFought) && Ids(run.Defeated) && run.Defeated.Count == run.BossesDefeated
+            Require(Ids(run.BossesFought) && Ids(run.Defeated)
+                && (run.Defeated.Count == run.BossesDefeated || isDuels)
+                && run.Losses >= 0
+                && (run.HeroPower == null || ValidName(run.HeroPower, 64))
+                && (run.SignatureTreasure == null || ValidName(run.SignatureTreasure, 64))
                 && (run.ChosenBuckets == null || (run.ChosenBuckets.All(id => ValidName(id, 64))
                     && run.ChosenBuckets.Distinct(StringComparer.Ordinal).Count() == run.ChosenBuckets.Length))
                 && run.PendingRewards != null
                 && run.PendingRewards.All(kind => ValidName(kind, 32)), slot.Definition + " run lists");
-            Require((run.Status == "Active") == (run.NextBoss != null || run.Offer != null) && (run.NextBoss == null || ValidName(run.NextBoss, 64))
+            Require((isDuels || (run.Status == "Active") == (run.NextBoss != null || run.Offer != null))
+                && (run.NextBoss == null || ValidName(run.NextBoss, 64))
                 && (run.LostTo == null || ValidName(run.LostTo, 64)), slot.Definition + " run progress");
             Require(run.Offer == null || (ValidName(run.Offer.Kind, 32) && run.Offer.Options != null && run.Offer.Options.Count > 0
                 && run.Offer.Options.All(o => o != null && Ids(o.Cards, false) && (o.Title == null || ValidName(o.Title, 64))
@@ -2950,7 +3039,9 @@ public sealed partial class LocalProfile : IDisposable
         var collection = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var entry in profile.Collection)
         {
-            if (entry == null || !catalog.TryGetValue(entry.Id ?? "", out var card) || entry.Count < (version >= 10 ? 0 : 1)
+            SabberStoneCore.Model.Card card = null;
+            if (entry == null || (!catalog.TryGetValue(entry.Id ?? "", out card) && !(version >= 10 && LocalDecks.IsTestAdmittedWildCard(entry.Id) && (card = LocalDecks.StoredCard(entry.Id)) != null))
+                || entry.Count < (version >= 10 ? 0 : 1)
                 || (version < 10 && entry.Count > LocalEconomy.PlayableCap(card)) || collection.ContainsKey(entry.Id))
                 throw new InvalidOperationException("Invalid local collection.");
             collection.Add(entry.Id, entry.Count);
@@ -3338,7 +3429,12 @@ public sealed partial class LocalProfile : IDisposable
         Wins = (slot.Wins ?? new List<LocalRunClassWins>()).Select(w => w == null ? null : new LocalRunClassWins { Class = w.Class, Bosses = w.Bosses, Runs = w.Runs, DebugRuns = w.DebugRuns }).ToList(),
         ClientFlags = (slot.ClientFlags ?? new List<LocalRunFlag>()).Select(f => f == null ? null : new LocalRunFlag { Subkey = f.Subkey, Values = f.Values?.ToList() }).ToList(),
         RunRewards = (slot.RunRewards ?? new List<LocalRunRewardReceipt>()).Select(Copy).ToList(),
-        CardBacks = slot.CardBacks?.ToList(), UnshownCardBacks = slot.UnshownCardBacks?.ToList()
+        CardBacks = slot.CardBacks?.ToList(), UnshownCardBacks = slot.UnshownCardBacks?.ToList(),
+        PendingHeroic = slot.PendingHeroic,
+        PendingHeroicHeroes = (slot.PendingHeroicHeroes ?? new List<string>()).ToList(),
+        CasualRating = slot.CasualRating,
+        PaidRating = slot.PaidRating,
+        BestRunWins = slot.BestRunWins
     };
     private static LocalRunRewardReceipt Copy(LocalRunRewardReceipt receipt) => receipt == null ? null : new LocalRunRewardReceipt {
         Id = receipt.Id, Definition = receipt.Definition, Class = receipt.Class, Status = receipt.Status,
@@ -3357,11 +3453,13 @@ public sealed partial class LocalProfile : IDisposable
         CompletedTavernIds = run.CompletedTavernIds.ToList(),
         BossesFought = run.BossesFought?.ToList(), Defeated = run.Defeated?.ToList(),
         ChosenBuckets = run.ChosenBuckets?.ToArray(),
-        BossesDefeated = run.BossesDefeated, NextBoss = run.NextBoss, LostTo = run.LostTo, PendingRewards = run.PendingRewards?.ToList(),
+        BossesDefeated = run.BossesDefeated, Losses = run.Losses, HeroPower = run.HeroPower, SignatureTreasure = run.SignatureTreasure,
+        NextBoss = run.NextBoss, LostTo = run.LostTo, PendingRewards = run.PendingRewards?.ToList(),
         Offer = run.Offer == null ? null : new LocalRunOffer { Kind = run.Offer.Kind,
             Options = run.Offer.Options?.Select(o => o == null ? null
                 : new LocalRunOption { BucketId = o.BucketId, Title = o.Title, Cards = o.Cards?.ToList() }).ToList() },
-        RunEndSeen = run.RunEndSeen, DebugRun = run.DebugRun
+        RunEndSeen = run.RunEndSeen, DebugRun = run.DebugRun, HadTie = run.HadTie, Heroic = run.Heroic,
+        StartedUnixSeconds = run.StartedUnixSeconds, CompletedSeconds = run.CompletedSeconds
     };
     private static LocalWelcome Copy(LocalWelcome welcome) => welcome == null ? null : new LocalWelcome {
         Version = welcome.Version, PackType = welcome.PackType, Packs = welcome.Packs, Gold = welcome.Gold, Dust = welcome.Dust,

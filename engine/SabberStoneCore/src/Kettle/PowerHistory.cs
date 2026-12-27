@@ -30,9 +30,16 @@ namespace SabberStoneCore.Kettle
         // 34104_subspell.power.log:38863-38885 (deck SHOW: CREATOR=0, 1254=summoner 726). History only.
         public const GameTag SummonSourceTag = (GameTag)1254;
         // Older decision tags belong to frozen engine histories; native transport filters their full range.
+        private static bool IsFilteredSnapshotTag(GameTag tag) =>
+            Actions.TitansAnomalyRules.IsInternalTag(tag) || Actions.TitanRules.IsInternalTag(tag) || Actions.StarshipRules.IsInternalTag(tag) || Actions.PlagueRules.IsInternalTag(tag)
+            || Actions.CombatRules.IsInternalTag(tag) || Actions.TurnQueueRules.IsInternalTag(tag) || Actions.RepeatRules.IsInternalTag(tag)
+            || tag == Actions.OutcastRules.PlayedFromEdgeTag || tag == Actions.QuickdrawRules.PrimaryTag || tag == Actions.WeaponBorrowRules.BindingState || tag == Actions.StartOfTurnDecisionRules.LastTickTurnTag || Actions.ExcavateRules.IsInternalTag(tag) || Actions.LeylineRules.IsInternalTag(tag) || Actions.ShatterRules.IsInternalTag(tag)
+            || tag == Model.Entities.Playable.SequentialChooseBothTag || Actions.SpellDamageRules.IsInternalTag(tag)
+            || CardSets.Client.Adventures.Duels.DuelsHeroesBatch1.IsInternalTag(tag)
+            || Actions.HandProgressRules.IsInternalTag(tag) || Actions.InfuseRules.IsInternalTag(tag) || Actions.SecretRules.IsInternalTag(tag) || Actions.CardClassRules.IsInternalTag(tag) || Actions.HonorableKillRules.IsInternalTag(tag) || IsPrivateAdventureTag(tag);
+
         internal static Dictionary<GameTag, int> SnapshotTags(IDictionary<GameTag, int> tags) =>
-            tags.Where(pair => !Actions.TurnQueueRules.IsInternalTag(pair.Key) && !Actions.RepeatRules.IsInternalTag(pair.Key) && pair.Key != Actions.OutcastRules.PlayedFromEdgeTag && !Actions.LeylineRules.IsInternalTag(pair.Key) && !Actions.ShatterRules.IsInternalTag(pair.Key) && !Actions.HandProgressRules.IsInternalTag(pair.Key)
-                && !Actions.CardClassRules.IsInternalTag(pair.Key) && !IsPrivateAdventureTag(pair.Key))
+            tags.Where(pair => !IsFilteredSnapshotTag(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value);
 
         private static bool IsPrivateAdventureTag(GameTag tag) =>
@@ -109,7 +116,9 @@ namespace SabberStoneCore.Kettle
             }
             var retiredOptions = game.IdEntityDic.Values.Where(option => option[GameTag.PARENT_CARD] > 0
                 && game.IdEntityDic.TryGetValue(option[GameTag.PARENT_CARD], out var parent)
-                && parent.ChooseOnePlayables?.Any(active => active.Id == option.Id) != true);
+                && parent.ChooseOnePlayables?.Any(active => active.Id == option.Id) != true
+                && !(parent is Minion titan && Actions.TitanRules.IsActor(titan, option))
+                && !(parent is Minion ship && Actions.StarshipRules.IsLaunchActor(ship, option)));
             return new PowerHistoryResetGame { CreateGame = create, SourceIsRewind = sourceIsRewind,
                 RetiredChooseOneIds = retiredOptions.Select(option => option.Id).ToArray() };
         }
@@ -154,14 +163,14 @@ namespace SabberStoneCore.Kettle
                 // Match ordinary snapshots: definition metadata (e.g. Smoldering IMMOLATING) is not live actor state.
                 // Printed client fields use NativeMatch's normal projection; instance zeros still undo gameplay changes.
                 foreach (var tag in playable.NativeTags.Keys)
-                    if (tag != Actions.OutcastRules.PlayedFromEdgeTag) tags[tag] = playable[tag];
+                    if (!IsFilteredSnapshotTag(tag)) tags[tag] = playable[tag];
                 // A scoped printing can change real state (e.g. text counters); freeze only its differences from the registry.
                 Card registered = null;
                 try { registered = Cards.FromId(playable.Card.Id); }
                 catch (KeyNotFoundException) { }
                 if (registered != null && !ReferenceEquals(registered, playable.Card))
                     foreach (var tag in playable.Card.Tags.Keys.Concat(registered.Tags.Keys).Distinct())
-                        if (playable.Card[tag] != registered[tag] && tag != Actions.OutcastRules.PlayedFromEdgeTag)
+                        if (playable.Card[tag] != registered[tag] && !IsFilteredSnapshotTag(tag))
                             tags[tag] = playable[tag];
                 tags[GameTag.COST] = playable.Cost;
                 if (playable.Card[Actions.HeraldRules.Keyword] > 0 || Actions.HeraldRules.IsSoldier(playable.Card))
@@ -175,7 +184,9 @@ namespace SabberStoneCore.Kettle
                     tags[GameTag.ARMOR] = character is Hero armorHero && !ReferenceEquals(armorHero, armorHero.Controller?.Hero)
                         ? armorHero[GameTag.ARMOR] : character.Armor;
                 }
-                if (playable is Minion minion) tags[GameTag.SPELLPOWER] = minion.SpellPower;
+                // Omit zero SPELLPOWER on reset to match ordinary snapshots and prevent client tag-presence drift (SW_107/TTN_922).
+                if (playable is Minion minion && (minion.SpellPower != 0 || tags.ContainsKey(GameTag.SPELLPOWER)))
+                    tags[GameTag.SPELLPOWER] = minion.SpellPower;
                 if (playable is Weapon weapon)
                 {
                     tags[GameTag.ATK] = weapon.AttackDamage;
@@ -247,8 +258,10 @@ namespace SabberStoneCore.Kettle
                 if (tag == GameTag.RUSH && !(playable is Minion)) continue;
                 int effective = playable[tag];
                 int fallback = tags.TryGetValue(tag, out int value) ? value : playable.Card[tag];
-                // Freeze only differences so ordinary snapshots keep their existing tag shape.
-                if (effective != fallback) tags[tag] = effective;
+                // Freeze only differences so ordinary snapshots keep their existing tag shape;
+                // printed-Elusive cards (tag 1211) lack raw targeting tags, so always freeze their effective state.
+                if (effective != fallback || ((tag == GameTag.CANT_BE_TARGETED_BY_SPELLS || tag == GameTag.CANT_BE_TARGETED_BY_HERO_POWERS)
+                    && playable.Card.CantBeTargetedBySpells)) tags[tag] = effective;
             }
             if (!(playable is Minion)) return;
             Card registered;
@@ -715,7 +728,8 @@ namespace SabberStoneCore.Kettle
             return block.BlockType == BlockType.POWER && IsDeckSpawnPlaySpell(source);
         }
 
-        internal bool GeneratedShuffle(IPlayable card, bool reveal, string prefab = null, int? sourceId = null)
+        internal bool GeneratedShuffle(IPlayable card, bool reveal, string prefab = null, int? sourceId = null,
+            string effectCard = null)
         {
             int creation = Last.FindLastIndex(e => e is PowerHistoryFullEntity full && full.Entity.Id == card.Id
                 && full.Entity.Tags.TryGetValue(GameTag.ZONE, out int zone) && (zone == (int)Zone.INVALID || zone == (int)Zone.DECK));
@@ -732,12 +746,14 @@ namespace SabberStoneCore.Kettle
             full.Entity.Tags = new Dictionary<GameTag, int> {
                 [GameTag.ZONE] = (int)Zone.DECK, [GameTag.CONTROLLER] = card.Controller.PlayerId, [GameTag.ENTITY_ID] = card.Id
             };
-            bool customPrefab = !string.IsNullOrEmpty(prefab);
+            bool customPrefab = !string.IsNullOrEmpty(prefab) || effectCard != null;
             bool ownSpell = !customPrefab && InOwnDeckSpawnSpell(card);
             string scopePrefab = customPrefab ? prefab : GeneratedShufflePrefab;
             int scopeSource = sourceId ?? card.Controller.Hero.Id;
             var presentation = new List<IPowerHistoryEntry>();
-            if (!ownSpell) presentation.Add(new PowerHistorySubSpellStart { Source = scopeSource, SpellPrefabGuid = scopePrefab });
+            if (effectCard != null)
+                presentation.Add(new PowerHistoryCardSubSpell { CardId = effectCard, Source = scopeSource, RequirePublicOrigin = true });
+            else if (!ownSpell) presentation.Add(new PowerHistorySubSpellStart { Source = scopeSource, SpellPrefabGuid = scopePrefab });
             presentation.Add(full);
             // Random stacks and hidden deck copies must not gain identity through presentation.
             if (reveal) presentation.Add(PowerHistoryBuilder.ShowEntity(card));
