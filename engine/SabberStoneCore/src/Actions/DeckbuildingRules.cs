@@ -44,6 +44,7 @@ namespace SabberStoneCore.Actions
                 }
                 return;
             }
+            if (!drafted) ValidateTourists(ids, sideboards);
             foreach (var row in sideboards ?? new Dictionary<string, string[]>())
             {
                 if (!HasSideboard(row.Key) || !ids.Contains(row.Key) || row.Value == null || row.Value.Length > SlotCount(row.Key)
@@ -58,6 +59,35 @@ namespace SabberStoneCore.Actions
                 foreach (string source in ids.Where(HasSideboard).Distinct())
                     if (sideboards == null || !sideboards.TryGetValue(source, out var slots) || slots.Length != SlotCount(source))
                         throw new InvalidOperationException("Missing sideboard selections for " + source);
+        }
+        public static void Validate(IEnumerable<string> main, CardClass heroClass,
+            IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool complete = true, bool drafted = false)
+        {
+            var ids = main.ToArray();
+            Validate(ids, sideboards, format, complete, drafted);
+            var cards = ids.Select(id => id != null && Cards.TryFromId(id, out var card) ? card : null).ToArray();
+            if (cards.Any(card => card == null))
+                throw new InvalidOperationException("Unknown deck card.");
+            CardClass touristClass = format == FormatType.FT_CLASSIC
+                ? CardClass.INVALID
+                : CardClassRules.ResolveTouristClass(cards, heroClass);
+            if (cards.Any(card => !CardClassRules.IsAllowedInDeck(card, heroClass, touristClass)))
+                throw new InvalidOperationException("Card does not belong to the selected class.");
+            if (format != FormatType.FT_CLASSIC && !RuneRules.IsLegalForClass(RuneRules.FromCards(cards), heroClass, touristClass))
+                throw new InvalidOperationException("Death Knight decks may require at most three runes.");
+        }
+        private static void ValidateTourists(IEnumerable<string> main, IReadOnlyDictionary<string, string[]> sideboards)
+        {
+            int tourists = 0;
+            foreach (string id in main.Concat((sideboards ?? new Dictionary<string, string[]>()).SelectMany(row => row.Value ?? Array.Empty<string>())))
+            {
+                if (id != null && Cards.TryFromId(id, out var card) && CardClassRules.IsTourist(card))
+                {
+                    tourists++;
+                    if (tourists > 1)
+                        throw new InvalidOperationException("A deck may contain at most one Tourist card.");
+                }
+            }
         }
         internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted)
         {

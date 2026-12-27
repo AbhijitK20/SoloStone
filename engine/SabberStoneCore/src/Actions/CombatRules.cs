@@ -30,9 +30,11 @@ namespace SabberStoneCore.Actions
 
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
+        private static readonly CardDefinitionSet RedirectHeroDamageOnOwnerTurn = new CardDefinitionSet();
 
         internal static Func<ICharacter, bool, bool> ReplaceAttackHook;
         internal static void PreventOutgoingAttackDamage(Card card) => NoOutgoingAttackDamage.Add(card);
+        internal static void DeclareHeroDamageRedirect(Card card) => RedirectHeroDamageOnOwnerTurn.Add(card);
         internal static int OutgoingAttackDamage(ICharacter source) =>
             !NoOutgoingAttackDamage.IsEmpty && source is Minion minion
                 && NoOutgoingAttackDamage.Includes(minion.Card) && !minion.IsSilenced ? 0 : source.AttackDamage;
@@ -155,6 +157,28 @@ namespace SabberStoneCore.Actions
             if (damage <= 0 || weapon == null || weapon.Durability <= 0 || weapon[GameTag.SILENCED] != 0
                 || weapon[ReplaceHeroDamage] == 0) return false;
             weapon.Damage++;
+            return true;
+        }
+
+        // Aranna, Thrill Seeker (VAC_501): redirects hero damage on your turn (including Armor and Fatigue)
+        // to a random enemy character.
+        internal static bool RedirectHeroDamage(IPlayable source, Hero hero, int damage, bool fatigue)
+        {
+            if (hero == null || damage <= 0 || RedirectHeroDamageOnOwnerTurn.IsEmpty) return false;
+            var owner = hero.Controller;
+            var game = owner.Game;
+            if (game.CurrentPlayer != owner) return false;
+            if (!owner.BoardZone.AnyInteractable(m => RedirectHeroDamageOnOwnerTurn.Includes(m.Card)
+                && Active(m) && !m.IsDead && !m.ToBeDestroyed)) return false;
+            var enemies = owner.Opponent.BoardZone.Interactable
+                .Where(m => m.Health > 0 && !m.IsDead && !m.ToBeDestroyed)
+                .Cast<ICharacter>().ToList();
+            if (owner.Opponent.Hero != null && !owner.Opponent.Hero.IsDead && !owner.Opponent.Hero.ToBeDestroyed)
+                enemies.Add(owner.Opponent.Hero);
+            if (enemies.Count == 0) return false;
+            if (enemies.Count > 1) game.OnRandomHappened(true);
+            var recipient = enemies[game.Random.Next(enemies.Count)];
+            recipient.TakeDamage(source, damage, combat: false, outgoingApplied: true, fatigue: fatigue);
             return true;
         }
 

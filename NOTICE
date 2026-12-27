@@ -78,6 +78,15 @@ plugin that drive it) adapts work from OpenHS Server, a Hearthstone server proje
 SoloStone contributors adapted the encounter scripts and run data to SoloStone's offline rules engine, run saves
 and encounter handling; the adaptations are licensed like the rest of our own files (see section 1).
 
+Perils in Paradise / Traveling Travel Agency Tourist card implementations in
+engine/SabberStoneCore/src/CardSets/Client/Sets/Wild/Tourists/WildTouristCards.cs were cross-checked and adapted
+from:
+  - OpenHS Server (https://github.com/Renovice/OpenHS-Server, AGPL-3.0-or-later), commit 0907834,
+    Server/src/HsServer.Rules/src/CardSets/HsServer/IslandCardsGenHs2.cs, IslandCardsGenHs3.cs,
+    IslandCardsGenHs4.cs and IslandCardsGenHs5.cs;
+  - ChronoClash (AGPL-3.0-or-later with additional permission), commit 461a3e62fc,
+    engine/SabberStoneCore/src/CardSets/Client/Sets/PERILS/RemixTourists.cs and RemixPerilsThird.cs.
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in

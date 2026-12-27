@@ -20,6 +20,8 @@ namespace SabberStoneCore.Model.Effects
         public int? MaximumCurrentCost { get; }
         public string GroupKey { get; }
         public bool ExcludePlayTarget { get; }
+        public bool ExcludeSource { get; }
+        public int MinimumCandidates { get; }
         public bool UsePlayTarget => Source == SelectorSource.PlayTargetOrBoard;
         internal bool UsesCapturedCandidates => Source == SelectorSource.CapturedBoard || Source == SelectorSource.CapturedEntities;
         internal bool IsBoard => Source == SelectorSource.Board || Source == SelectorSource.CapturedBoard || Source == SelectorSource.DeathrattleBoard || Source == SelectorSource.HandOrBoard || UsePlayTarget;
@@ -31,12 +33,13 @@ namespace SabberStoneCore.Model.Effects
             bool includeHeroes = false, CardType? cardType = null, int? spellSchool = null,
             int? maximumCurrentCost = null, string groupKey = null, bool excludePlayTarget = false,
             bool excludeEarlierPicks = false, EmptySelectorAction ifEmpty = EmptySelectorAction.Continue,
-            bool applyTargetingRules = true)
+            bool applyTargetingRules = true, bool excludeSource = false, int minimumCandidates = 1)
         {
             Source = source; Side = side; IncludeHeroes = includeHeroes; CardType = cardType;
             SpellSchool = spellSchool; MaximumCurrentCost = maximumCurrentCost; GroupKey = groupKey;
             ExcludePlayTarget = excludePlayTarget; ExcludeEarlierPicks = excludeEarlierPicks;
             IfEmpty = ifEmpty; ApplyTargetingRules = applyTargetingRules;
+            ExcludeSource = excludeSource; MinimumCandidates = minimumCandidates;
             Validate();
         }
 
@@ -45,7 +48,7 @@ namespace SabberStoneCore.Model.Effects
             if (!Enum.IsDefined(typeof(SelectorSource), Source) || !Enum.IsDefined(typeof(SelectorSide), Side) ||
                 !Enum.IsDefined(typeof(EmptySelectorAction), IfEmpty) ||
                 CardType.HasValue && !Enum.IsDefined(typeof(CardType), CardType.Value) ||
-                SpellSchool < 0 || SpellSchool > 9 || MaximumCurrentCost < 0 ||
+                SpellSchool < 0 || SpellSchool > 9 || MaximumCurrentCost < 0 || MinimumCandidates < 1 ||
                 (Source == SelectorSource.Hand || Source == SelectorSource.CapturedEntities || Source == SelectorSource.HandOrBoard) && (Side != SelectorSide.Friendly || IncludeHeroes) ||
                 Source == SelectorSource.HandOrBoard && CardType != Enums.CardType.MINION ||
                 ExcludeEarlierPicks && string.IsNullOrWhiteSpace(GroupKey) || GroupKey != null && string.IsNullOrWhiteSpace(GroupKey))
@@ -80,6 +83,7 @@ namespace SabberStoneCore.Model.Effects
                 (!spec.SpellSchool.HasValue || entity.Card[GameTag.SPELL_SCHOOL] == spec.SpellSchool) &&
                 (!spec.MaximumCurrentCost.HasValue || entity.Cost <= spec.MaximumCurrentCost) &&
                 (!spec.ExcludePlayTarget || id != frame.TargetId) &&
+                (!spec.ExcludeSource || id != frame.SourceId) &&
                 (!spec.ExcludeEarlierPicks || !frame.SelectedInGroup.Contains(id));
         }
     }
