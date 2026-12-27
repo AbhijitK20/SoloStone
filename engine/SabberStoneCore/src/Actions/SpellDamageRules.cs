@@ -9,6 +9,25 @@ namespace SabberStoneCore.Actions
         internal const GameTag DoubleSpellDamageToMinions = (GameTag)31372;
         internal const GameTag DoubleSpellDamageBonus = (GameTag)31377;
         internal const GameTag DoubleEnemyMinionDamage = (GameTag)31378;
+        private const int SchoolSpellPowerBase = 35000; // 35001..35007 for SpellSchool 1..7 (Arcane..Fel)
+        private const int MaxSpellSchool = 7;
+
+        public static bool IsInternalTag(GameTag tag) =>
+            (int)tag >= SchoolSpellPowerBase + 1 && (int)tag <= SchoolSpellPowerBase + MaxSpellSchool;
+
+        public static int SchoolBonus(Controller controller, int school) =>
+            controller != null && school >= 1 && school <= MaxSpellSchool
+                ? controller[(GameTag)(SchoolSpellPowerBase + school)]
+                : 0;
+
+        public static void AddSchoolBonus(Controller controller, int school, int delta)
+        {
+            if (controller == null || school < 1 || school > MaxSpellSchool || delta == 0) return;
+            GameTag tag = (GameTag)(SchoolSpellPowerBase + school);
+            int next = controller[tag] + delta;
+            if (next <= 0) controller.NativeTags.Remove(tag);
+            else controller[tag] = next;
+        }
 
         // Mo'arg Artificer (BT_733): all minions take double damage from spells — one doubling per
         // interactable Mo'arg Artificer on either board, after the Spell Damage bonus and before
@@ -103,6 +122,7 @@ namespace SabberStoneCore.Actions
                             MinionSchoolSpellPower(source.Controller, school)),
                         SchoolBonus(spell))
                     : 0;
+                schoolBonus = DamageArithmetic.Add(schoolBonus, SchoolBonus(source.Controller, spell.Card[GameTag.SPELL_SCHOOL]));
                 int basePower = DamageArithmetic.Add(DamageArithmetic.Add(source.Controller.CurrentSpellPower, schoolBonus), source[GameTag.SPELLPOWER]);
                 return DamageArithmetic.Double(basePower, (spell.ReceveivesDoubleSpellDamage ? 1 : 0) + CountSpellDamageDoublers(source.Controller));
             }

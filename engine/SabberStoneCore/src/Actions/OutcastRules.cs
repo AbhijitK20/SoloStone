@@ -34,14 +34,28 @@ namespace SabberStoneCore.Actions
             return effect != null && !resolution.HasSuspendedEffect && effect.SourceId == source.Id;
         }
 
-        public static bool AtEdge(IPlayable source) => source.Card[GameTag.OUTCAST] == 1
+        /// <summary>True if <paramref name="source"/> (Outcast or not) was played from the left- or right-most hand slot.</summary>
+        public static bool PlayedFromAnyEdge(IPlayable source) =>
+            source != null && source.Controller.AnyEdgePlayEntityId == source.Id;
+
+        /// <summary>True if <paramref name="controller"/> played a card with Outcast from hand on the current turn.</summary>
+        public static bool PlayedOutcastThisTurn(Controller controller) =>
+            controller != null && controller.Game.Turn > 0 && controller.LastOutcastPlayTurn == controller.Game.Turn;
+
+        public static bool IsAtHandEdge(IPlayable source) => source != null
             && source.Zone == source.Controller.HandZone
             && (source.ZonePosition == 0 || source.ZonePosition == source.Controller.HandZone.Count - 1);
 
+        public static bool AtEdge(IPlayable source) => source.Card[GameTag.OUTCAST] == 1 && IsAtHandEdge(source);
+
         internal static void Capture(IPlayable source)
         {
+            source.Controller.AnyEdgePlayEntityId = IsAtHandEdge(source) ? source.Id : 0;
             if (source.Card[GameTag.OUTCAST] == 1)
+            {
+                source.Controller.LastOutcastPlayTurn = source.Game.Turn;
                 Set(source, PlayedFromEdgeTag, AtEdge(source) ? source.Id : 0);
+            }
             if (source.Card[QuickdrawRules.Keyword] == 1)
                 Set(source, QuickdrawRules.PrimaryTag, QuickdrawRules.Active(source) ? source.Id : 0);
         }
@@ -84,6 +98,12 @@ namespace SabberStoneCore.Actions
             if (!game.IdEntityDic.TryGetValue(sourceId, out var source)) return;
             if (source[PlayedFromEdgeTag] == (sourceId | Parked)) Clear(source, PlayedFromEdgeTag);
             if (source[QuickdrawRules.PrimaryTag] == (sourceId | Parked)) Clear(source, QuickdrawRules.PrimaryTag);
+        }
+
+        internal static void EndPlay(IPlayable source)
+        {
+            if (source != null && source.Controller.AnyEdgePlayEntityId == source.Id)
+                source.Controller.AnyEdgePlayEntityId = 0;
         }
 
         internal static void Clear(IPlayable source)

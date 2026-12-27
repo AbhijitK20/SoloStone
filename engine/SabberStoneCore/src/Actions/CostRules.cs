@@ -332,6 +332,8 @@ namespace SabberStoneCore.Actions
         }
 
         private static readonly Dictionary<int, int> CardCostDivisors = new Dictionary<int, int>();
+        private static readonly Dictionary<int, (int Reduction, int Floor, Func<IPlayable, bool> Predicate)> FloorCostReductions =
+            new Dictionary<int, (int, int, Func<IPlayable, bool>)>();
         private static readonly Dictionary<int, int> HandMinionDiscountEnchantments = new Dictionary<int, int>();
         internal static void DeclareHandMinionDiscountEnchantment(Card playerEnchantment, int discount)
         {
@@ -345,12 +347,25 @@ namespace SabberStoneCore.Actions
             CardCostDivisors.Add(playerEnchantment.AssetId, divisor);
         }
 
+        internal static void DeclareFloorCostReduction(Card playerEnchantment, int reduction, int floor, Func<IPlayable, bool> predicate = null)
+        {
+            if (reduction <= 0) throw new ArgumentOutOfRangeException(nameof(reduction));
+            if (floor < 0) throw new ArgumentOutOfRangeException(nameof(floor));
+            FloorCostReductions[playerEnchantment.AssetId] = (reduction, floor, predicate);
+        }
+
         internal static int AfterExternalCostAuras(Playable source, int amount)
         {
             if (source.Zone == source.Controller.HandZone)
                 amount -= source.AppliedEnchantments?.Where(e => e.Card.Id == "TIME_030e1")
                     .Sum(e => e[GameTag.TAG_SCRIPT_DATA_NUM_1]) ?? 0;
             amount = Math.Max(0, amount - DeathwingDiscount(source));
+            if (FloorCostReductions.Count != 0 && source.Zone == source.Controller.HandZone && source.Controller.AppliedEnchantments != null)
+                foreach (var actor in source.Controller.AppliedEnchantments)
+                    if (FloorCostReductions.TryGetValue(actor.Card.AssetId, out var rule)
+                        && (rule.Predicate == null || rule.Predicate(source))
+                        && amount > rule.Floor)
+                        amount = Math.Max(rule.Floor, amount - rule.Reduction);
             if (CardCostDivisors.Count != 0 && !(source is HeroPower) && source.Controller.AppliedEnchantments != null)
                 foreach (var actor in source.Controller.AppliedEnchantments)
                     if (CardCostDivisors.TryGetValue(actor.Card.AssetId, out int divisor))

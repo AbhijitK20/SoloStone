@@ -1000,7 +1000,12 @@ public sealed class NativeMatch
         string npcDifficulty = cosmetics?.NpcDifficulty;
         npcPilot = hotSeat ? null : CreateNpcPilot(npcDifficulty, out npcProfile);
 #if ENGINE_SOURCE
-        if (!hotSeat && BossDeck && Encounter != null) PresentationSettings = new NpcPresentationSettings { Hover = true };
+        // A boss keeps its client presentation (hover only). A personality-bearing run opponent (Duels) is played
+        // like a ladder NPC with emotes, hover, deterministic card backs, pets (when enabled), and premium finishes.
+        if (!hotSeat && BossDeck && Encounter != null)
+            PresentationSettings = string.IsNullOrEmpty(Encounter.NpcPersonalityId)
+                ? new NpcPresentationSettings { Hover = true }
+                : new NpcPresentationSettings { Emotes = true, Hover = true };
 #endif
         EngineCard ordinaryBotHero = ResolveHero(opponentDeck == null ? "HERO_08" : opponentDeck.Hero);
         // The game's setup: the ordinary match, with whatever the encounter (a run's boss fight or a debug scenario's boss keys)
@@ -1076,6 +1081,9 @@ public sealed class NativeMatch
                 OpeningChoice = setup?.OpeningChoice,
                 SkipCoin = setup != null && !setup.NpcCoin,
                 Player1Loadout = setup?.PlayerLoadout,
+                Player2Loadout = setup?.NpcLoadout,
+                Player1ScriptDataNum1 = setup?.PlayerScriptDataNum1,
+                Player2ScriptDataNum1 = setup?.NpcScriptDataNum1,
                 Player1StartingBoard = setup?.PlayerBoard,
                 Player2StartingBoard = setup?.NpcBoard,
                 Player2StartingWeapon = setup?.NpcStartingWeapon,
@@ -1142,7 +1150,8 @@ public sealed class NativeMatch
     {
 #if ENGINE_SOURCE
         if (BossDeck && Encounter != null)
-            return RunBossPilot.Create(activeEncounter, seed, difficulty, NpcWorldRuntime.World?.Catalogs.Skills, out profile);
+            return RunBossPilot.Create(activeEncounter, seed, difficulty, NpcWorldRuntime.World?.Catalogs.Skills,
+                NpcWorldRuntime.World?.Catalogs.Personalities, out profile);
 #endif
         profile = BossDeck ? null : NpcCatalog.ForDeck(opponentDeck?.Id);
         return profile == null ? null : NpcPilots.Create(profile, line => BotTrace?.Invoke(line));
@@ -6978,11 +6987,22 @@ public sealed class NativeMatch
             return new PowerHistoryData { FullEntity = ToNativeHistoryEntity(full.Entity, currentHealthSnapshot: currentHealth) };
         }
         if (entry is PowerHistoryShowEntity show)
+        {
+            bool revealOvermineBomb = false;
+#if ENGINE_SOURCE
+            if (TagValue(show.Entity.Tags, GameTag.ZONE) == (int)EngineZone.DECK
+                && show.Entity.Name == "BOT_511t"
+                && TagValue(show.Entity.Tags, GameTag.DISPLAYED_CREATOR) is int bombCreatorId && bombCreatorId > 0
+                && Game.IdEntityDic.TryGetValue(bombCreatorId, out var bombCreator)
+                && bombCreator.Card.Id == "TB_EVILBRM_BoomHeroPower"
+                && bombCreator.Controller?.PlayerId == HumanPlayerId)
+                revealOvermineBomb = true;
+#endif
             return new PowerHistoryData
             {
                 // Human draws reveal identity in their destination-zone SHOW; opponent draws stay hidden.
                 ShowEntity = ToNativeHistoryEntity(show.Entity,
-                    ((
+                    revealOvermineBomb || ((
 #if ENGINE_SOURCE
                     TagValue(show.Entity.Tags, SabberStoneCore.Actions.TemporaryRules.DiscardReveal) == 1 ||
 #endif
@@ -6992,6 +7012,7 @@ public sealed class NativeMatch
 #endif
                     ) || TagValue(show.Entity.Tags, GameTag.REVEALED) == 1)
             };
+        }
         if (entry is PowerHistoryHideEntity hide)
             return new PowerHistoryData { HideEntity = new PowerHistoryHide { Entity = hide.EntityID, Zone = HiddenHistoryZone(hide.EntityID, (int)hide.Zone) } };
         if (entry is SabberStoneCore.Kettle.PowerHistoryTagChange tag)
@@ -9092,7 +9113,10 @@ public sealed class NativeMatch
             || SabberStoneCore.Actions.StayInHandRules.IsInternalTag(tag)
             || SabberStoneCore.Actions.PoweredAim.IsInternalTag(tag)
             || SabberStoneCore.Actions.MiniaturizeRules.IsInternalTag(tag)
-            || SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || tag == SabberStoneCore.Actions.CannonRules.FiresThisGame;
+            || SabberStoneCore.Actions.DiscoverRealRules.IsInternalTag(tag) || tag == SabberStoneCore.Actions.CannonRules.FiresThisGame
+            || tag == SabberStoneCore.Model.Entities.Playable.SequentialChooseBothTag
+            || SabberStoneCore.Actions.SpellDamageRules.IsInternalTag(tag)
+            || SabberStoneCore.CardSets.Client.Adventures.Duels.DuelsHeroesBatch1.IsInternalTag(tag);
 #else
         return false;
 #endif

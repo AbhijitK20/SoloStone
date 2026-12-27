@@ -202,6 +202,7 @@ namespace SabberStoneCore.Actions
             if (source is Minion m) SecretRules.ClearCounteredMinion(m);
             PayloadRules.FinishPlay(c, source);
             OutcastRules.EndPrimary(source);
+            OutcastRules.EndPlay(source);
             StayInHandRules.Finish(source);
             PoweredAim.FinishPlay(source);
             FinaleRules.FinishPlay(source);
