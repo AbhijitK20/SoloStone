@@ -287,7 +287,7 @@ namespace SabberStoneCore.Actions
             foreach (var tag in new[] { DeathContextRules.CaptureDeath, DeathContextRules.PositionAnchor })
                 if (effectDefinition[tag] != 0) definition.Tags[tag] = effectDefinition[tag];
             var actor=Enchantment.GetInstance(recipient.Controller,recipient,recipient,definition,0,0,reference);
-            actor.CapturedCard=original?.CapturedCard ?? (effectDefinition.Id=="AV_143" ? effectDefinition : null);
+            actor.CapturedCard=original?.CapturedCard ?? (effectDefinition.Id=="AV_143" || effectDefinition.Id=="AV_325" ? effectDefinition : null);
             // A captured Herald Deathrattle (Ascendance's return) keeps the tier its resummon must restore (#192).
             if(original != null) HeraldRules.CaptureFactor(actor, original[HeraldRules.CapturedFactor]);
             actor[CapturedEffect]=1;
@@ -315,7 +315,7 @@ namespace SabberStoneCore.Actions
                 int donorAtk = donor is Minion dm ? DamageArithmetic.Cap((long)(dm._modifiedATK ?? dm.Card.ATK) + (dm.AuraEffects?.ATK ?? 0)) : 0;
                 bool atkChanged = donor is Minion dm2 && dm2.Card.Type == CardType.MINION && donorAtk != dm2.Card.ATK;
                 bool modifiedAtk = atkChanged && (donor.Card.Id == "AV_325"
-                    || donor.AppliedEnchantments?.Any(e => e.Card.Id == "AV_317e" && e.CapturedCard?.Id == "AV_325") == true);
+                    || donor.AppliedEnchantments?.Any(e => e.CapturedCard?.Id == "AV_325") == true);
                 // Immutable death facts already retain stateless printed recipes; do not allocate a duplicate body.
                 bool simple=!donor.IsSilenced && donor.Power?.DeathrattleTask != null
                     && donor.AppliedEnchantments?.Any(a=>a.Power?.DeathrattleTask != null) != true

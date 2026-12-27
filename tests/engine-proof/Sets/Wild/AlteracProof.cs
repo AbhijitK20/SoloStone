@@ -740,5 +740,50 @@ internal static class AlteracProof
         Check(gptOpen.Player1.BoardZone.Count(m => m.Card.Id == "CS2_182" && m.AttackDamage == 3 && m.BaseHealth == 3) == 2,
             "AV_113t7 open board summons two 3/3 copies");
         Check(!gptOpen.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t7"), "AV_113t7 open board consumes Secret");
+
+        // Pass 3 — 1. Improved Snake Trap (AV_113t3) ignores friendly attacker hitting an enemy minion during opponent's turn
+        var gsEnemyDef = NewGame(CardClass.HUNTER, CardClass.MAGE);
+        var snSecret = PlayCard(gsEnemyDef, gsEnemyDef.Player1, "AV_113t3");
+        var friendlyAtk = (Minion)Entity.FromCard(gsEnemyDef.Player1, Cards.FromId("CS2_182"), null, gsEnemyDef.Player1.BoardZone);
+        var enemyDef = (Minion)Entity.FromCard(gsEnemyDef.Player2, Cards.FromId("CS2_182"), null, gsEnemyDef.Player2.BoardZone);
+        gsEnemyDef.Process(EndTurnTask.Any(gsEnemyDef.Player1));
+        gsEnemyDef.CurrentEventData = new EventMetaData(friendlyAtk, enemyDef, 0);
+        Check(snSecret.Card.Power.Trigger.TriggerSource == TriggerSource.ENEMY, "AV_113t3 requires enemy attacker");
+        Check(!snSecret.Card.Power.Trigger.OwnerCondition.Eval(snSecret), "AV_113t3 OwnerCondition rejects enemy defender");
+        gsEnemyDef.CurrentEventData = null;
+        Check(gsEnemyDef.Player1.BoardZone.Count(m => m.Card.Id == "AV_113t3t2") == 0, "AV_113t3 ignores friendly-vs-enemy attack");
+        Check(gsEnemyDef.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t3"), "AV_113t3 remains armed when defender is enemy");
+
+        // Pass 3 — 2. Improved Pack Tactics (AV_113t7) resolution-time wrapper does NOT consume Secret if board filled before resolution
+        var gptResFull = NewGame(CardClass.HUNTER, CardClass.MAGE);
+        var ptSecret = PlayCard(gptResFull, gptResFull.Player1, "AV_113t7");
+        for (int i = 0; i < 7; i++)
+            Entity.FromCard(gptResFull.Player1, Cards.FromId("CS2_182"), null, gptResFull.Player1.BoardZone);
+        var ptDef = gptResFull.Player1.BoardZone.First();
+        var ptEnemy = (Minion)Entity.FromCard(gptResFull.Player2, Cards.FromId("CS2_182"), null, gptResFull.Player2.BoardZone);
+        gptResFull.CurrentEventData = new EventMetaData(ptEnemy, ptDef, 0);
+        ptSecret.Card.Power.Trigger.SingleTask.Process(gptResFull, gptResFull.Player1, ptSecret, ptDef);
+        gptResFull.ProcessTasks();
+        gptResFull.CurrentEventData = null;
+        Check(gptResFull.Player1.SecretZone.Any(s => s.Card.Id == "AV_113t7"),
+            "AV_113t7 resolution-time guard keeps Secret armed if board filled after queue");
+
+        // Pass 3 — 3. Xyrella (AV_207) preserves modified Attack for Undying Disciple copied via Mok'Nathal Lion (BT_212e)
+        var xyDeck3 = Enumerable.Repeat(Cards.FromId("CS2_182"), 29).Append(Cards.FromId("AV_207")).ToList();
+        var gxl = NewGame(CardClass.PRIEST, CardClass.MAGE, p1Deck: xyDeck3);
+        var lion = (Minion)Entity.FromCard(gxl.Player1, Cards.FromId("BT_212"), null, gxl.Player1.BoardZone);
+        var srcDisciple = (Minion)Entity.FromCard(gxl.Player1, Cards.FromId("AV_325"), null, gxl.Player1.BoardZone);
+        PayloadRules.GainDeathrattles(lion, srcDisciple, "BT_212e");
+        Generic.RemoveFromZone(gxl.Player1, srcDisciple);
+        lion.AttackDamage = 6; // Modified Attack on Lion carrying copied AV_325 DR
+        lion.Destroy();
+        gxl.DeathProcessingAndAuraUpdate();
+        var target3 = (Minion)Entity.FromCard(gxl.Player2, Cards.FromId("CS2_182"), null, gxl.Player2.BoardZone);
+        target3.BaseHealth = 8;
+        gxl.DeathProcessingAndAuraUpdate();
+        PlayCard(gxl, gxl.Player1, "AV_207");
+        gxl.DeathProcessingAndAuraUpdate();
+        Check(target3.Health == 2,
+            $"AV_207 preserves modified Attack (6) on Lion carrying copied AV_325 DR (health={target3.Health})");
     }
 }

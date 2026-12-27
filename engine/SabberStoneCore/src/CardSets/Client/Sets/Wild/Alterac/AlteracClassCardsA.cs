@@ -324,7 +324,9 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                 {
                     Trigger = new Trigger(TriggerType.ATTACK)
                     {
-                        Condition = SelfCondition.IsProposedDefender(CardType.MINION),
+                        TriggerSource = TriggerSource.ENEMY,
+                        OwnerCondition = new SelfCondition(p => !p.Controller.BoardZone.IsFull
+                            && p.Game.CurrentEventData?.EventTarget is Minion defender && defender.Controller == p.Controller),
                         SingleTask = ComplexTask.Create(
                             new ConditionTask(EntityType.SOURCE, SelfCondition.IsNotBoardFull),
                             new FlagTask(true, ComplexTask.Secret(new CustomTask((g, c, s, t, stack) =>
@@ -340,23 +342,27 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Alterac
                         TriggerSource = TriggerSource.ENEMY,
                         OwnerCondition = new SelfCondition(p => !p.Controller.BoardZone.IsFull
                             && p.Game.CurrentEventData?.EventTarget is Minion defender && defender.Controller == p.Controller),
-                        SingleTask = ComplexTask.Secret(
-                            new CustomTask((g, c, s, t, stack) =>
-                            {
-                                if (c.BoardZone.IsFull) return;
-                                if (!(g.CurrentEventData?.EventTarget is Minion target)
-                                    || target.Controller != c || target.Zone != c.BoardZone || target.IsDead) return;
-                                for (int i = 0; i < 2 && !c.BoardZone.IsFull; i++)
+                        SingleTask = ComplexTask.Create(
+                            new ConditionTask(EntityType.SOURCE, new SelfCondition(p => !p.Controller.BoardZone.IsFull
+                                && p.Game.CurrentEventData?.EventTarget is Minion defender
+                                && defender.Controller == p.Controller && defender.Zone == p.Controller.BoardZone && !defender.IsDead)),
+                            new FlagTask(true, ComplexTask.Secret(
+                                new CustomTask((g, c, s, t, stack) =>
                                 {
-                                    var copy = (Minion)Generic.Copy(c, s, target, Zone.PLAY);
-                                    if (copy != null && copy.Zone == c.BoardZone)
+                                    if (c.BoardZone.IsFull) return;
+                                    if (!(g.CurrentEventData?.EventTarget is Minion target)
+                                        || target.Controller != c || target.Zone != c.BoardZone || target.IsDead) return;
+                                    for (int i = 0; i < 2 && !c.BoardZone.IsFull; i++)
                                     {
-                                        copy.AttackDamage = 3;
-                                        copy.BaseHealth = 3;
-                                        copy.Damage = 0;
+                                        var copy = (Minion)Generic.Copy(c, s, target, Zone.PLAY);
+                                        if (copy != null && copy.Zone == c.BoardZone)
+                                        {
+                                            copy.AttackDamage = 3;
+                                            copy.BaseHealth = 3;
+                                            copy.Damage = 0;
+                                        }
                                     }
-                                }
-                            }))
+                                }))))
                     }
                 });
             Register(register, 70208, "AV_113t8", card =>
