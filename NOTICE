@@ -78,6 +78,10 @@ plugin that drive it) adapts work from OpenHS Server, a Hearthstone server proje
 SoloStone contributors adapted the encounter scripts and run data to SoloStone's offline rules engine, run saves
 and encounter handling; the adaptations are licensed like the rest of our own files (see section 1).
 
+`WON_091` (Totally Totems), `CS2_058` (Strength Totem), and `CS2_058e` (Strength of Earth) reference the retail
+summon order and `REQ_NUM_MINION_SLOTS` behavior documented in OpenHS Server `WondersCardsGenHs5.cs`
+(commit 0907834, AGPL-3.0).
+
 Inherited notices inside the engine:
   - engine/SabberStoneCore/src/Config/DeckSerializer.cs comes from HearthDb (https://github.com/HearthSim/HearthDb),
     MIT licence, Copyright (c) 2016 HearthSim. The licence text is in that file's header; the same wording is in
