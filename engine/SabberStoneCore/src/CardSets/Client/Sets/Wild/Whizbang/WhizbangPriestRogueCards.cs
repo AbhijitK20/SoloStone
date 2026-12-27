@@ -281,6 +281,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
                 Trigger = new Trigger(TriggerType.SUMMON)
                 {
                     TriggerSource = TriggerSource.FRIENDLY,
+                    RemoveAfterTriggered = true,
                     SingleTask = new CustomTask((g, c, s, t, k) =>
                     {
                         if (!(t is Minion m) || !(s is Enchantment e)) return;
