@@ -245,7 +245,7 @@ namespace SabberStoneCore.Enchants
 		public bool CantAttack
 		{
 			get => Type == CardType.MINION && _data[9] > 0;
-			set => _data[9] = value ? 1 : 0;
+			set { if (Type == CardType.MINION) _data[9] = value ? 1 : 0; }
 		}
 
 		// External (aura) Stealth, Dungeon Run's Cloak of Invisibility: a counter over the owner's whole board.
