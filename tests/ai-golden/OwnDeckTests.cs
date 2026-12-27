@@ -17,7 +17,7 @@ public static class OwnDeckTests
             .Concat(Enumerable.Repeat(Cards.FromId("CS2_120"), 10)).ToList();
         var game = new Game(new GameConfig { Player1Deck = deck, Player2Deck = deck.ToList(),
             Player1HeroClass = CardClass.SHAMAN, Player2HeroClass = CardClass.PALADIN,
-            StartPlayer = seat, Shuffle = false, SkipMulligan = true, History = true, RandomSeed = 7, AllowUnrestrictedDecks = true });
+            StartPlayer = seat, Shuffle = false, SkipMulligan = true, History = true, RandomSeed = 7 });
         game.StartGame();
         foreach (var p in new[] { game.Player1, game.Player2 }) {
             foreach (var c in p.HandZone.ToArray()) { p.HandZone.Remove(c); p.SetasideZone.Add(c); }

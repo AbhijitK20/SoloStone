@@ -34,7 +34,6 @@ internal static class TombsPhaseFairViewTests
             Player2HeroCard = Cards.FromId("ULDA_BOSS_39h"), Player2HeroPower = Cards.FromId("ULDA_BOSS_39p1"),
             Player1Deck = deck, Player2Deck = bossDeck, StartPlayer = 2,
             RandomSeed = 7, Shuffle = false, SkipMulligan = true, History = true, Logging = false,
-            AllowUnrestrictedDecks = true,
         });
         var boss = game.Player2;
         TombsRules.InstallRun(game, bossesDefeated, tavernUpgraded: bossesDefeated > 1);

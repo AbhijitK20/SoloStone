@@ -180,7 +180,7 @@ internal static class DeathProbe
         var deck = Enumerable.Range(0, 30).Select(i => EngineCards.FromId(i >= 30 - DeckMix.Length ? DeckMix[i - 30 + DeckMix.Length] : Filler)).ToList();
         var g = new EngineGame(new SabberStoneCore.Config.GameConfig { Player1HeroClass = CardClass.WARRIOR, Player2HeroClass = CardClass.WARRIOR,
             Player1Deck = deck, Player2Deck = deck.ToList(), StartPlayer = 1, Shuffle = false,
-            SkipMulligan = true, History = false, Logging = false, RandomSeed = 20261104, AllowUnrestrictedDecks = true });
+            SkipMulligan = true, History = false, Logging = false, RandomSeed = 20261104 });
         g.StartGame();
         foreach (var p in new[] { g.Player1, g.Player2 }) {
             foreach (var c in p.HandZone.ToArray()) { p.HandZone.Remove(c); p.SetasideZone.Add(c); }

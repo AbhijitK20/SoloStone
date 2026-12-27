@@ -21,7 +21,7 @@ public static class HistorySearchTests
         var deck = Enumerable.Range(0, 30).Select(i => Cards.FromId(new[] { "CS2_182", "CS2_029", "CS2_120", "CS2_023" }[i % 4])).ToList();
         var game = new Game(new GameConfig { Player1HeroClass = CardClass.PALADIN, Player2HeroClass = CardClass.MAGE,
             Player1Deck = deck, Player2Deck = deck.ToList(), StartPlayer = seat, Shuffle = false,
-            SkipMulligan = true, History = true, Logging = false, RandomSeed = 7, AllowUnrestrictedDecks = true });
+            SkipMulligan = true, History = true, Logging = false, RandomSeed = 7 });
         game.StartGame();
         foreach (var p in new[] { game.Player1, game.Player2 }) {
             foreach (var c in p.HandZone.ToArray()) { p.HandZone.Remove(c); p.SetasideZone.Add(c); }

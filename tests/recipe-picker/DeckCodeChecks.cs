@@ -211,8 +211,8 @@ internal static class DeckCodeChecks
         Check(Plan(Mage, Main((neutral[0], 2)), name: null).Name == "New deck" && Plan(Mage, Main((neutral[0], 2)), name: "   ").Name == "New deck"
             && Plan(Mage, Main((neutral[0], 2)), name: "​").Name == "New deck", "no usable name falls back to the usual one");
 
-        var wild = NativeDeckCodeImport.Plan(Mage, "Wild", null, Main((neutral[0], 2), ("BOT_914", 2)), null, wild: true);
-        Check(wild.Cards.Count == 2 && wild.Unusable == 2, "a Wild code keeps Standard cards and drops unadmitted BOT_914");
+        var wild = NativeDeckCodeImport.Plan(Mage, "Wild", null, Main((neutral[0], 2), ("TOY_330", 2)), null, wild: true);
+        Check(wild.Cards.Count == 2 && wild.Unusable == 2, "a Wild code keeps Standard cards and drops unadmitted TOY_330");
 
         const string druid = "HERO_06", treant = "MEND_046t";
         Check(!Cards.FromId(treant).Collectible && LocalDecks.IsLegalWildCard(treant)
@@ -315,20 +315,20 @@ internal static class DeckCodeChecks
             }
 
             // Tourist Wild deck codes and Death Knight Tourist rune support (NativeDeckRunes).
-            if (LocalDecks.IsAdmittedWildCard("VAC_424"))
+            if (LocalDecks.IsAdmittedWildCard("TOY_330"))
             {
                 using (LocalDecks.WithTestAdmittedWildCards("VAC_558", "VAC_426", "VAC_436", "VAC_513", "WORK_070"))
                 {
                     string touristPath = Path.Combine(root, "tourist-profile.xml");
                     var touristPlan = NativeDeckCodeImport.Plan(Mage, "Raylla Wild", null,
-                        Main(("VAC_424", 1), ("VAC_558", 1), ("WORK_063", 1), ("VAC_503", 1), (neutral[0], 2)), null, wild: true);
+                        Main(("TOY_330", 1), ("VAC_558", 1), ("WORK_063", 1), ("VAC_503", 1), (neutral[0], 2)), null, wild: true);
                     Check(touristPlan.IsWild && touristPlan.OverLimit == 1 && touristPlan.WrongClass == 1
-                        && touristPlan.Cards.SequenceEqual(new[] { "VAC_424", "VAC_558", neutral[0], neutral[0] }),
+                        && touristPlan.Cards.SequenceEqual(new[] { "TOY_330", "VAC_558", neutral[0], neutral[0] }),
                         "Wild Tourist import keeps first legal Tourist + visited-class 1905 card, drops 2nd Mage Tourist as OverLimit and Warlock Tourist as WrongClass");
                     using (var touristProfile = new LocalProfile(touristPath))
                     {
                         var savedTourist = touristProfile.CreateDraftFromCode(touristPlan.Name, touristPlan.Hero, touristPlan.Cards, touristPlan.Sideboards, LocalProfile.WildFormat);
-                        Check(savedTourist.Cards.Contains("VAC_424") && savedTourist.Cards.Contains("VAC_558") && savedTourist.Format == LocalProfile.WildFormat,
+                        Check(savedTourist.Cards.Contains("TOY_330") && savedTourist.Cards.Contains("VAC_558") && savedTourist.Format == LocalProfile.WildFormat,
                             "imported Wild Tourist deck with visited-class 1905 card commits cleanly");
                     }
 

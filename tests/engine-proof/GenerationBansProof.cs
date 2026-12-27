@@ -108,8 +108,7 @@ internal static class GenerationBansProof
             FormatType = FormatType.FT_WILD, PoolFormat = GenerationFormat.Standard,
             Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
             Player1Deck = player1Deck.Select(Cards.FromId).ToList(),
-            Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_179"), 30).ToList(),
-            AllowUnrestrictedDecks = true };
+            Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_179"), 30).ToList() };
         var game = new Game(config);
         game.StartGame();
         return game;

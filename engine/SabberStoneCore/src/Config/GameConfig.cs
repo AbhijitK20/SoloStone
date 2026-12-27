@@ -122,9 +122,9 @@ namespace SabberStoneCore.Config
 		public FormatType FormatType { get; set; } = FormatType.FT_STANDARD;
         // An Arena match uses drafted lists. Classic format and class restrictions still apply.
         public bool DraftedDecks { get; set; }
-        // Explicit opt-out for synthetic simulations/tests that intentionally mix classes outside constructed deck rules.
+        // Explicit opt-in for constructed matches that enforce hero-class, Tourist, and Rune deck legality at Bind time.
         [field: NonSerialized]
-        public bool AllowUnrestrictedDecks { get; set; }
+        public bool EnforceConstructedClasses { get; set; }
         // Per-seat opt-out when a debug scenario overrides Player 2's hero class independently of its deck.
         [field: NonSerialized]
         public bool AllowUnrestrictedPlayer2Deck { get; set; }

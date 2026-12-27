@@ -17,7 +17,7 @@ public static class WinningDrawTests
         var cards = Enumerable.Range(0, 16).Select(i => Cards.FromId(i >= 7 && i < 7 + soulfires ? "EX1_308" : i >= 7 && i < 7 + soulfires + extras ? extra : "CS2_182")).ToList();
         var other = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList();
         var g = new Game(new GameConfig { Player1HeroClass = CardClass.WARLOCK, Player2HeroClass = CardClass.PALADIN, Player1Deck = cards,
-            Player2Deck = other, StartPlayer = 1, Shuffle = false, SkipMulligan = true, History = true, Logging = false, RandomSeed = 7, AllowUnrestrictedDecks = true });
+            Player2Deck = other, StartPlayer = 1, Shuffle = false, SkipMulligan = true, History = true, Logging = false, RandomSeed = 7 });
         g.StartGame();
         foreach (var p in new[] { g.Player1, g.Player2 }) {
             foreach (var c in p.HandZone.ToArray()) { p.HandZone.Remove(c); p.SetasideZone.Add(c); }

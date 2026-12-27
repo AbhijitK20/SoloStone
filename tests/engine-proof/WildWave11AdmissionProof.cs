@@ -39,8 +39,8 @@ internal static class WildWave11AdmissionProof
             "Wave 11 list has 147 unique IDs");
         Check(Wave11Ids.SequenceEqual(Wave11Ids.OrderBy(id => id, StringComparer.Ordinal)),
             "Wave 11 IDs are in ordinal order");
-        Check(WildCatalog.CurrentPoolVersion >= 11 && WildCatalog.Waves.Count >= 11,
-            "WildCatalog currentPoolVersion is at least 11 with at least eleven waves");
+        Check(WildCatalog.CurrentPoolVersion >= 11 && WildCatalog.Waves.Count == WildCatalog.CurrentPoolVersion,
+            "WildCatalog currentPoolVersion is at least 11 and matches wave count");
         var wave = WildCatalog.Waves.Single(entry => entry.PoolVersion == 11);
         Check(wave.CardIds.SequenceEqual(Wave11Ids),
             "Wave 11 admits exactly the 147 Path of Arthas and Scholomance Academy IDs");
@@ -69,11 +69,16 @@ internal static class WildWave11AdmissionProof
             Check(draft.CardIds.SequenceEqual(new[] { id }), id + " drafts as a Wild deck");
         }
 
-        Check(FairPackRules.CurrentWildPoolVersion >= 11, "Wild fair packs are at least pool version 11");
+        Check(FairPackRules.CurrentWildPoolVersion == WildCatalog.CurrentPoolVersion
+            && FairPackRules.CurrentWildPoolVersion >= 11,
+            "Wild fair packs track latest WildCatalog pool version (>= 11)");
         var wildPool = FairPackRules.Eligible(FairPackRules.Wild, FairPackRules.RuleVersion)
             .Select(card => card.Id).ToHashSet(StringComparer.Ordinal);
         Check(Wave11Ids.All(id => FairPackRules.IsWildAdmitted(id) && wildPool.Contains(id)),
             "Wild fair packs admit and include all 147 Wave 11 cards");
+        var latestWave = WildCatalog.Waves.Single(entry => entry.PoolVersion == WildCatalog.CurrentPoolVersion);
+        Check(latestWave.CardIds.All(id => FairPackRules.IsWildAdmitted(id) && wildPool.Contains(id)),
+            "Wild fair packs admit and include every card in the latest wave (" + latestWave.Label + ")");
         Console.WriteLine("PASS wild-wave-11-admission: 147 cards (16 Path of Arthas, 131 Scholomance)");
     }
 

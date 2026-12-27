@@ -44,6 +44,14 @@ namespace SabberStoneCore.Actions
                 }
                 return;
             }
+            if (ids.Any(FabledRules.IsPrebuiltDeckCard))
+            {
+                if (ids.Length != 1)
+                    throw new InvalidOperationException("Prebuilt deck cards must be the only card in the deck.");
+                if (sideboards != null && sideboards.Count != 0)
+                    throw new InvalidOperationException("Prebuilt decks cannot have sideboards.");
+                return;
+            }
             if (!drafted) ValidateTourists(ids, sideboards);
             foreach (var row in sideboards ?? new Dictionary<string, string[]>())
             {

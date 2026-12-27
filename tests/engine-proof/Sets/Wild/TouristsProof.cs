@@ -108,10 +108,10 @@ internal static class TouristsProof
     [GroupProof("wild-tourists")]
     internal static void Run()
     {
-        // Preserve the exact base (18148ab8) SnapshotSchema layout fingerprint (non-serialized SelectorSpec/GameConfig fields).
-        const string base18148ab8Fingerprint = "dkT9xm1FMOqaSbG3rlh8MlYqw7SjDxijU++Sz7tjuR8=";
-        Check(SabberStoneCore.Model.Snapshots.SnapshotSchema.Fingerprint == base18148ab8Fingerprint,
-            "SnapshotSchema.Fingerprint must match base 18148ab8 (got " + SabberStoneCore.Model.Snapshots.SnapshotSchema.Fingerprint + ")");
+        // Preserve the exact origin/main (21723ad1) SnapshotSchema layout fingerprint (non-serialized SelectorSpec/GameConfig fields).
+        const string mainFingerprint = "zGObEURLV1B+S05TEwCSObEn3+F+WFLlweirRHRwtas=";
+        Check(SabberStoneCore.Model.Snapshots.SnapshotSchema.Fingerprint == mainFingerprint,
+            "SnapshotSchema.Fingerprint must match origin/main (got " + SabberStoneCore.Model.Snapshots.SnapshotSchema.Fingerprint + ")");
         DeckbuildingRulesChecks();
         ProfileSaveReloadChecks();
         MaestraCheck();
@@ -197,7 +197,7 @@ internal static class TouristsProof
                 Player1HeroClass = heroClass, Player2HeroClass = CardClass.MAGE,
                 Player1Deck = deckIds.Select(Cards.FromId).ToList(),
                 Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 30).ToList(),
-                DraftedDecks = drafted, AllowUnrestrictedDecks = unrestricted
+                DraftedDecks = drafted, EnforceConstructedClasses = !unrestricted
             });
         // Valid Tourist + visited-class 1905 deck passes Bind.
         _ = BindGame(CardClass.MAGE, new[] { "VAC_424", "VAC_558" }.Concat(Enumerable.Repeat("CS2_182", 28)).ToArray());

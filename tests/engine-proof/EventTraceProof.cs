@@ -52,8 +52,7 @@ internal static class EventTraceProof
             Logging = false, History = true, FormatType = FormatType.FT_WILD,
             Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.MAGE,
             Player1Deck = Enumerable.Range(0, 30).Select(i => cards[i % cards.Length]).ToList(),
-            Player2Deck = Enumerable.Range(0, 30).Select(i => cards[(i + 3) % cards.Length]).ToList(),
-            AllowUnrestrictedDecks = true
+            Player2Deck = Enumerable.Range(0, 30).Select(i => cards[(i + 3) % cards.Length]).ToList()
         });
     }
 
