@@ -1306,7 +1306,12 @@ namespace SabberStoneCore.Model
 		/// decision (PendingStart == 2) is answered.
 		/// </summary>
 		public void FinishMainStartTriggers()
-        {
+		{
+            if (!Actions.StartOfTurnDecisionRules.Run(CurrentPlayer))
+            {
+                if (Resolution.HasSuspendedEffect) this[Objectives.ObjectiveState.PendingStart] = 2;
+                return;
+            }
             if (Actions.LichKingGuessRules.OpenNext(CurrentPlayer))
             {
                 this[Objectives.ObjectiveState.PendingStart] = 2;

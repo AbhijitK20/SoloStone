@@ -8,7 +8,7 @@ using SabberStoneCore.Model.Entities;
 
 namespace SabberStoneCore.Actions
 {
-    public enum DiscoverEntitySource { Deck, EnemyDeckMinions, EnemyHand, EnemyHandGuess, EnemyDeck, DeckMinions, DeckSpells, DeckMechs }
+    public enum DiscoverEntitySource { Deck, EnemyDeckMinions, EnemyHand, EnemyHandGuess, EnemyDeck, DeckMinions, DeckSpells, DeckMechs, BottomDeck }
     public enum DiscoverEntityAction { Select, Draw, PutOnTop, CopyToHand, CopyToCast }
     public enum RejectedOfferAction { Keep, Bottom, Destroy }
 
@@ -221,6 +221,7 @@ namespace SabberStoneCore.Actions
 
         internal static IPlayable[] Sample(Controller chooser, DiscoverEntitySource source, int count)
         {
+            if (source == DiscoverEntitySource.BottomDeck) return chooser.DeckZone.Take(count).ToArray();
             IEnumerable<IPlayable> pool = source switch {
                 DiscoverEntitySource.Deck => chooser.DeckZone,
                 DiscoverEntitySource.DeckSpells => chooser.DeckZone.OfType<Spell>(),
@@ -322,7 +323,7 @@ namespace SabberStoneCore.Actions
             if (origin == DiscoverEntitySource.EnemyHandGuess) return true;
             if (!chooser.Game.IdEntityDic.TryGetValue(proxy[BoundEntity], out var real)) return false;
             return origin switch {
-                DiscoverEntitySource.Deck => real.Zone == chooser.DeckZone,
+                DiscoverEntitySource.Deck or DiscoverEntitySource.BottomDeck => real.Zone == chooser.DeckZone,
                 DiscoverEntitySource.DeckSpells => real.Zone == chooser.DeckZone && real is Spell,
                 DiscoverEntitySource.DeckMechs => real.Zone == chooser.DeckZone && real is Minion m && m.IsRace(Race.MECHANICAL),
                 DiscoverEntitySource.DeckMinions => real.Zone == chooser.DeckZone && real is Minion,
