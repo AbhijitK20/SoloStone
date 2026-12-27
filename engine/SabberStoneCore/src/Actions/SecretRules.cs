@@ -60,8 +60,9 @@ namespace SabberStoneCore.Actions
             // Preserve the client's predicted drop transit (same pattern as Magnetic plays).
             if (game.History)
             {
+                int slot = zonePosition < 0 || zonePosition > c.BoardZone.SlotCount ? c.BoardZone.SlotCount : zonePosition;
                 game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE, (int)Zone.PLAY));
-                game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE_POSITION, zonePosition + 1));
+                game.PowerHistory.Add(PowerHistoryBuilder.TagChange(minion.Id, GameTag.ZONE_POSITION, slot + 1));
             }
 
             using (game.Resolution.Enter(ResolutionKind.OnPlay))

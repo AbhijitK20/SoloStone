@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SabberStoneCore.Actions;
+using SabberStoneCore.Auras;
 using SabberStoneCore.Conditions;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
@@ -105,7 +106,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             // REV_950 / REV_950e Divine Toll: Shoot 5 rays at random minions. Friendly +2/+2, enemy 2 damage.
             R(register, 78085, "REV_950", card => SetPower(card, new CustomTask((g, c, s, t, k) =>
             {
-                int dmg = 2 + c.CurrentSpellPower;
+                int dmg = SpellDamageRules.Amount((IPlayable)s, 2);
                 for (int i = 0; i < 5; i++)
                 {
                     var victim = Pick(g, AllBoard(g));
@@ -232,33 +233,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             R(register, 79740, "MAW_021e", card => card.Power = new Power
             {
                 Enchant = new Enchant(Effects.Attack_N(2), Effects.Health_N(3)),
-                Trigger = new MultiTrigger(
-                    new Trigger(TriggerType.TURN_END)
-                    {
-                        TriggerSource = TriggerSource.ALL,
-                        EitherTurn = true,
-                        SingleTask = new CustomTask((g, c, s, t, k) =>
-                        {
-                            if (s is Enchantment e && e.Target is Minion m && g.CurrentPlayer == m.Controller)
-                            {
-                                m[GameTag.CANT_BE_TARGETED_BY_SPELLS] = 1;
-                                m[GameTag.CANT_BE_TARGETED_BY_HERO_POWERS] = 1;
-                            }
-                        })
-                    },
-                    new Trigger(TriggerType.TURN_START)
-                    {
-                        TriggerSource = TriggerSource.ALL,
-                        EitherTurn = true,
-                        SingleTask = new CustomTask((g, c, s, t, k) =>
-                        {
-                            if (s is Enchantment e && e.Target is Minion m && g.CurrentPlayer == m.Controller)
-                            {
-                                m[GameTag.CANT_BE_TARGETED_BY_SPELLS] = 0;
-                                m[GameTag.CANT_BE_TARGETED_BY_HERO_POWERS] = 0;
-                            }
-                        })
-                    })
+                Aura = new Aura(AuraType.ATTACHED, Effects.CantBeTargetedBySpellsAndHeroPowers)
+                {
+                    Condition = SelfCondition.IsOpTurn,
+                    Restless = true
+                }
             });
 
             // MAW_022 Incriminating Psychic: Taunt. Deathrattle: Copy two random cards from your opponent's hand.

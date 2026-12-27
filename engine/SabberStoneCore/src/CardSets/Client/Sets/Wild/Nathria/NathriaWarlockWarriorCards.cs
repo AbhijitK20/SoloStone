@@ -6,6 +6,7 @@ using SabberStoneCore.Auras;
 using SabberStoneCore.Conditions;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -366,8 +367,36 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                     var mine = Pick(g, c.DeckZone);
                     if (mine == null) break;
                     var theirs = Pick(g, c.Opponent.DeckZone);
-                    int theirCost = theirs != null ? theirs.Cost : -1;
-                    if (mine.Cost > theirCost) Generic.Draw(c, mine);
+                    bool won = mine.Cost > (theirs?.Cost ?? -1);
+                    IPlayable winner = won ? mine : theirs;
+                    if (g.History)
+                    {
+                        g.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.JOUST, s.Id, "", 0, 0));
+                        var info = new List<int> { mine.Id };
+                        mine[GameTag.REVEALED] = 1;
+                        if (theirs != null)
+                        {
+                            info.Add(theirs.Id);
+                            theirs[GameTag.REVEALED] = 1;
+                        }
+                        g.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(mine));
+                        if (theirs != null) g.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(theirs));
+                        g.PowerHistory.Add(new PowerHistoryMetaData
+                        {
+                            Type = MetaDataType.JOUST,
+                            Data = winner?.Id ?? 0,
+                            Info = info
+                        });
+                        g.PowerHistory.Add(PowerHistoryBuilder.HideEntity(mine));
+                        mine[GameTag.REVEALED] = 0;
+                        if (theirs != null)
+                        {
+                            g.PowerHistory.Add(PowerHistoryBuilder.HideEntity(theirs));
+                            theirs[GameTag.REVEALED] = 0;
+                        }
+                        g.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
+                    }
+                    if (won) Generic.Draw(c, mine);
                 }
             })));
 
@@ -388,9 +417,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                 if (!(s is Minion olgra) || !Alive(olgra)) return;
                 int damaged = AllBoard(g).Count(m => m.Id != olgra.Id && m.Damage > 0);
                 if (damaged > 0) Buff(g, s, olgra, "REV_934e", num1: damaged, num2: damaged);
-                var targets = EnemyChars(c);
-                g.OnRandomHappened(targets.Length > 1);
-                foreach (var enemy in PickDistinct(g, targets, targets.Length))
+                foreach (var enemy in ShuffleOrder(g, EnemyChars(c)))
                 {
                     if (!Alive(olgra)) break;
                     ForcedAttack(olgra, enemy);

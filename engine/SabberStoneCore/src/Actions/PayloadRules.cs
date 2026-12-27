@@ -104,6 +104,20 @@ namespace SabberStoneCore.Actions
                 foreach (var candidate in OfflineCardPools.Candidates(game.OfflinePools, owner.HeroClass, pool.Filter, card.AssetId, pool.Destination, OfflineCardPools.PrintedClassMask(card), GenerationBans.Groups.All))
                     if (!seen.Contains(candidate.Id)) pending.Push(candidate);
             }
+            if (tracking != 3 && game.PoolFormat == Config.GenerationFormat.Wild && game.OfflinePools != null
+                && (game.Player1.DeckCards.Any(c => c.Power != null) || game.Player2.DeckCards.Any(c => c.Power != null)))
+            {
+                foreach (var member in Loader.WildCatalog.PoolMembers(game.OfflinePools))
+                {
+                    if ((tracking & 1) == 0 && (member.CardId == "EDR_491" || member.CardId == "MAW_011"))
+                        tracking |= 1;
+                    if ((tracking & 2) == 0 && (member.CardId == "JAIL_430" || member.CardId == "JAIL_432"
+                        || member.CardId == "JAIL_433" || member.CardId == "JAIL_434"
+                        || member.CardId == "MAW_023" || member.CardId == "REV_011" || member.CardId == "REV_246"))
+                        tracking |= 2;
+                    if (tracking == 3) break;
+                }
+            }
             // No zero marker/history entry in matches without consumers (including pinned replays).
             if (tracking != 0) game[Tracking] = tracking;
         }

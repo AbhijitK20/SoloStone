@@ -447,9 +447,11 @@ namespace SabberStoneCore.Actions
                     using (game.Resolution.Enter(ResolutionKind.OnPlay))
                     {
                         game.TaskQueue.StartEvent();
+                        game.TriggerManager.OnPlayMinionTrigger(minion);
                         OnPlayTrigger.Invoke(game, minion);
                     }
                     OutcastRules.Clear(minion);
+                    minion.Zone?.Remove(minion);
                     if (minion.Controller != c)
                     {
                         minion.Controller = c;

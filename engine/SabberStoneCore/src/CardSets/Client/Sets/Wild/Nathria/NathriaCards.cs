@@ -131,6 +131,21 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             return a.Length == 1 ? a[0] : a[g.Random.Next(a.Length)];
         }
 
+        internal static T[] ShuffleOrder<T>(Game g, IEnumerable<T> candidates)
+        {
+            var array = candidates.ToArray();
+            if (array.Length <= 1) return array;
+            g.OnRandomHappened(true);
+            for (int i = array.Length - 1; i > 0; i--)
+            {
+                int j = g.Random.Next(i + 1);
+                var tmp = array[i];
+                array[i] = array[j];
+                array[j] = tmp;
+            }
+            return array;
+        }
+
         internal static T[] PickDistinct<T>(Game g, IEnumerable<T> candidates, int count)
         {
             var list = candidates.ToList();

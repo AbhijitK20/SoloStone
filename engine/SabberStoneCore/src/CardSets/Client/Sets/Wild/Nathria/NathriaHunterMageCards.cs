@@ -241,16 +241,25 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             // REV_369 Collateral Damage: Deal $6 damage to three random enemy minions. Excess damage hits the enemy hero.
             R(register, 84345, "REV_369", card => SetPower(card, new CustomTask((g, c, s, t, k) =>
             {
-                int amount = 6 + c.CurrentSpellPower;
+                int amount = SpellDamageRules.Amount((IPlayable)s, 6);
                 var victims = PickDistinct(g, EnemyBoard(c), 3);
-                foreach (var victim in victims)
+                if (victims.Length == 0) return;
+                var excesses = new int[victims.Length];
+                using (g.History ? g.PowerHistory.DamageWave(victims.Length) : null)
                 {
-                    if (!Alive(victim)) continue;
-                    int excess = Math.Max(0, amount - victim.Health);
-                    new DamageTask(amount, EntityType.TARGET, false).Process(g, c, s, victim, k);
-                    if (excess > 0)
-                        new DamageTask(excess, EntityType.OP_HERO, false).Process(g, c, s, null, k);
+                    for (int i = 0; i < victims.Length; i++)
+                    {
+                        var victim = victims[i];
+                        if (!Alive(victim)) continue;
+                        int hpBefore = victim.Health;
+                        bool shielded = victim.HasDivineShield;
+                        int dealt = victim.TakeDamage((IPlayable)s, amount);
+                        if (!shielded && dealt > 0) excesses[i] = Math.Max(0, amount - hpBefore);
+                    }
                 }
+                for (int i = 0; i < excesses.Length; i++)
+                    if (excesses[i] > 0)
+                        new DamageTask(excesses[i], EntityType.OP_HERO, false).Process(g, c, s, null, k);
             })));
         }
 
@@ -418,9 +427,11 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             R(register, 79482, "REV_840", card => SetPower(card, new CustomTask((g, c, s, t, k) =>
             {
                 var all = AllBoard(g);
-                int dmg = 2 + c.CurrentSpellPower;
-                foreach (var m in all)
-                    new DamageTask(dmg, EntityType.TARGET, false).Process(g, c, s, m, k);
+                int dmg = SpellDamageRules.Amount((IPlayable)s, 2);
+                using (g.History ? g.PowerHistory.DamageWave(all.Length) : null)
+                {
+                    foreach (var m in all) m.TakeDamage((IPlayable)s, dmg);
+                }
                 int killed = all.Count(m => m.IsDead || m.ToBeDestroyed || m.Health <= 0);
                 g.DeathProcessingAndAuraUpdate();
                 for (int i = 0; i < killed; i++) SummonId(g, c, s, "REV_845");

@@ -750,6 +750,9 @@ namespace SabberStoneCore.Auras
 				case AuraType.HERO:
 					Renew(Owner.Controller.Hero);
 					break;
+				case AuraType.ATTACHED:
+					if (((Enchantment)Owner).Target is IPlayable attached) Renew(attached);
+					break;
 				case AuraType.SELF:
 					Renew(Owner);
 					break;

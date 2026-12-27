@@ -6,6 +6,7 @@ using SabberStoneCore.CardSets.Client;
 using SabberStoneCore.Config;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Identity;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Decisions;
 using SabberStoneCore.Model.Entities;
@@ -1449,6 +1450,204 @@ internal static class NathriaProof
             Play(g, g.Player1, copy);
             Check(orig2.Controller == g.Player2 && orig2.Zone == g.Player2.HandZone,
                 "REV_011 does not steal unrelated second copy when linked original is already gone");
+        }
+
+        // Pass 2 #1: Objection! dispatches committed OnPlayMinionTrigger (consumes Demon discount & advances minion-play quest) while keeping board/Battlecry suppressed
+        {
+            var g = NewGame(CardClass.MAGE, CardClass.DEMONHUNTER);
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_006"));
+            EndTurn(g);
+            // P2 plays Raging Felscreamer (BT_416: next Demon costs 2 less, RemoveTrigger = PLAY_MINION) on a clear turn first -> no, P1 has Objection!
+            // Set up discount & quest BEFORE Objection! is active.
+            var g2 = NewGame(CardClass.DEMONHUNTER, CardClass.MAGE);
+            var demon1 = AddHand(g2.Player1, "CS2_065"); // Voidwalker (1 mana -> 0 with discount)
+            var demon2 = AddHand(g2.Player1, "EX1_301"); // Felguard (3 mana -> 1 with discount)
+            Play(g2, g2.Player1, AddHand(g2.Player1, "BT_416")); // next Demon costs 2 less
+            Play(g2, g2.Player1, AddHand(g2.Player1, "ULD_431")); // Making Mummies (play 5 Reborn minions, PLAY_MINION)
+            Check(demon2.Cost == 1, "BT_416 discounts Demon in hand before Objection!");
+            EndTurn(g2);
+            Play(g2, g2.Player2, AddHand(g2.Player2, "MAW_006")); // Objection!
+            EndTurn(g2);
+            Play(g2, g2.Player1, demon1); // Countered Demon!
+            Check(demon1.Zone == g2.Player1.SetasideZone && !g2.Player1.BoardZone.Interactable.Any(m => m.Id == demon1.Id),
+                "MAW_006 counters Demon before board entry");
+            Check(demon2.Cost == 3, "MAW_006 still dispatches PLAY_MINION so BT_416 Demon discount is consumed");
+
+            EndTurn(g2);
+            Play(g2, g2.Player2, AddHand(g2.Player2, "MAW_006"));
+            EndTurn(g2);
+            var quest = g2.Player1.SecretZone.Single(e => e.Card.Id == "ULD_431");
+            int qBefore = quest[GameTag.QUEST_PROGRESS];
+            var reborn = AddHand(g2.Player1, "ULD_205"); // Candletaker (Reborn)
+            Play(g2, g2.Player1, reborn);
+            Check(reborn.Zone == g2.Player1.SetasideZone && quest[GameTag.QUEST_PROGRESS] == qBefore + 1,
+                "MAW_006 advances PLAY_MINION quest (ULD_431) while keeping minion countered");
+        }
+
+        // Pass 2 #2: Generated Nathanos in Wild (e.g. from Countess Invitation when neither deck has MAW_011) recovers acquired Deathrattles
+        {
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.PALADIN,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                SkipMulligan = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("REV_951"), 10).ToList(), // Countess only; NO MAW_011 in deck!
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            g.StartGame();
+            var vanilla = Summon(g.Player1, "CS2_172");
+            Generic.AddEnchantmentBlock(g, Cards.FromId("CS2_038e"), vanilla, vanilla); // acquired Deathrattle
+            Kill(g, vanilla);
+            // Generated Nathanos (e.g., from Countess's Legendary Invitation)
+            var generatedNathanos = AddHand(g.Player1, "MAW_011");
+            Play(g, g.Player1, generatedNathanos);
+            Check(g.Player1.Choice != null && g.Player1.Choice.Choices.Any(id => g.IdEntityDic[id].Card.Id == "CS2_172"),
+                "Generated MAW_011 in Wild discovers minion with acquired Deathrattle");
+            PickFirst(g, g.Player1);
+            Check(g.Player1.BoardZone.Interactable.Count(m => m.Card.Id == "MAW_011") == 2,
+                "Generated MAW_011 in Wild triggers acquired Deathrattle because Wild death tracking was enabled");
+        }
+
+        // Pass 2 #3: Objection! normalizes default zonePosition = -1 in predicted PowerHistory (empty -> 1, 2 occupied -> 3)
+        {
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.MAGE,
+                Player2HeroClass = CardClass.WARRIOR,
+                FillDecks = false,
+                SkipMulligan = true,
+                History = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_182"), 10).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            g.StartGame();
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_006"));
+            EndTurn(g);
+            var mEmpty = AddHand(g.Player2, "CS2_182");
+            g.Player2.BaseMana = 10; g.Player2.UsedMana = 0;
+            Check(Generic.PlayCard(g.Player2, mEmpty, null, -1, 0, skipPrePhase: true), "Play with zonePosition -1 on empty board");
+            var emptyPosTags = g.PowerHistory.Full.OfType<PowerHistoryTagChange>()
+                .Where(tc => tc.EntityId == mEmpty.Id && tc.Tag == GameTag.ZONE_POSITION && tc.Value > 0).ToArray();
+            Check(emptyPosTags.Any(tc => tc.Value == 1),
+                "MAW_006 normalizes omitted zonePosition -1 on empty board to predicted ZONE_POSITION=1");
+
+            EndTurn(g);
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_006"));
+            EndTurn(g);
+            Summon(g.Player2, "CS2_172");
+            Summon(g.Player2, "CS2_172");
+            var mOcc = AddHand(g.Player2, "CS2_182");
+            g.Player2.BaseMana = 10; g.Player2.UsedMana = 0;
+            Check(Generic.PlayCard(g.Player2, mOcc, null, -1, 0, skipPrePhase: true), "Play with zonePosition -1 on 2-minion board");
+            var occPosTags = g.PowerHistory.Full.OfType<PowerHistoryTagChange>()
+                .Where(tc => tc.EntityId == mOcc.Id && tc.Tag == GameTag.ZONE_POSITION && tc.Value > 0).ToArray();
+            Check(occPosTags.Any(tc => tc.Value == 3),
+                "MAW_006 normalizes omitted zonePosition -1 on 2-minion board to predicted ZONE_POSITION=3");
+        }
+
+        // Pass 2 #4: Collateral Damage, Deathborne, and Divine Toll honor SpellDamageRules.Amount (SPELLPOWER_DOUBLE via Velen)
+        {
+            var g = NewGame(CardClass.HUNTER, CardClass.MAGE);
+            Summon(g.Player1, "EX1_350"); // Prophet Velen (SPELLPOWER_DOUBLE)
+            var f1 = Summon(g.Player2, "CS2_200"); // 6/7
+            int foeHeroHp = g.Player2.Hero.Health;
+            Play(g, g.Player1, AddHand(g.Player1, "REV_369")); // 6 -> 12 dmg -> 7 on Ogre, 5 excess to hero!
+            Check(f1.IsDead && g.Player2.Hero.Health == foeHeroHp - 5,
+                "REV_369 honors SpellDamageRules.Amount (Velen doubles 6 -> 12 with 5 excess to hero)");
+
+            var gDb = NewGame(CardClass.MAGE, CardClass.WARRIOR);
+            Summon(gDb.Player1, "EX1_350"); // Prophet Velen (7/7)
+            var m4 = Summon(gDb.Player2, "CS2_119"); // Oasis Snapjaw? No, CS2_182 (4/5) vs CS2_124 (3/1) — use CS2_119 (2/7) + CS2_179 (3/5) + REV_334t (1/3) + CS2_118 (2/2) + CS2_182
+            var m4hp = Summon(gDb.Player2, "CS2_120"); // River Crocolisk (2/3)
+            var m4exact = Summon(gDb.Player2, "CS2_189"); // Elven Archer (1/1)
+            var m4big = Summon(gDb.Player2, "EX1_020"); // Scarlet Crusader? No, CS2_172 -> buff or CS2_182 (4/5 -> takes 4 dmg -> 1 HP left!)
+            var yeti = Summon(gDb.Player2, "CS2_182"); // 4/5 -> 4 dmg leaves 1 HP
+            Play(gDb, gDb.Player1, AddHand(gDb.Player1, "REV_840")); // 2 -> 4 dmg!
+            Check(yeti.Damage == 4 && m4hp.IsDead && m4exact.IsDead
+                && gDb.Player1.BoardZone.Interactable.Count(m => m.Card.Id == "REV_845") == 2,
+                "REV_840 honors SpellDamageRules.Amount (Velen doubles 2 -> 4 dmg simultaneously)");
+
+            var gDt = NewGame(CardClass.PALADIN, CardClass.WARRIOR);
+            Summon(gDt.Player1, "EX1_350"); // Velen (friendly minion)
+            // Keep only enemy minion on board (use a 10+ HP minion or check damage >= 4 per enemy hit)
+            var gDt2 = NewGame(CardClass.PALADIN, CardClass.WARRIOR);
+            var velen = Summon(gDt2.Player1, "EX1_350");
+            velen.Health = 7;
+            var enemy = Summon(gDt2.Player2, "REV_014"); // 3/12 Red Herring
+            // Wait: all rays hit either velen (+2/+2) or enemy (4 dmg each) — check enemy.Damage % 4 == 0 and total hits == 5!
+            Play(gDt2, gDt2.Player1, AddHand(gDt2.Player1, "REV_950"));
+            int velenBuffs = (velen.AttackDamage - 7) / 2;
+            int enemyHits = 5 - velenBuffs;
+            Check(enemyHits >= 0 && enemy.Damage == enemyHits * 4,
+                "REV_950 honors SpellDamageRules.Amount (Velen doubles 2 -> 4 dmg per enemy ray)");
+        }
+
+        // Pass 2 #5: Conqueror's Banner emits native Joust reveal, winner MetaData, and hide history
+        {
+            var g = new Game(new GameConfig
+            {
+                StartPlayer = 1,
+                Player1HeroClass = CardClass.WARRIOR,
+                Player2HeroClass = CardClass.MAGE,
+                FillDecks = false,
+                SkipMulligan = true,
+                History = true,
+                Player1Deck = Enumerable.Repeat(Cards.FromId("CS2_200"), 10).ToList(),
+                Player2Deck = Enumerable.Repeat(Cards.FromId("CS2_172"), 10).ToList(),
+                FormatType = FormatType.FT_WILD,
+                PoolFormat = GenerationFormat.Wild,
+                RandomSeed = 1691
+            });
+            g.StartGame();
+            while (g.Player1.HandZone.Count > 0) g.Player1.HandZone.Remove(0);
+            Play(g, g.Player1, AddHand(g.Player1, "REV_931"));
+            var joustStarts = g.PowerHistory.Full.OfType<PowerHistoryBlockStart>().Count(b => b.BlockType == BlockType.JOUST);
+            var joustMetas = g.PowerHistory.Full.OfType<PowerHistoryMetaData>().Where(m => m.Type == MetaDataType.JOUST).ToArray();
+            Check(joustStarts == 3 && joustMetas.Length == 3 && joustMetas.All(m => m.Info.Count == 2 && m.Data != 0),
+                "REV_931 emits 3 native Joust blocks with reveal, winner MetaData, and hide history");
+        }
+
+        // Pass 2 #6: Clear Conscience (MAW_021e) uses scoped AuraType.ATTACHED and preserves independent Elusive
+        {
+            var g = NewGame(CardClass.PRIEST, CardClass.MAGE);
+            var dragon = Summon(g.Player1, "NEW1_023"); // Faerie Dragon (printed Elusive)
+            var yeti = Summon(g.Player1, "CS2_182"); // Ordinary minion
+            // Note: dragon can't be targeted by spell directly — test via Buff / enchantment attachment AND ordinary minion play!
+            Generic.AddEnchantmentBlock(g, Cards.FromId("MAW_021e"), g.Player1.Hero, dragon);
+            Play(g, g.Player1, AddHand(g.Player1, "MAW_021"), yeti);
+            Check(!yeti.CantBeTargetedBySpells && dragon.CantBeTargetedBySpells,
+                "MAW_021e does not make yeti Elusive on owner's turn and preserves Faerie Dragon's Elusive");
+            EndTurn(g);
+            Check(yeti.CantBeTargetedBySpells && dragon.CantBeTargetedBySpells,
+                "MAW_021e grants Elusive on opponent's turn");
+            EndTurn(g);
+            Check(!yeti.CantBeTargetedBySpells && dragon.CantBeTargetedBySpells,
+                "MAW_021e removes only its own Elusive contribution on owner's turn without clobbering Faerie Dragon");
+        }
+
+        // Pass 2 #7: Decimator Olgra (REV_934) shuffles full target array so enemy Hero is not always attacked last
+        {
+            bool heroHitFirst = false;
+            for (int seed = 1; seed <= 30 && !heroHitFirst; seed++)
+            {
+                var g = NewGame(CardClass.WARRIOR, CardClass.MAGE, seed: seed);
+                // Put two 10-Atk enemies (e.g. CS2_200 buffed? Or 2x Deathwing EX1_572 12/12!) so if Olgra (3/7) attacks a minion first, Olgra dies immediately and NEVER hits the enemy Hero!
+                Summon(g.Player2, "EX1_572"); // 12/12 Deathwing -> kills 3/7 Olgra on first minion hit!
+                Summon(g.Player2, "EX1_572");
+                int heroBefore = g.Player2.Hero.Health;
+                Play(g, g.Player1, AddHand(g.Player1, "REV_934"));
+                if (g.Player2.Hero.Health < heroBefore) heroHitFirst = true;
+            }
+            Check(heroHitFirst, "REV_934 shuffles full target list so enemy Hero can be attacked before lethal enemy minions");
         }
     }
 
