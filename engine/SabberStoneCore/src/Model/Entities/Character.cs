@@ -437,7 +437,7 @@ namespace SabberStoneCore.Model.Entities
 
 			if (Actions.CombatRules.PreventsHeroDamage(hero)) return 0;
 			if (!IsImmune && Actions.CombatRules.ReplaceDamage(hero, damage)) return 0;
-			if (!IsImmune && Actions.CombatRules.RedirectHeroDamage(hero, source, damage, fatigue)) return 0;
+			if (!IsImmune && Actions.CombatRules.RedirectHeroDamage(hero, source, damage, combat, fatigue)) return 0;
             if (hero != null && damage > 0 && !IsImmune
                 && hero[Actions.CombatRules.HeroDamageRedirectGuard] == 0
                 && Actions.CombatRules.HasHeroDamageRedirect(hero))

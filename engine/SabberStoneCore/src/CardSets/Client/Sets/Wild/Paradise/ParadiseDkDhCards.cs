@@ -111,15 +111,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
                 }
             });
 
-            // [VAC_437] Buttons (4) — (Tourist off-class deckbuilding excluded.) Battlecry: Draw a spell of each spell school.
-            register(107926, "VAC_437", card => SetPower(card, (g, c, s, t, k) =>
-            {
-                var schools = c.DeckZone.Where(p => p is Spell && p.Card[GameTag.SPELL_SCHOOL] > 0)
-                    .Select(p => p.Card[GameTag.SPELL_SCHOOL]).Distinct().ToList();
-                foreach (int school in Sample(g, schools, schools.Count))
-                    DrawOne(g, c, p => p is Spell && p.Card[GameTag.SPELL_SCHOOL] == school);
-            }));
-
             // [VAC_445] Ghouls' Night (4) — Summon five 1/1 Ghouls that attack random enemies.
             register(108436, "VAC_445", card => SetPower(card, (g, c, s, t, k) =>
             {
@@ -193,13 +184,6 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             register(117643, "WORK_070e", card => card.Power = new Power());
 
             // ======================== DEMON HUNTER ========================
-
-            // [VAC_501] Aranna, Thrill Seeker (5) — (Tourist off-class deckbuilding excluded.) Damage your hero takes on your turn is redirected to a random enemy.
-            register(105540, "VAC_501", card =>
-            {
-                CombatRules.DeclareHeroDamageRedirect(card);
-                card.Power = new Power();
-            });
 
             // [VAC_925] Sigil of Skydiving (2) — At the start of your next turn, summon two 1/1 Pirates with Charge.
             register(106582, "VAC_925", card => card.Power = new Power

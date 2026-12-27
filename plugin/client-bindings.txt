@@ -30,6 +30,8 @@ C	Assembly-CSharp	CollectionManager+TemplateDeck	.ctor	System.Void()
 C	Assembly-CSharp	DbfLocValue	.ctor	System.Void()
 C	Assembly-CSharp	DbfLocValue	.ctor	System.Void(System.Boolean)
 C	Assembly-CSharp	DeckHelper+DelCompleteCallback	.ctor	System.Void(System.Object,System.IntPtr)
+C	Assembly-CSharp	DeckRule	.ctor	System.Void()
+C	Assembly-CSharp	DeckRuleViolation	.ctor	System.Void(DeckRule,System.String)
 C	Assembly-CSharp	DialogBase+HideCallback	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	DialogManager+DialogProcessCallback	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	GameSaveDataManager+OnSaveDataResponseDelegate	.ctor	System.Void(System.Object,System.IntPtr)
@@ -477,6 +479,11 @@ F	Assembly-CSharp	DeckPickerTrayDisplay	m_rightArrow	*
 F	Assembly-CSharp	DeckPickerTrayDisplay	m_switchFormatButton	*
 F	Assembly-CSharp	DeckPickerTrayDisplay	m_visualsFormatType	VisualsFormatType
 F	Assembly-CSharp	DeckPickerTrayDisplay	m_xpBar	*
+F	Assembly-CSharp	DeckRule	m_appliesToIsNot	*
+F	Assembly-CSharp	DeckRule	m_appliesToSubset	*
+F	Assembly-CSharp	DeckRule	m_appliesToSubsetId	*
+F	Assembly-CSharp	DeckRule	m_ruleType	DeckRule+RuleType
+F	Assembly-CSharp	DeckRule_TouristLimit	MaxTourists	System.Int32
 F	Assembly-CSharp	DeckTemplatePicker	m_chooseButton	PlayButton
 F	Assembly-CSharp	DeckTemplatePicker	m_currentSelectedDeck	*
 F	Assembly-CSharp	DeckTemplatePicker	m_customDeck	*
@@ -1497,6 +1504,7 @@ M	Assembly-CSharp	CollectionManager	GetBaseDeck	CollectionDeck(System.Int64)
 M	Assembly-CSharp	CollectionManager	GetCard	CollectibleCard(System.String,TAG_PREMIUM) | M	Assembly-CSharp	CollectionManager	GetCard	CollectibleCard(System.String,TAG_PREMIUM,System.Int32)
 M	Assembly-CSharp	CollectionManager	GetCollectibleDisplay	CollectibleDisplay()
 M	Assembly-CSharp	CollectionManager	GetDeck	CollectionDeck(System.Int64)
+M	Assembly-CSharp	CollectionManager	GetDeckRuleset	DeckRuleset()
 M	Assembly-CSharp	CollectionManager	GetDecks	System.Collections.Generic.List`1<CollectionDeck>(PegasusShared.DeckType)
 M	Assembly-CSharp	CollectionManager	GetDecks	System.Collections.Generic.SortedDictionary`2<System.Int64,CollectionDeck>()
 M	Assembly-CSharp	CollectionManager	GetDisplayableCardSets	System.Collections.Generic.List`1<TAG_CARD_SET>()
@@ -1529,6 +1537,7 @@ M	Assembly-CSharp	CollectionManager	SetEditedDeck	*
 M	Assembly-CSharp	CollectionManager	SetShowDeckTemplatePageForClass	System.Void(TAG_CLASS,System.Boolean)
 M	Assembly-CSharp	CollectionManager	ShouldShowWildToStandardTutorial	(System.Boolean)
 M	Assembly-CSharp	CollectionManager	ShouldShowWildToStandardTutorial	*
+M	Assembly-CSharp	CollectionManager	StartEditingDeck	(CollectionDeck,System.Object)
 M	Assembly-CSharp	CollectionManager	StartInitialMercenaryLoadIfRequired	*
 M	Assembly-CSharp	CollectionManager	UpdateFavoriteHero	System.Void(TAG_CLASS,System.String,TAG_PREMIUM,System.Boolean)
 M	Assembly-CSharp	CollectionManager+DelOnAllDeckContents	Invoke	System.Void()
@@ -1643,20 +1652,33 @@ M	Assembly-CSharp	DeckPickerTrayDisplay	SetupDeckPages	*
 M	Assembly-CSharp	DeckPickerTrayDisplay	ShowFormatTypePickerPopup	()
 M	Assembly-CSharp	DeckPickerTrayDisplay	SwitchFormatTypeAndRankedPlayMode	(VisualsFormatType)
 M	Assembly-CSharp	DeckPickerTrayDisplay	get_IsModeSwitchShowing	System.Boolean()
+M	Assembly-CSharp	DeckRule	DefaultYes	System.Boolean(RuleInvalidReason&)
+M	Assembly-CSharp	DeckRule	get_RuleIsNot	System.Boolean()
+M	Assembly-CSharp	DeckRule	get_ShowInvalidCards	System.Boolean()
+M	Assembly-CSharp	DeckRule	get_Type	DeckRule+RuleType()
 M	Assembly-CSharp	DeckRule_CountCopiesOfEachCard	GetCopiesInDeck	(System.String,CollectionDeck,System.Boolean)
 M	Assembly-CSharp	DeckRule_CountCopiesOfEachCard	GetCopiesInDeck	*
 M	Assembly-CSharp	DeckRule_CountCopiesOfEachCard	GetMaxCopiesInDeck	(System.String,CollectionDeck,System.Boolean)
 M	Assembly-CSharp	DeckRule_CountCopiesOfEachCard	GetMaxCopiesInDeck	*
 M	Assembly-CSharp	DeckRule_DeckSize	GetMaximumDeckSize	*
 M	Assembly-CSharp	DeckRule_DeckSize	GetMinimumDeckSize	*
+M	Assembly-CSharp	DeckRule_IsClassCardOrNeutral	CanAddToDeck	*
+M	Assembly-CSharp	DeckRule_IsClassCardOrNeutral	Filter	*
+M	Assembly-CSharp	DeckRule_IsClassCardOrNeutral	IsDeckValid	*
 M	Assembly-CSharp	DeckRule_SideboardSubset	IsDeckValid	*
 M	Assembly-CSharp	DeckRule_SideboardSubset	IsInAllowedSubset	*
+M	Assembly-CSharp	DeckRule_TouristLimit	CanAddToDeck	*
+M	Assembly-CSharp	DeckRule_TouristLimit	IsDeckValid	*
+M	Assembly-CSharp	DeckRuleset	CanAddToDeck	*
+M	Assembly-CSharp	DeckRuleset	Filter	*
 M	Assembly-CSharp	DeckRuleset	GetDeckSize	*
 M	Assembly-CSharp	DeckRuleset	GetDeckSizeWhileEditing	*
 M	Assembly-CSharp	DeckRuleset	GetMaxCopiesOfCardAllowed	(EntityDef,CollectionDeck)
 M	Assembly-CSharp	DeckRuleset	GetMaxCopiesOfCardAllowed	*
 M	Assembly-CSharp	DeckRuleset	GetMinimumAllowedDeckSize	*
+M	Assembly-CSharp	DeckRuleset	IsDeckValid	*
 M	Assembly-CSharp	DeckRuleset	IsDeckValid	System.Boolean(CollectionDeck,DeckRule+RuleType[])
+M	Assembly-CSharp	DeckRuleset	get_Rules	System.Collections.Generic.List`1<DeckRule>()
 M	Assembly-CSharp	DeckTemplateDbfRecord	get_ClassId	System.Int32()
 M	Assembly-CSharp	DeckTemplateDbfRecord	get_DeckId	System.Int32()
 M	Assembly-CSharp	DeckTemplateDbfRecord	get_DisplayTexture	System.String()
@@ -4275,9 +4297,12 @@ T	Assembly-CSharp	DeckOptionsMenu
 T	Assembly-CSharp	DeckPickerTrayDisplay		
 T	Assembly-CSharp	DeckRule		
 T	Assembly-CSharp	DeckRule+RuleType		
+T	Assembly-CSharp	DeckRuleViolation		
 T	Assembly-CSharp	DeckRule_CountCopiesOfEachCard		
 T	Assembly-CSharp	DeckRule_DeckSize		
+T	Assembly-CSharp	DeckRule_IsClassCardOrNeutral		
 T	Assembly-CSharp	DeckRule_SideboardSubset		
+T	Assembly-CSharp	DeckRule_TouristLimit		
 T	Assembly-CSharp	DeckRuleset		
 T	Assembly-CSharp	DeckTemplateDbfRecord		
 T	Assembly-CSharp	DeckTemplatePhoneTray		

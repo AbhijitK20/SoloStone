@@ -93,24 +93,29 @@ namespace SabberStoneCore.Actions
             source is Minion minion && !minion.IsSilenced && MinionDamageMultipliers.TryGetValue(minion.Card.AssetId, out int factor) ? factor : 1;
 
         public static void DeclareHeroDamageRedirect(Card card) => HeroDamageRedirectors.Add(card);
-        internal static bool RedirectHeroDamage(Hero hero, IPlayable source, int damage, bool fatigue)
+        internal static bool RedirectHeroDamage(Hero hero, IPlayable source, int damage, bool combat, bool fatigue)
         {
             if (hero == null || damage <= 0 || HeroDamageRedirectors.IsEmpty || hero[RedirectingHeroDamage] != 0) return false;
             var owner = hero.Controller;
             var game = hero.Game;
             if (game.CurrentPlayer != owner) return false;
-            if (!owner.BoardZone.AnyInteractable(m => !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && HeroDamageRedirectors.Includes(m.Card)))
+            if (!owner.BoardZone.AnyInteractable(m => Active(m) && !m.IsDead && !m.ToBeDestroyed && HeroDamageRedirectors.Includes(m.Card)))
                 return false;
-            var enemies = new List<ICharacter>();
-            if (!owner.Opponent.Hero.IsDead && !owner.Opponent.Hero.ToBeDestroyed) enemies.Add(owner.Opponent.Hero);
-            foreach (var m in owner.Opponent.BoardZone.Interactable)
-                if (!m.IsDead && !m.ToBeDestroyed) enemies.Add(m);
+            var enemies = owner.Opponent.BoardZone.Interactable
+                .Where(m => m.Health > 0 && !m.IsDead && !m.ToBeDestroyed)
+                .Cast<ICharacter>().ToList();
+            if (owner.Opponent.Hero != null && !owner.Opponent.Hero.IsDead && !owner.Opponent.Hero.ToBeDestroyed)
+                enemies.Add(owner.Opponent.Hero);
             if (enemies.Count == 0) return true;
+            if (enemies.Count > 1) game.OnRandomHappened(true);
             var chosen = enemies[game.Random.Next(enemies.Count)];
             hero[RedirectingHeroDamage] = 1;
             try
             {
-                chosen.TakeDamage(source ?? hero, damage, fatigue: fatigue, outgoingApplied: true);
+                int dealt = chosen.TakeDamage(source ?? hero, damage, combat: combat, outgoingApplied: true, fatigue: fatigue);
+                // Attack handles direct hits; redirected combat damage applies Freeze to the actual recipient.
+                if (combat && dealt > 0 && source is Minion freezer && freezer.Freeze)
+                    game.Facts.Freeze(chosen, freezer);
             }
             finally { hero[RedirectingHeroDamage] = 0; }
             return true;

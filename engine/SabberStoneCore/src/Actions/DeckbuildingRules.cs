@@ -52,6 +52,7 @@ namespace SabberStoneCore.Actions
                     throw new InvalidOperationException("Prebuilt decks cannot have sideboards.");
                 return;
             }
+            if (!drafted) ValidateTourists(ids, sideboards);
             foreach (var row in sideboards ?? new Dictionary<string, string[]>())
             {
                 if (!HasSideboard(row.Key) || !ids.Contains(row.Key) || row.Value == null || row.Value.Length > SlotCount(row.Key)
@@ -67,13 +68,52 @@ namespace SabberStoneCore.Actions
                     if (sideboards == null || !sideboards.TryGetValue(source, out var slots) || slots.Length != SlotCount(source))
                         throw new InvalidOperationException("Missing sideboard selections for " + source);
         }
-        internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted)
+        public static void Validate(IEnumerable<string> main, CardClass heroClass,
+            IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool complete = true, bool drafted = false)
         {
-            Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, drafted: drafted);
-            if (format == FormatType.FT_CLASSIC &&
-                (!Cards.HeroClasses.Contains(owner.BaseClass) ||
-                 owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass))))
-                throw new InvalidOperationException("Invalid class for Classic deck.");
+            var ids = main.ToArray();
+            Validate(ids, sideboards, format, complete, drafted);
+            var cards = ids.Select(id => id != null && Cards.TryFromId(id, out var card) ? card : null).ToArray();
+            if (cards.Any(card => card == null))
+                throw new InvalidOperationException("Unknown deck card.");
+            CardClass touristClass = format == FormatType.FT_CLASSIC
+                ? CardClass.INVALID
+                : CardClassRules.ResolveTouristClass(cards, heroClass);
+            if (cards.Any(card => !CardClassRules.IsAllowedInDeck(card, heroClass, touristClass)))
+                throw new InvalidOperationException("Card does not belong to the selected class.");
+            if (format != FormatType.FT_CLASSIC && !RuneRules.IsLegalForClass(RuneRules.FromCards(cards), heroClass, touristClass))
+                throw new InvalidOperationException("Death Knight decks may require at most three runes.");
+        }
+        private static void ValidateTourists(IEnumerable<string> main, IReadOnlyDictionary<string, string[]> sideboards)
+        {
+            int tourists = 0;
+            foreach (string id in main.Concat((sideboards ?? new Dictionary<string, string[]>()).SelectMany(row => row.Value ?? Array.Empty<string>())))
+            {
+                if (id != null && Cards.TryFromId(id, out var card) && CardClassRules.IsTourist(card))
+                {
+                    tourists++;
+                    if (tourists > 1)
+                        throw new InvalidOperationException("A deck may contain at most one Tourist card.");
+                }
+            }
+        }
+        internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format, bool drafted, bool enforceConstructedClasses = true)
+        {
+            if (format == FormatType.FT_CLASSIC)
+            {
+                Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, drafted: drafted);
+                if (!Cards.HeroClasses.Contains(owner.BaseClass) ||
+                    owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass)))
+                    throw new InvalidOperationException("Invalid class for Classic deck.");
+            }
+            else if (enforceConstructedClasses && !drafted && Cards.HeroClasses.Contains(owner.BaseClass))
+            {
+                Validate(owner.DeckCards.Select(c => c.Id), owner.BaseClass, sideboards, format, complete: true, drafted: false);
+            }
+            else
+            {
+                Validate(owner.DeckCards.Select(c => c.Id), sideboards, format, drafted: drafted);
+            }
             if (sideboards == null) return;
             foreach (var row in sideboards.OrderBy(row => row.Key, StringComparer.Ordinal))
                 foreach (string id in row.Value)

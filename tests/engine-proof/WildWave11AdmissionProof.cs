@@ -48,6 +48,9 @@ internal static class WildWave11AdmissionProof
         Check(WildCatalog.IdsAtVersion(11).Count == 2479, "Wave 11 cumulative pool stays pinned at 2479 cards");
         Check(WildCatalog.IdsAtVersion(11).Except(WildCatalog.IdsAtVersion(10)).SequenceEqual(Wave11Ids),
             "Wave 11 adds only these 147 cards to the admitted pool");
+        var latest = WildCatalog.Waves.Last();
+        Check(latest.PoolVersion == WildCatalog.CurrentPoolVersion && latest.CardIds.Count > 0,
+            "Latest WildCatalog wave matches CurrentPoolVersion and is non-empty");
 
         var pathOfArthas = PathOfArthasIds.ToHashSet(StringComparer.Ordinal);
         var wildCards = LocalDecks.WildCards.Value.Select(card => card.Id).ToHashSet(StringComparer.Ordinal);

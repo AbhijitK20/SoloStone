@@ -681,7 +681,7 @@ internal static class CraftingLedgerTests
             Check(ledger.CommitBatch(Common, CraftDirection.Craft, 1, 0).Ok && p.Acquired[Common] == 2, "recraft caps lifetime acquisition");
             Unchanged(p, path, () => ledger.CommitBatch(Common, CraftDirection.Craft, 1, 0)); // Stale view.
             Unchanged(p, path, () => ledger.CommitBatch(Common, CraftDirection.Craft, 2, 1));
-            Unchanged(p, path, () => ledger.CommitBatch("VAC_424", CraftDirection.Craft, 1, 0));
+            Unchanged(p, path, () => ledger.CommitBatch("TOY_330", CraftDirection.Craft, 1, 0));
             Unchanged(p, path, () => ledger.CommitMassDisenchant());
         }
         string poor = Fresh("poor", 39);
@@ -875,7 +875,7 @@ internal static class CraftingLedgerTests
         using (var p = new LocalProfile(tokenPath)) {
             var ledger = new LocalCraftingLedger(p);
             Check(ledger.CraftsWithToken(Legendary) && ledger.CraftsWithToken(Epic) && !ledger.CraftsWithToken(Common)
-                && !ledger.CraftsWithToken("CORE_EX1_012") && !ledger.CraftsWithToken("VAC_424"), "token eligibility by rarity and craftability");
+                && !ledger.CraftsWithToken("CORE_EX1_012") && !ledger.CraftsWithToken("TOY_330"), "token eligibility by rarity and craftability");
             var plan = ledger.CommitBatch(Legendary, CraftDirection.Craft, 1, 0);
             Check(plan.Ok && plan.DustDelta == 0 && plan.TokenRarity == LocalTokenRarity.Legendary && ledger.DustBalance == 100
                 && ledger.OwnedCount(Legendary) == 1 && p.Acquired[Legendary] == 1 && p.CardTokenCount(LocalTokenRarity.Legendary) == 1,

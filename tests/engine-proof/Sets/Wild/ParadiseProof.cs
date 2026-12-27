@@ -200,7 +200,7 @@ internal static class ParadiseProof
         foreach (var id in ExcludedTourists)
         {
             var card = Cards.FromId(id);
-            Check(card != null && !card.Implemented, $"Excluded Tourist {id} must NOT be implemented");
+            Check(card != null && card.Implemented, $"Tourist {id} must be registered and Implemented");
         }
     }
 

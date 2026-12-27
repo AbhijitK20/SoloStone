@@ -198,6 +198,7 @@ namespace SabberStoneCore.CardSets.Client
             Sets.Wild.ScholomanceDruidShaman.Apply(register);
             Sets.Wild.ScholomanceHunterWarrior.Apply(register);
             Sets.Wild.MarchLichKingRemainingCards.Apply(register);
+            Sets.Wild.Tourists.WildTouristCards.Apply(register);
             Sets.Wild.WhizbangZayleCards.Apply(register);
             Sets.Wild.StarcraftNonStarshipCards.Apply(register);
             Sets.Wild.StarshipsCards.Apply(register);

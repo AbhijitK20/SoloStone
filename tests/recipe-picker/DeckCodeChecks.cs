@@ -113,8 +113,8 @@ internal static class DeckCodeChecks
         // E.T.C. Band Manager and Zilliax Deluxe 3000 own sideboards in the client; this engine has neither, so each is an unusable card:
         // it and its sideboard are dropped and the rest of the deck is imported. (A modelled-engine owner the profile refuses in a main
         // deck is dropped by LocalDecks.IsUnsupportedSideboardOwner the same way.)
-        var unsupported = Plan(Mage, Main(("ETC_080", 1), ("VAC_424", 1), (neutral[0], 2)),
-            new[] { ("ETC_080", neutral[1], 1), ("VAC_424", neutral[2], 2) });
+        var unsupported = Plan(Mage, Main(("ETC_080", 1), ("TOY_330", 1), (neutral[0], 2)),
+            new[] { ("ETC_080", neutral[1], 1), ("TOY_330", neutral[2], 2) });
         Check(unsupported.Cards.SequenceEqual(new[] { neutral[0], neutral[0] }) && unsupported.Sideboards.Count == 0
             && unsupported.SideboardCardsDropped == 3 && unsupported.Unusable == 2, "E.T.C. and Zilliax owners are dropped with their sideboards");
 
@@ -211,8 +211,8 @@ internal static class DeckCodeChecks
         Check(Plan(Mage, Main((neutral[0], 2)), name: null).Name == "New deck" && Plan(Mage, Main((neutral[0], 2)), name: "   ").Name == "New deck"
             && Plan(Mage, Main((neutral[0], 2)), name: "​").Name == "New deck", "no usable name falls back to the usual one");
 
-        var wild = NativeDeckCodeImport.Plan(Mage, "Wild", null, Main((neutral[0], 2), ("VAC_424", 2)), null, wild: true);
-        Check(wild.Cards.Count == 2 && wild.Unusable == 2, "a Wild code keeps Standard cards and drops unadmitted VAC_424");
+        var wild = NativeDeckCodeImport.Plan(Mage, "Wild", null, Main((neutral[0], 2), ("TOY_330", 2)), null, wild: true);
+        Check(wild.Cards.Count == 2 && wild.Unusable == 2, "a Wild code keeps Standard cards and drops unadmitted TOY_330");
 
         const string druid = "HERO_06", treant = "MEND_046t";
         Check(!Cards.FromId(treant).Collectible && LocalDecks.IsLegalWildCard(treant)
@@ -312,6 +312,45 @@ internal static class DeckCodeChecks
                 var imported = profile.CreateDraftFromCode(plan.Name, hero, plan.Cards, plan.Sideboards, LocalProfile.WildFormat);
                 Check(plan.Dropped == 0 && imported.Cards.SequenceEqual(expected) && imported.Format == LocalProfile.WildFormat,
                     "Wild imports named Legacy neutrals and class cards for " + hero);
+            }
+
+            // Tourist Wild deck codes and Death Knight Tourist rune support (NativeDeckRunes).
+            if (LocalDecks.IsAdmittedWildCard("TOY_330"))
+            {
+                using (LocalDecks.WithTestAdmittedWildCards("VAC_558", "VAC_426", "VAC_436", "VAC_513", "WORK_070"))
+                {
+                    string touristPath = Path.Combine(root, "tourist-profile.xml");
+                    var touristPlan = NativeDeckCodeImport.Plan(Mage, "Raylla Wild", null,
+                        Main(("TOY_330", 1), ("VAC_558", 1), ("WORK_063", 1), ("VAC_503", 1), (neutral[0], 2)), null, wild: true);
+                    Check(touristPlan.IsWild && touristPlan.OverLimit == 1 && touristPlan.WrongClass == 1
+                        && touristPlan.Cards.SequenceEqual(new[] { "TOY_330", "VAC_558", neutral[0], neutral[0] }),
+                        "Wild Tourist import keeps first legal Tourist + visited-class 1905 card, drops 2nd Mage Tourist as OverLimit and Warlock Tourist as WrongClass");
+                    using (var touristProfile = new LocalProfile(touristPath))
+                    {
+                        var savedTourist = touristProfile.CreateDraftFromCode(touristPlan.Name, touristPlan.Hero, touristPlan.Cards, touristPlan.Sideboards, LocalProfile.WildFormat);
+                        Check(savedTourist.Cards.Contains("TOY_330") && savedTourist.Cards.Contains("VAC_558") && savedTourist.Format == LocalProfile.WildFormat,
+                            "imported Wild Tourist deck with visited-class 1905 card commits cleanly");
+                    }
+
+                    // Without the Tourist, the admitted visited-class 1905 card is dropped as WrongClass.
+                    var noTouristPlan = NativeDeckCodeImport.Plan(Mage, "No Tourist", null,
+                        Main(("VAC_558", 1), (neutral[0], 2)), null, wild: true);
+                    Check(noTouristPlan.WrongClass == 1 && !noTouristPlan.Cards.Contains("VAC_558"),
+                        "admitted visited-class 1905 card without Tourist is dropped as WrongClass");
+
+                    // Warlock + Summoner Darkmarrow DK rune import (3-rune fits; 4-rune overflows as OverLimit).
+                    var darkmarrowFit = NativeDeckCodeImport.Plan("HERO_07", "Darkmarrow Runes", null,
+                        Main(("VAC_503", 1), ("VAC_426", 1), ("VAC_436", 1), ("WORK_070", 1)), null, wild: true);
+                    Check(darkmarrowFit.Cards.SequenceEqual(new[] { "VAC_503", "VAC_426", "VAC_436" }) && darkmarrowFit.OverLimit == 1,
+                        "Warlock + Darkmarrow import keeps valid 3-rune DK 1905 cards and drops overflowing rune card as OverLimit");
+                    Check(NativeDeckRunes.HasRunes("HERO_07", new[] { "VAC_503" })
+                        && !NativeDeckRunes.HasRunes("HERO_07", new[] { neutral[0] }),
+                        "Warlock gains Death Knight rune slots only with Summoner Darkmarrow");
+                    var dkOrder = NativeDeckRunes.Order("HERO_07", new[] { "VAC_503", "VAC_426", "VAC_436" });
+                    Check(dkOrder.SequenceEqual(new[] { RuneType.RT_BLOOD, RuneType.RT_FROST, RuneType.RT_UNHOLY })
+                        && NativeDeckRunes.Compatible("HERO_07", new[] { "VAC_503", "VAC_426", "VAC_436" }, dkOrder),
+                        "NativeDeckRunes computes and validates 3-rune order for Warlock + Darkmarrow");
+                }
             }
 
             // Over the copy limit across printings: refused whole.

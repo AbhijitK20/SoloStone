@@ -435,8 +435,11 @@ namespace SabberStoneCore.Model
                     Player2.DeckCards.Add(p);
                     FromCard(Player2, p, null, Player2.DeckZone);
                 }
-            if (p1Recipe == null) DeckbuildingRules.Bind(Player1, gameConfig.Player1Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
-            if (p2Recipe == null) DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks);
+            bool enforcePlayer1Classes = gameConfig.EnforceConstructedClasses && !gameConfig.DraftedDecks
+                && !gameConfig.HasRunSetup && !gameConfig.Coop && !gameConfig.SearchCopy;
+            bool enforcePlayer2Classes = enforcePlayer1Classes && !gameConfig.AllowUnrestrictedPlayer2Deck;
+            if (p1Recipe == null) DeckbuildingRules.Bind(Player1, gameConfig.Player1Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks, enforcePlayer1Classes);
+            if (p2Recipe == null) DeckbuildingRules.Bind(Player2, gameConfig.Player2Sideboards, gameConfig.FormatType, gameConfig.DraftedDecks, enforcePlayer2Classes);
 			if (gameConfig.DrawWithRandom)
 			{
 				_gameConfig.Shuffle = false;

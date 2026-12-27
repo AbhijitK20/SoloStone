@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 29,
+  "currentPoolVersion": 30,
   "boosterId": 714,
   "expansions": [
     {
@@ -3031,6 +3031,14 @@
       "label": "wave-29-whizbang-zayle",
       "cards": [
         "BOT_914", "DAL_800", "TOY_700"
+      ]
+    },
+    {
+      "poolVersion": 30,
+      "label": "wave-30-tourists",
+      "cards": [
+        "VAC_336", "VAC_340", "VAC_413", "VAC_424", "VAC_437", "VAC_450", "VAC_501", "VAC_503", "VAC_507", "VAC_519",
+        "VAC_957", "WORK_013", "WORK_063"
       ]
     }
   ]
