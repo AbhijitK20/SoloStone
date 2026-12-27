@@ -267,7 +267,10 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
         private static void ApplyMage(Action<int, string, Action<Card>> register)
         {
             // MAW_006 Objection!: Secret: When your opponent plays a minion, Counter it.
-            R(register, 79548, "MAW_006", card => card.Power = new Power
+            R(register, 79548, "MAW_006", card =>
+            {
+                SecretRules.DeclareMinionCounterSecret(card);
+                card.Power = new Power
             {
                 Trigger = new Trigger(TriggerType.PLAY_MINION)
                 {
@@ -278,6 +281,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
                         if (played != null) SecretRules.CounterMinion(played);
                     }))
                 }
+            };
             });
 
             // MAW_013 Life Sentence: Remove a minion from the game.

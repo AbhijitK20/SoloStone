@@ -25,11 +25,17 @@ namespace SabberStoneCore.Actions
 
         public static void GlowsWithSecret(Card card) => card.PoweredUpWhen(ControlsSecret);
 
-        /// <summary>True while either player controls an active Tight-Lipped Witness (MAW_032): Secrets can't be revealed.</summary>
-        internal static bool Suppressed(Game game) => game != null && (HasWitness(game.Player1) || HasWitness(game.Player2));
+        private static readonly CardDefinitionSet SecretSuppressors = new CardDefinitionSet();
+        private static readonly CardDefinitionSet MinionCounterSecrets = new CardDefinitionSet();
+
+        internal static void DeclareSecretSuppressor(Card card) => SecretSuppressors.Add(card);
+        internal static void DeclareMinionCounterSecret(Card card) => MinionCounterSecrets.Add(card);
+
+        /// <summary>True while either player controls an active Secret suppressor: Secrets can't be revealed.</summary>
+        internal static bool Suppressed(Game game) => game != null && !SecretSuppressors.IsEmpty && (HasWitness(game.Player1) || HasWitness(game.Player2));
 
         private static bool HasWitness(Controller c) => c?.BoardZone.Interactable.Any(m =>
-            !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && m.Card.Id == "MAW_032") == true;
+            !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && SecretSuppressors.Includes(m.Card)) == true;
 
         public static void CounterMinion(Minion minion)
         {
@@ -44,16 +50,16 @@ namespace SabberStoneCore.Actions
         }
 
         /// <summary>
-        /// Resolves minion-countering Secrets (MAW_006 Objection!) before board entry, auras,
+        /// Resolves minion-countering Secrets before board entry, auras,
         /// EitherSideRules placement, or Colossal appendage summons, while preserving the client's
         /// predicted PLAY transit in PowerHistory.
         /// </summary>
         internal static bool TryCounterMinion(Controller c, Game game, Minion minion, int zonePosition)
         {
-            if (c == null || game == null || minion == null || game.CurrentPlayer != c || Suppressed(game))
+            if (c == null || game == null || minion == null || MinionCounterSecrets.IsEmpty || game.CurrentPlayer != c || Suppressed(game))
                 return false;
             var objection = c.Opponent.SecretZone.OfType<Spell>().FirstOrDefault(s =>
-                s.Card.Id == "MAW_006" && !s.IsExhausted && !Firing(s)
+                MinionCounterSecrets.Includes(s.Card) && !s.IsExhausted && !Firing(s)
                 && s.ActivatedTrigger?.IsActive == true && s.Power?.Trigger?.SingleTask != null);
             if (objection == null) return false;
 

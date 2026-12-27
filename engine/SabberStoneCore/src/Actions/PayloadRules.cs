@@ -90,9 +90,8 @@ namespace SabberStoneCore.Actions
             {
                 var card = pending.Pop();
                 if (!seen.Add(card.Id)) continue;
-                if (card.Id == "EDR_491" || card.Id == "MAW_011") tracking |= 1;
-                if (card.Id == "JAIL_430" || card.Id == "JAIL_432" || card.Id == "JAIL_433" || card.Id == "JAIL_434"
-                    || card.Id == "MAW_023" || card.Id == "REV_011" || card.Id == "REV_246") tracking |= 2;
+                if (IsDeathTrackingConsumer(card.Id)) tracking |= 1;
+                if (IsCopyTrackingConsumer(card.Id)) tracking |= 2;
                 if (tracking == 3) break;
                 foreach (string id in card.Entourage) pending.Push(Cards.FromId(id));
                 var declaration = OfflinePoolDeclarations.Cards.FirstOrDefault(source => source.CardId == card.Id);
@@ -109,11 +108,9 @@ namespace SabberStoneCore.Actions
             {
                 foreach (var member in Loader.WildCatalog.PoolMembers(game.OfflinePools))
                 {
-                    if ((tracking & 1) == 0 && (member.CardId == "EDR_491" || member.CardId == "MAW_011"))
+                    if ((tracking & 1) == 0 && IsDeathTrackingConsumer(member.CardId))
                         tracking |= 1;
-                    if ((tracking & 2) == 0 && (member.CardId == "JAIL_430" || member.CardId == "JAIL_432"
-                        || member.CardId == "JAIL_433" || member.CardId == "JAIL_434"
-                        || member.CardId == "MAW_023" || member.CardId == "REV_011" || member.CardId == "REV_246"))
+                    if ((tracking & 2) == 0 && IsCopyTrackingConsumer(member.CardId))
                         tracking |= 2;
                     if (tracking == 3) break;
                 }
@@ -162,18 +159,36 @@ namespace SabberStoneCore.Actions
               ["CATA_563e2"] = 23, ["CATA_897e3"] = 19, ["EDR_494e"] = 19, ["EDR_259e1"] = 19, ["TLC_841e"] = 19,
               ["CATA_567e"] = 19, ["EDR_491e"] = 19, ["BE_731e"] = 19, ["BE_044e"] = 23,
               ["GIL_614e2"] = 19, ["ICC_314t1e"] = 19, [MerchantDiscard] = 19, [Shadow] = 19, ["DALA_BOSS_59t3"] = 19,
-              ["TTN_717t2"] = 19, ["TTN_717t3"] = 19, ["RLK_538e"] = 19, ["RLK_540e"] = 19,
-              ["MAW_011e"] = 19, ["REV_310e"] = 19, ["REV_373e"] = 19, ["REV_828e"] = 23 };
+              ["TTN_717t2"] = 19, ["TTN_717t3"] = 19, ["RLK_538e"] = 19, ["RLK_540e"] = 19 };
         /// <summary>
         /// Entity an enchantment's tag 2 projects to the client when its engine tag 2 means something else (Feed Me!'s
         /// tag 2 is the meal's Attack, Overcast's a dbfId the engine keeps). Set at creation so first snapshots carry it.
         /// </summary>
         public const GameTag ReferenceEntity = (GameTag)32319;
+        private static readonly HashSet<string> DeathTrackingConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> CopyTrackingConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> PublicEntityReferenceCards = new HashSet<string>(StringComparer.Ordinal);
+
+        internal static void RegisterDeathTrackingConsumer(string cardId) => DeathTrackingConsumers.Add(cardId);
+        internal static void RegisterCopyTrackingConsumer(string cardId) => CopyTrackingConsumers.Add(cardId);
+        internal static void RegisterEntityReferenceCard(string cardId, int builderType, bool referenceTag = false, bool namesPublicEntity = false)
+        {
+            EntityReferenceCards[cardId] = builderType;
+            if (referenceTag) ReferenceTagCards.Add(cardId);
+            if (namesPublicEntity) PublicEntityReferenceCards.Add(cardId);
+        }
+
+        private static bool IsDeathTrackingConsumer(string cardId) =>
+            cardId == "EDR_491" || DeathTrackingConsumers.Contains(cardId);
+        private static bool IsCopyTrackingConsumer(string cardId) =>
+            cardId == "JAIL_430" || cardId == "JAIL_432" || cardId == "JAIL_433" || cardId == "JAIL_434"
+            || CopyTrackingConsumers.Contains(cardId);
+
         public static bool UsesReferenceTag(Card enchantment) => enchantment != null && ReferenceTagCards.Contains(enchantment.Id);
         // Overcast, Hoarded Gemstone, Feed Me! (reference passed at creation) and the four grants whose engine tag 2 is a dbfId or a
         // never-written value: Ascended and Assembled name a stored copy of the card, the two Deathrattle grants name their donor minion.
         private static readonly HashSet<string> ReferenceTagCards = new HashSet<string>(StringComparer.Ordinal) {
-            "CATA_563e2", "CATA_897e3", "EDR_494e", "CATA_567e", "EDR_491e", "BE_731e", "BE_044e", "RLK_538e", "MAW_011e", "REV_310e" };
+            "CATA_563e2", "CATA_897e3", "EDR_494e", "CATA_567e", "EDR_491e", "BE_731e", "BE_044e", "RLK_538e" };
         // Engine-defined cards whose client builder resolves tag 2 as an entity (dbf builder 19/20/23) but that do not (yet)
         // send one: their tag 2 holds a dbfId or a stat, so it is never sent. All are Wild-only legacy cards outside the offline
         // pool catalog (the native test fails when one appears there). tests/native-match/entity-text-builders.tsv
@@ -185,7 +200,8 @@ namespace SabberStoneCore.Actions
         /// References to originals that can leave storage or move out of public view. Name them only while the viewer can see the entity.
         /// </summary>
         public static bool NamesPublicEntity(Card card) => card?.Id is "EDR_491e" or "BE_731e" or "GIL_614e2" or "ICC_314t1e"
-            or MerchantDiscard or Shadow or "DALA_BOSS_59t3" or "TTN_717t2" or "TTN_717t3" or "RLK_538e" or "MAW_011e" or "REV_310e";
+            or MerchantDiscard or Shadow or "DALA_BOSS_59t3" or "TTN_717t2" or "TTN_717t3" or "RLK_538e"
+            || (card != null && PublicEntityReferenceCards.Contains(card.Id));
         public static bool MasksReference(Card card) => card != null && MaskedEntityBuilderCards.Contains(card.Id);
         public static IReadOnlyCollection<string> MaskedEntityBuilderCardIds => MaskedEntityBuilderCards;
         public static bool ReferencesEntity(Card card, GameTag tag) =>

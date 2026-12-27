@@ -78,10 +78,18 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
             })));
 
             // MAW_031 Afterlife Attendant: Your Infuse cards also Infuse while in your deck. (Handled natively in InfuseRules.)
-            R(register, 79778, "MAW_031", card => card.Power = new Power());
+            R(register, 79778, "MAW_031", card =>
+            {
+                InfuseRules.DeclareDeckInfuseEnabler(card);
+                card.Power = new Power();
+            });
 
             // MAW_032 Tight-Lipped Witness: Secrets can't be revealed. (Handled natively in SecretRules.Suppressed.)
-            R(register, 79779, "MAW_032", card => card.Power = new Power());
+            R(register, 79779, "MAW_032", card =>
+            {
+                SecretRules.DeclareSecretSuppressor(card);
+                card.Power = new Power();
+            });
 
             // MAW_033 / MAW_033t Sylvanas, the Accused: Battlecry: Destroy an enemy minion. Infuse (7): Take control of it instead.
             InfuseRules.Register("MAW_033", "MAW_033t", 7);

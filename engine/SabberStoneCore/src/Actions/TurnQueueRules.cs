@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
 using SabberStoneCore.Enums;
@@ -48,13 +49,17 @@ namespace SabberStoneCore.Actions
         private const GameTag OpeningCount = (GameTag)32804, MulliganHandCount = (GameTag)32806;
         private const int MulliganHandStart = 60016;
 
+        private static readonly HashSet<string> MulliganHandConsumers = new HashSet<string>(StringComparer.Ordinal);
+        internal static void RegisterMulliganHandConsumer(string cardId) => MulliganHandConsumers.Add(cardId);
+
         internal static void CaptureMulliganHand(Game game)
         {
             const string malacrass = "TRL_318";
-            const string holmes = "REV_022";
             var players = new[] { game.Player1, game.Player2 };
-            // Do not change archived replay state for matches that cannot produce Malacrass or Murloc Holmes.
-            var tracked = new[] { Cards.FromId(malacrass), Cards.FromId(holmes) }.Where(c => c != null).ToArray();
+            // Do not change archived replay state for matches that cannot produce Malacrass or registered mulligan-hand consumers.
+            var consumerIds = new List<string> { malacrass };
+            consumerIds.AddRange(MulliganHandConsumers);
+            var tracked = consumerIds.Select(Cards.FromId).Where(c => c != null).ToArray();
             bool hasDirect = tracked.Length > 0 && players.Any(p =>
                 p.DeckCards.Any(card => tracked.Any(t => card.IsSameCardAs(t)))
                 || p.HandZone.Any(card => tracked.Any(t => card.Card.IsSameCardAs(t))));
@@ -62,7 +67,7 @@ namespace SabberStoneCore.Actions
             if (!hasDirect
                 && (!hasGenerator
                     || !(game.PoolFormat == Config.GenerationFormat.Wild
-                        && Loader.WildCatalog.PoolMembers(game.OfflinePools).Any(member => member.CardId == malacrass || member.CardId == holmes))))
+                        && Loader.WildCatalog.PoolMembers(game.OfflinePools).Any(member => member.CardId == malacrass || MulliganHandConsumers.Contains(member.CardId)))))
                 return;
 
             foreach (var owner in players)

@@ -129,14 +129,17 @@ namespace SabberStoneCore.Actions
             }
         }
 
+        private static readonly CardDefinitionSet DeckInfuseEnablers = new CardDefinitionSet();
+        internal static void DeclareDeckInfuseEnabler(Card card) => DeckInfuseEnablers.Add(card);
+
         internal static void CaptureFriendlyDeath(Minion fallen)
         {
             if (fallen == null) return;
             var owner = fallen.Controller;
             if (owner == null) return;
 
-            bool infuseInDeck = owner.BoardZone.Interactable.Any(m =>
-                !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && m.Card.Id == "MAW_031");
+            bool infuseInDeck = !DeckInfuseEnablers.IsEmpty && owner.BoardZone.Interactable.Any(m =>
+                !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && DeckInfuseEnablers.Includes(m.Card));
 
             var candidates = new List<(int EntityId, int ResidenceGen, bool FromDeck)>();
             if (Definitions.Count > 0)

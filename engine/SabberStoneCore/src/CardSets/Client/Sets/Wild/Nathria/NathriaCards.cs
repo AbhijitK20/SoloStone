@@ -43,6 +43,15 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Nathria
         internal static void Apply(Action<int, string, Action<Card>> register)
         {
             LichKingGuessRules.Register();
+            PayloadRules.RegisterDeathTrackingConsumer("MAW_011");
+            PayloadRules.RegisterCopyTrackingConsumer("MAW_023");
+            PayloadRules.RegisterCopyTrackingConsumer("REV_011");
+            PayloadRules.RegisterCopyTrackingConsumer("REV_246");
+            PayloadRules.RegisterEntityReferenceCard("MAW_011e", 19, referenceTag: true, namesPublicEntity: true);
+            PayloadRules.RegisterEntityReferenceCard("REV_310e", 19, referenceTag: true, namesPublicEntity: true);
+            PayloadRules.RegisterEntityReferenceCard("REV_373e", 19);
+            PayloadRules.RegisterEntityReferenceCard("REV_828e", 23);
+            TurnQueueRules.RegisterMulliganHandConsumer("REV_022");
             ApplyDemonHunter(register);
             ApplyDruid(register);
             ApplyHunter(register);
