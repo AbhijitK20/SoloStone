@@ -1160,6 +1160,16 @@ public sealed class NativeMatch
     private EngineGame CreateOpeningGame(GameConfig config, Dictionary<int, int> premiums, out (int EntityId, string CardId) startingPower)
     {
         var game = new EngineGame(config);
+        bool humanPrebuilt = config.Player1Deck != null && config.Player1Deck.Count == 1
+            && LocalDecks.IsPrebuiltDeckCard(config.Player1Deck[0]?.Id);
+        int prebuiltPremium = 0;
+        if (humanPrebuilt)
+        {
+            cosmeticBaseHero = game.Player1.Hero.Card.Id;
+            cosmeticHero = cosmeticBaseHero;
+            prebuiltPremium = premiumDeckCards?.FirstOrDefault(c => LocalDecks.IsPrebuiltDeckCard(c.Id))?.Premium ?? 0;
+            cosmeticHeroPremium = prebuiltPremium > 0 ? 1 : 0;
+        }
         // Freeze both identifiers before effects can change or replace the starting power.
         startingPower = game.Player1.Hero.Card.Id == cosmeticBaseHero && game.Player1.Hero.HeroPower is { } power
             ? (power.Id, power.Card.Id) : default;
@@ -1169,7 +1179,13 @@ public sealed class NativeMatch
 #endif
 
         premiums?.Clear();
-        if (premiums != null && premiumDeckCards != null)
+        if (premiums != null && humanPrebuilt)
+        {
+            if (prebuiltPremium > 0)
+                foreach (var card in game.Player1.DeckZone.ToArray())
+                    premiums[card.Id] = 1;
+        }
+        else if (premiums != null && premiumDeckCards != null)
         {
             var byCard = premiumDeckCards.GroupBy(card => card.Id, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => new Queue<int>(group.Select(card => card.Premium)), StringComparer.Ordinal);

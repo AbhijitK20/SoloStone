@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentPoolVersion": 28,
+  "currentPoolVersion": 29,
   "boosterId": 714,
   "expansions": [
     {
@@ -3024,6 +3024,13 @@
         "YOG_501", "YOG_502", "YOG_503", "YOG_505", "YOG_506", "YOG_507", "YOG_508", "YOG_509", "YOG_510", "YOG_511",
         "YOG_512", "YOG_513", "YOG_515", "YOG_516", "YOG_517", "YOG_518", "YOG_519", "YOG_520", "YOG_521", "YOG_522",
         "YOG_523", "YOG_524", "YOG_525", "YOG_526", "YOG_527", "YOG_528", "YOG_529", "YOG_530"
+      ]
+    },
+    {
+      "poolVersion": 29,
+      "label": "wave-29-whizbang-zayle",
+      "cards": [
+        "BOT_914", "DAL_800", "TOY_700"
       ]
     }
   ]
