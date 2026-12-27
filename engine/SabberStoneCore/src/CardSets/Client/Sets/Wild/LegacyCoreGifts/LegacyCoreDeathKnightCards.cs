@@ -143,7 +143,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild
 
             // [RLK_115] Repulsive Gargantuan — Enemy characters can't be healed.
             // Checked in SpellDamageRules.PreventsHealing via BoardZone.AnyInteractable.
-            Reg(80021, "RLK_115");
+            Reg(80021, "RLK_115", card => SpellDamageRules.DeclareEnemyHealingBlocker(card));
 
             // [RLK_125] Obliterate — Destroy a minion. Deal 3 damage to your hero.
             Reg(82088, "RLK_125", card =>

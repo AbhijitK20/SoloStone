@@ -204,9 +204,10 @@ internal static class LegacyCoreGiftsProof
                 Check(c != null && c.Implemented, $"GIFT_01 {hand.Key}:{id} must be implemented");
             }
         }
-        // Verify un-admitted dependencies stay out of WildCatalog.
+        // Verify dependencies are implemented and admitted via their expansion waves.
         foreach (string dep in new[] { "SW_040", "TSC_052", "TSC_069", "YOP_011" })
-            Check(!WildCatalog.IsAdmitted(dep), dep + " stays un-admitted");
+            Check(Cards.FromId(dep)?.Implemented == true && WildCatalog.IsAdmitted(dep),
+                dep + " is implemented and admitted via its expansion wave");
 
         // Positive behavior proofs for TSC_052, TSC_069, YOP_011.
         var g = NewGame(CardClass.MAGE, p1Deck: Deck("CS2_182"));
