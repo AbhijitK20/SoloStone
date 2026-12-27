@@ -413,7 +413,7 @@ namespace SabberStoneCore.CardSets.Client.Sets.Wild.Paradise
             Generic.CreateChoiceCards(c, sidequest, null, ChoiceType.GENERAL, ChoiceAction.HAND, firstOffers,
                 new CustomTask((g2, c2, s2, one, st1) =>
                 {
-                    var secondPool = EudoraLootPool.Where(id => id != one?.Card.Id).Select(Cards.FromId);
+                    var secondPool = EudoraLootPool.Select(Cards.FromId).Where(card => card != null && (one == null || !card.IsSameCardAs(one.Card)));
                     var secondOffers = Sample(g2, secondPool, 3).ToArray();
                     if (secondOffers.Length == 0)
                     {

@@ -32,7 +32,7 @@ namespace SabberStoneCore.Actions
         private static readonly CardDefinitionSet NoOutgoingAttackDamage = new CardDefinitionSet();
         private static readonly CardDefinitionSet BrawlWinners = new CardDefinitionSet();
         private static readonly Dictionary<int, int> MinionDamageMultipliers = new Dictionary<int, int>();
-        private static readonly HashSet<int> HeroDamageRedirectors = new HashSet<int>();
+        private static readonly CardDefinitionSet HeroDamageRedirectors = new CardDefinitionSet();
         private static readonly Dictionary<int, Func<Weapon, bool>> WeaponDurabilityGuards = new Dictionary<int, Func<Weapon, bool>>();
 
         public static void DeclareWeaponKeepsDurability(Card card, Func<Weapon, bool> predicate) => WeaponDurabilityGuards[card.AssetId] = predicate;
@@ -43,14 +43,14 @@ namespace SabberStoneCore.Actions
         internal static int MinionDamageMultiplier(IPlayable source) =>
             source is Minion minion && !minion.IsSilenced && MinionDamageMultipliers.TryGetValue(minion.Card.AssetId, out int factor) ? factor : 1;
 
-        public static void DeclareHeroDamageRedirect(Card card) => HeroDamageRedirectors.Add(card.AssetId);
+        public static void DeclareHeroDamageRedirect(Card card) => HeroDamageRedirectors.Add(card);
         internal static bool RedirectHeroDamage(Hero hero, IPlayable source, int damage, bool fatigue)
         {
-            if (hero == null || damage <= 0 || HeroDamageRedirectors.Count == 0 || hero[RedirectingHeroDamage] != 0) return false;
+            if (hero == null || damage <= 0 || HeroDamageRedirectors.IsEmpty || hero[RedirectingHeroDamage] != 0) return false;
             var owner = hero.Controller;
             var game = hero.Game;
             if (game.CurrentPlayer != owner) return false;
-            if (!owner.BoardZone.AnyInteractable(m => !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && HeroDamageRedirectors.Contains(m.Card.AssetId)))
+            if (!owner.BoardZone.AnyInteractable(m => !m.IsSilenced && !m.IsDead && !m.ToBeDestroyed && HeroDamageRedirectors.Includes(m.Card)))
                 return false;
             var enemies = new List<ICharacter>();
             if (!owner.Opponent.Hero.IsDead && !owner.Opponent.Hero.ToBeDestroyed) enemies.Add(owner.Opponent.Hero);
