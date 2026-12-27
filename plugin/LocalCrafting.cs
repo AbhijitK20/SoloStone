@@ -66,9 +66,11 @@ public static class LocalCrafting
         if (!PricedType(card)) return CraftIneligibility.HeroOrNonCard;
         if (!card.Collectible) return CraftIneligibility.NotCollectible;
         if (card.Rarity == Rarity.FREE || LocalDecks.IsFreeLegacyCard(cardId)) return CraftIneligibility.FreeCard;
-        // The starter list is historical (#87): no fresh save owns its Classic/Basic cards, and the admitted Wild pack cards
-        // on it (CS2_181, EX1_091, EX1_402, EX1_556) are sold in Wild packs, so the ledger crafts and disenchants them too.
-        if (LocalEconomy.StarterCollection.ContainsKey(cardId) && !LocalDecks.IsAdmittedWildCard(cardId)) return CraftIneligibility.FreeCard;
+        // The starter list is historical (#87): no fresh save owns its Classic/Basic cards. Admitted Wild pack cards
+        // (CS2_181, EX1_091, EX1_402, EX1_556) and non-free Expert/Hall of Fame collectibles (EX1_007, EX1_335, EX1_603,
+        // NEW1_012, EX1_284) are not granted to fresh saves, so the ledger crafts and disenchants them too.
+        if (LocalEconomy.StarterCollection.ContainsKey(cardId) && !LocalDecks.IsAdmittedWildCard(cardId)
+            && card.Set != CardSet.EXPERT1 && card.Set != CardSet.HOF) return CraftIneligibility.FreeCard;
         if (LocalDecks.HiddenClassicCard(cardId) || !CraftableIds.Contains(cardId)) return CraftIneligibility.NotInCraftableSets;
         return CraftIneligibility.None;
     }
