@@ -385,6 +385,8 @@ namespace SabberStoneCore.Model.Entities
             if (source is Spell && minion != null)
                 damage = Actions.DamageArithmetic.Double(damage, waveArtificers ?? Actions.SpellDamageRules.CountMoargArtificers(game));
             if (minion != null) damage = Actions.DamageArithmetic.Double(damage, Actions.CombatRules.TarMultiplier(game));
+            if (minion != null && CardSets.Client.WildEffectHooks.MinionDamageDoubleCount != null)
+                damage = Actions.DamageArithmetic.Double(damage, CardSets.Client.WildEffectHooks.MinionDamageDoubleCount(minion, source));
             if (Actions.CombatRules.PreventsFire(source.Card.Type, source.Card[GameTag.SPELL_SCHOOL], this)) return 0;
             if (hero != null && source != null && Actions.ShudderblockRules.BlocksHeroDamage(source, hero)) return 0;
 

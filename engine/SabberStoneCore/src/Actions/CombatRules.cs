@@ -59,6 +59,7 @@ namespace SabberStoneCore.Actions
             ArmorGainMinions[card.Id] = effect;
         }
 
+        internal static Func<ICharacter, bool, bool> ReplaceAttackHook;
         internal static void PreventOutgoingAttackDamage(Card card) => NoOutgoingAttackDamage.Add(card);
         internal static int OutgoingAttackDamage(ICharacter source) =>
             !NoOutgoingAttackDamage.IsEmpty && source is Minion minion

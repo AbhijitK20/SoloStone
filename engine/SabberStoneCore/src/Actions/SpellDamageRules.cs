@@ -29,10 +29,18 @@ namespace SabberStoneCore.Actions
         public static bool PreventsHealing(ICharacter target) => target is Hero
             && (target.Controller.Opponent.AppliedEnchantments?.Any(e => e.Card.Id == "TLC_250e") ?? false);
 
-        public static int Bonus(IPlayable source) => source is Spell spell
-            ? DamageArithmetic.Double(DamageArithmetic.Add(source.Controller.CurrentSpellPower, source[GameTag.SPELLPOWER]),
-                (spell.ReceveivesDoubleSpellDamage ? 1 : 0) + CountSpellDamageDoublers(source.Controller))
-            : source.Controller.CurrentSpellPower;
+        public static int Bonus(IPlayable source)
+        {
+            if (source is Spell spell)
+            {
+                int schoolBonus = spell.Card[GameTag.SPELL_SCHOOL] > 0 && CardSets.Client.WildEffectHooks.SchoolSpellPower != null
+                    ? CardSets.Client.WildEffectHooks.SchoolSpellPower(source.Controller, spell.Card[GameTag.SPELL_SCHOOL])
+                    : 0;
+                int basePower = DamageArithmetic.Add(DamageArithmetic.Add(source.Controller.CurrentSpellPower, schoolBonus), source[GameTag.SPELLPOWER]);
+                return DamageArithmetic.Double(basePower, (spell.ReceveivesDoubleSpellDamage ? 1 : 0) + CountSpellDamageDoublers(source.Controller));
+            }
+            return source.Controller.CurrentSpellPower;
+        }
         public static int Amount(IPlayable source, int amount) => DamageArithmetic.Double(DamageArithmetic.Add(amount, Bonus(source)),
             source.Controller.ControllerAuraEffects[GameTag.SPELLPOWER_DOUBLE]);
 
