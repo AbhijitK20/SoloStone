@@ -143,7 +143,8 @@ internal sealed class ParallelLethalSearch
             if (ResumeUnfinishedLocked()) return;
             var found = workers.FirstOrDefault(worker => worker.Result.Outcome == LethalOutcome.Found);
             bool allNone = found == null && workers.All(worker => worker.Result.Outcome == LethalOutcome.None);
-            if (found == null && !allNone && HoldExpiredForExtension && Volatile.Read(ref cancelled) == 0)
+            if (found == null && !allNone && HoldExpiredForExtension && Volatile.Read(ref cancelled) == 0
+                && workers.Any(worker => !worker.IsDone))
                 return;
             tasks = (Task[])running.Clone();
             Task.WaitAll(tasks); Collect();

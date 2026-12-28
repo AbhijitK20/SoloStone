@@ -273,5 +273,13 @@ public static class ParallelLethalTests
         heldStopped.Stop();
         Check(heldStopped.IsDone && heldStopped.Result.Outcome == LethalOutcome.Incomplete,
             "Stop() did not finalize held expired search as Incomplete");
+
+        // Completed node-exhausted partitions (all worker.IsDone == true) must NOT be held even with HoldExpiredForExtension = true.
+        var exhausted = new ParallelLethalSearch(state, 1) { HoldExpiredForExtension = true };
+        exhausted.Poll();
+        wait.Restart();
+        while (!exhausted.IsDone && wait.ElapsedMilliseconds < 5000) { exhausted.Poll(); Thread.Yield(); }
+        Check(exhausted.IsDone && exhausted.Result.Outcome == LethalOutcome.Incomplete,
+            "HoldExpiredForExtension erroneously held completed node-exhausted partitions");
     }
 }

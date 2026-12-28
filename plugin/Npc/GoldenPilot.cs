@@ -303,6 +303,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     internal const int LethalExtraNodes = LethalRecheckNodes + 2 * LethalJob.RandomAllowance;
     private readonly ParallelLethalSearch parallel;
     private readonly BoundedFallbackJob minimum;
+    private bool externalBackgroundPoll;
     public bool Preparing => minimum != null && !minimum.IsDone && minimum.Nodes < cap;
     public int BackgroundNodes => parallel?.Nodes ?? 0;
     public bool BackgroundClock => parallel != null;
@@ -311,6 +312,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     public bool BackgroundPartitionsActive => parallel?.PartitionsActive == true;
     public long LastPartitionFinishedTimestamp => parallel?.LastPartitionFinishedTimestamp ?? -1;
     public void SetHoldExpired(bool hold) { if (parallel != null) parallel.HoldExpiredForExtension = hold; }
+    public void SetExternalPoll(bool external) { externalBackgroundPoll = external; }
     public void ExtendBackground(double milliseconds) { parallel?.ExtendMilliseconds(milliseconds); }
     public bool Waiting => parallel != null && !parallel.IsDone
         && (planner != null && planner.IsDone || !Preparing && cap <= (minimum?.Nodes ?? 0));
@@ -409,7 +411,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
         if (Lethal.Outcome == LethalOutcome.Found && Lethal.Line.Count > 0) { FinishWin(Lethal.Line); return; }
         if (Preparing) { minimum.StepNode(); return; }
         if (recheck != null && !recheck.IsDone) { recheck.StepNode(); return; }
-        if (parallel != null) parallel.Poll();
+        if (parallel != null && !externalBackgroundPoll) parallel.Poll();
         else if (!serialLethal.IsDone) { serialLethal.StepNode(); return; }
         if (Lethal.Outcome == LethalOutcome.Found && Lethal.Line.Count > 0) { FinishWin(Lethal.Line); return; }
         if (planner != null && planner.IsDone) {

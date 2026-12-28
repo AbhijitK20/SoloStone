@@ -45,6 +45,7 @@ internal interface INpcBackgroundExtension
     bool BackgroundPartitionsActive { get; }
     long LastPartitionFinishedTimestamp { get; }
     void SetHoldExpired(bool hold);
+    void SetExternalPoll(bool external);
     void ExtendBackground(double milliseconds);
 }
 // Single-worker off-thread execution of a decision job (desktop 60 FPS path), kept separate from INpcBackgroundSearch

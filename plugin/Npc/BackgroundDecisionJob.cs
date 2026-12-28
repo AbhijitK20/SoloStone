@@ -81,6 +81,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         var initLethal = (inner as INpcLethalSearch)?.LethalSearch;
         this.hasInnerLethalSearch = initLethal != null;
         this.hasInnerBackground = (inner as INpcBackgroundSearch)?.BackgroundClock == true;
+        if (this.hasInnerBackground) (inner as INpcBackgroundExtension)?.SetExternalPoll(true);
         rebindFaultReporter?.Invoke(BufferFault);
         PublishSnapshots();
         if (inner.IsDone)
@@ -257,7 +258,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
 
                         // Poll inner parallel lethal workers (Steam Deck path) separately from planner advancement
                         // so finishing lethal below nominal never leaves stale anyLethalPending for the next planner step.
-                        if (bgClock && (bgRunning || bg.Waiting))
+                        bool bgJustFinished = false;
+                        if (bgClock && (bg.Waiting || (localOwnerNodes >= ownerBudget && bgRunning) || (bgRunning && !preparing && !lethalPending)))
                         {
                             int prevBgNodes = bg.BackgroundNodes;
                             bool wasRunning = bg.BackgroundRunning;
@@ -265,6 +267,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                             bg.PollBackground();
                             int curBgNodes = bg.BackgroundNodes;
                             bool stillRunning = bg.BackgroundRunning;
+                            bgJustFinished = wasRunning && !stillRunning;
                             bgRunning = stillRunning;
                             anyLethalPending = lethalPending || bgRunning;
                             Volatile.Write(ref publishedBackgroundNodes, curBgNodes);
@@ -289,7 +292,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
 
                         // Once lethal search is finished, ordinary planning must never spend a lethal-only extension
                         // (late-lethal pool or DecisionFloor lethal floor).
-                        if (!anyLethalPending && stepsInThisRun > 0 && clock() >= Math.Min(deadlineMs, nominalDeadlineMs))
+                        if (!anyLethalPending && clock() >= Math.Min(deadlineMs, nominalDeadlineMs)
+                            && (stepsInThisRun > 0 || bgJustFinished || localOwnerNodes > 0 || localLethalNodes > 0))
                         {
                             localPause = PauseDeadlineReached;
                             break;

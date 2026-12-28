@@ -2712,7 +2712,21 @@ internal static class NpcTurnRunnerTests
             }
             finally { GoldenPilot.ParallelLethalEnabled = prevParallel; }
         }
-        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, final-poll pool debit, paused bg node refresh, and delayed-resume hold");
+
+        // 17. Resumed worker with zero nominal remaining pauses immediately after parallel lethal finishes without running a planner step.
+        {
+            var clock = new FakeClock();
+            clock.Set(1000);
+            var inner = new FinalPollBackgroundJob(end, clock, crossDuringLethal: false, waitFlag: false);
+            var bg = new BackgroundDecisionJob(inner, null, null);
+            bg.ConfigureOffload(() => clock.Now, ownerBudget: 100, lethalBudget: 100);
+            bg.StartOffload(windowMilliseconds: 500, validationMode: false, nominalWindowMilliseconds: 0);
+            var spin = System.Diagnostics.Stopwatch.StartNew();
+            while (bg.OffloadRunning && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
+            Check(!bg.OffloadRunning && bg.WorkerOwnerNodes == 0,
+                "resumed worker ran an ordinary planner step past zero nominal after lethal finished: ownerNodes=" + bg.WorkerOwnerNodes);
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, final-poll pool debit, paused bg node refresh, delayed-resume hold, and zero-nominal post-lethal pause");
     }
 
     private sealed class EndlessTrimLethalStub : IGoldenDecisionJob, INpcSearchContinuation, INpcLethalBound, INpcBackgroundSearch

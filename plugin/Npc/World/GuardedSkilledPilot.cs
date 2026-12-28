@@ -122,6 +122,7 @@ public sealed class GuardedSkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotH
             IsPlain = true;
             if (planCap != null) (current as INpcPlanNodeCap)?.CapPlanNodes(planCap);
             (current as INpcBackgroundExtension)?.SetHoldExpired(holdExpired);
+            (current as INpcBackgroundExtension)?.SetExternalPoll(externalPoll);
             deadline.Apply(current);
             return true;
         }
@@ -174,7 +175,7 @@ public sealed class GuardedSkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotH
         // Deck parallel lethal, forwarded to the current job (see SkilledPilot.SkilledJob); a plain restart inherits
         // what is left of the runner's worker deadline.
         private readonly BackgroundDeadline deadline = new BackgroundDeadline();
-        private bool holdExpired;
+        private bool holdExpired, externalPoll;
         private int previousBackgroundNodes;
         public int BackgroundNodes {
             get {
@@ -198,6 +199,12 @@ public sealed class GuardedSkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotH
         {
             holdExpired = hold;
             try { (current as INpcBackgroundExtension)?.SetHoldExpired(hold); }
+            catch (Exception error) { if (!Recover(error)) throw; }
+        }
+        public void SetExternalPoll(bool external)
+        {
+            externalPoll = external;
+            try { (current as INpcBackgroundExtension)?.SetExternalPoll(external); }
             catch (Exception error) { if (!Recover(error)) throw; }
         }
         public void ExtendBackground(double milliseconds)
