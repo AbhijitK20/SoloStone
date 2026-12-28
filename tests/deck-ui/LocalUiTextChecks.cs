@@ -26,6 +26,7 @@ internal static class LocalUiTextChecks
         CheckHelpControls(check);
         CheckReportText(check, english);
         CheckCreditsControls(check, english, Read(prefix + "zhCN.json"));
+        CheckTrackerText(check);
         var files = assembly.GetManifestResourceNames().Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
         check(files.Contains(prefix + "zhCN.json"), "Chinese translations are embedded");
         foreach (string file in files)
@@ -319,6 +320,126 @@ internal static class LocalUiTextChecks
         }
         check(alphaChanged == 0 && outerChanged == 0 && greenPixels > 400 && darkPixels > 200 && asymPixels == 0,
             $"BugButtonIcon draws symmetric emerald beetle inside hole without touching outer frame or alpha (green={greenPixels}, dark={darkPixels}, outer={outerChanged}, alpha={alphaChanged}, asym={asymPixels})");
+    }
+
+    // The match trackers' lines: the English wording, then the same lines from the Chinese table.
+    private static void CheckTrackerText(Action<bool, string> check)
+    {
+        check(TrackerText.Deck == "Deck" && TrackerText.Opponent == "Opponent" && TrackerText.UnknownCard == "Unknown card"
+            && TrackerText.NoCardsSeen == "No cards seen yet" && TrackerText.Created == "Created", "English tracker labels");
+        string[] englishColumns = TrackerText.StatsColumns;
+        check(englishColumns.SequenceEqual(new[] { "Mulligan", "Drawn", "Played" }), "English tracker stats columns");
+        check(ReferenceEquals(englishColumns, TrackerText.StatsColumns), "English tracker stats columns are cached");
+        check(TrackerText.Counts(1, 25) == "1 card in hand  ·  25 in deck" && TrackerText.Counts(4, 0) == "4 cards in hand  ·  0 in deck",
+            "English tracker counts");
+        check(TrackerText.LeftUnseen(1) == "1 card left unseen" && TrackerText.LeftUnseen(2) == "2 cards left unseen", "English unseen cards");
+        check(TrackerText.WinRates(0, "S") == "Win rates start with your next game"
+            && TrackerText.WinRates(1, "S") == "Win rates over 1 game (S hides them)"
+            && TrackerText.WinRates(12, "S") == "Win rates over 12 games (S hides them)", "English win rate note");
+        check(TrackerText.NoGames == "No games yet"
+            && TrackerText.Against("Mage", 3, 1) == "vs Mage 3–1" && TrackerText.Against("", 3, 1) == null, "English deck record");
+        check(TrackerText.Kept(0, 0) == "Kept: never offered" && TrackerText.Kept(3, 5) == "Kept 3 of 5"
+            && TrackerText.MulliganWinRate("63%") == "Mulligan win rate 63%", "English mulligan guide");
+
+        LocalUiText.LocaleProvider = () => "zhCN";
+        try
+        {
+            check(TrackerText.Deck == "套牌" && TrackerText.Opponent == "对手" && TrackerText.UnknownCard == "未知卡牌"
+                && TrackerText.NoCardsSeen == "尚未看到卡牌" && TrackerText.Created == "衍生牌", "Chinese tracker labels");
+            string[] chineseColumns = TrackerText.StatsColumns;
+            check(chineseColumns.SequenceEqual(new[] { "起手", "抽到", "打出" }), "Chinese tracker stats columns");
+            check(ReferenceEquals(chineseColumns, TrackerText.StatsColumns) && !ReferenceEquals(chineseColumns, englishColumns),
+                "Chinese tracker stats columns refresh on locale switch and are cached");
+            check(TrackerText.Counts(1, 25) == "手牌 1 张  ·  牌库 25 张", "Chinese tracker counts");
+            check(TrackerText.WinRates(12, "S").Contains("12") && TrackerText.WinRates(12, "S").Contains("S"), "Chinese win rate note keeps its values");
+            check(TrackerText.Against("法师", 3, 1) == "对阵法师 3–1" && TrackerText.Kept(3, 5) == "5 次中保留 3 次", "Chinese record and mulligan guide");
+        }
+        finally { LocalUiText.LocaleProvider = null; }
+        check(TrackerText.StatsColumns.SequenceEqual(new[] { "Mulligan", "Drawn", "Played" }), "Tracker stats columns revert after locale switch");
+        foreach (string cjk in new[] { "zhCN", "zhTW", "jaJP", "koKR", "thTH" })
+            check(TrackerText.NeedsClientFont(cjk), "CJK/Thai locale requests client font: " + cjk);
+        foreach (string latin in new[] { null, "", "enUS", "ruRU", "deDE", "frFR" })
+            check(!TrackerText.NeedsClientFont(latin), "Latin/Cyrillic locale keeps default IMGUI font: " + (latin ?? "null"));
+        CheckOverlayFontState(check);
+    }
+
+    private static void CheckOverlayFontState(Action<bool, string> check)
+    {
+        var state = new OverlayFontState();
+        int fetches = 0, sets = 0;
+        object skinFont = new object();
+        object fontA = new object(), fontB = new object();
+        bool liveA = true, liveB = true;
+
+        // Latin/Cyrillic/null locales never fetch or swap GUISkin.font.
+        foreach (string latin in new[] { null, "enUS", "ruRU" })
+        {
+            bool ran = false;
+            check(state.Version(latin, () => { fetches++; return fontA; }, _ => true, _ => true, true) == 0,
+                "OverlayFontState skips fetch for " + (latin ?? "null"));
+            state.WithFont(latin, () => { fetches++; return fontA; }, _ => true, _ => true,
+                () => skinFont, f => { sets++; skinFont = f; }, () => ran = true);
+            check(ran && fetches == 0 && sets == 0, "OverlayFontState leaves skin font untouched for " + (latin ?? "null"));
+        }
+
+        // Borrowing applies inside scope and restores outside, including nested calls and thrown actions.
+        object original = skinFont;
+        object seenInside = null, seenNested = null;
+        int nestedSets = 0;
+        state.WithFont("zhCN", () => { fetches++; return fontA; }, f => ReferenceEquals(f, fontA) ? liveA : liveB, _ => true,
+            () => skinFont, f => { sets++; skinFont = f; }, () =>
+            {
+                seenInside = skinFont;
+                int before = sets;
+                state.WithFont("zhCN", () => { fetches++; return fontB; }, _ => true, _ => true,
+                    () => skinFont, f => { sets++; skinFont = f; }, () => seenNested = skinFont);
+                nestedSets = sets - before;
+            });
+        check(fetches == 1 && sets == 2 && nestedSets == 0 && ReferenceEquals(seenInside, fontA)
+            && ReferenceEquals(seenNested, fontA) && ReferenceEquals(skinFont, original),
+            "OverlayFontState borrows once, skips nested swap, and restores skin font");
+
+        bool threw = false;
+        try
+        {
+            state.WithFont("zhCN", () => fontA, f => ReferenceEquals(f, fontA) ? liveA : liveB, _ => true,
+                () => skinFont, f => { sets++; skinFont = f; }, () => throw new InvalidOperationException("boom"));
+        }
+        catch (InvalidOperationException) { threw = true; }
+        check(threw && ReferenceEquals(skinFont, original) && !state.InScope,
+            "OverlayFontState restores skin font and depth after exception");
+
+        // Setter mutation followed by throw (as GUISkin.set_font can throw in Apply/SetDefaultFont after writing m_Font).
+        bool throwOnApply = true, actionRan = false;
+        object seenAfterSetterThrow = null;
+        int setterCalls = 0;
+        state.WithFont("zhCN", () => fontA, f => ReferenceEquals(f, fontA) ? liveA : liveB, _ => true,
+            () => skinFont,
+            f =>
+            {
+                setterCalls++;
+                skinFont = f;
+                if (throwOnApply) { throwOnApply = false; throw new InvalidOperationException("apply failed"); }
+            },
+            () => { actionRan = true; seenAfterSetterThrow = skinFont; });
+        check(actionRan && setterCalls == 2 && ReferenceEquals(seenAfterSetterThrow, original)
+            && ReferenceEquals(skinFont, original) && !state.InScope,
+            "OverlayFontState restores skin font immediately if setter mutates then throws");
+
+        // Destroyed-font recovery: drop dead font, handle null/throwing/non-dynamic fallbacks, then advance version.
+        liveA = false;
+        check(state.Version("zhCN", () => null, f => ReferenceEquals(f, fontA) ? liveA : liveB, _ => true, true) == 0,
+            "OverlayFontState returns 0 when re-fetch after destruction yields null");
+        check(state.Version("zhCN", () => throw new InvalidOperationException("no font"), _ => true, _ => true, true) == 0,
+            "OverlayFontState fails closed when font fetch throws");
+        check(state.Version("zhCN", () => fontB, _ => true, _ => false, true) == 0,
+            "OverlayFontState rejects non-dynamic font");
+        int v2 = state.Version("zhCN", () => fontB, f => ReferenceEquals(f, fontB) ? liveB : liveA, _ => true, true);
+        object seenV2 = null;
+        state.WithFont("zhCN", () => fontA, f => ReferenceEquals(f, fontB) ? liveB : liveA, _ => true,
+            () => skinFont, f => skinFont = f, () => seenV2 = skinFont);
+        check(v2 == 2 && ReferenceEquals(seenV2, fontB) && ReferenceEquals(skinFont, original),
+            "OverlayFontState advances version and swaps to new live dynamic font after recovery");
     }
 
     private static void CheckCreditsControls(Action<bool, string> check, Dictionary<string, string> english, Dictionary<string, string> chinese)
