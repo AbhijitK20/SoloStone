@@ -1786,7 +1786,7 @@ namespace SoloStone
         static SaveBackupInfo BackupInfo(Backups backups,BackupManifest backup)
             => new SaveBackupInfo { Id=backup.Id, Utc=backup.Utc, From=backup.From, Path=backups.PathOf(backup.Id) };
         const string RestoreRecoveryMessage="The save restore could not finish. Close the game and retry recovery before playing.";
-        internal void FinishRestore() {
+        internal bool FinishRestore() {
             string stage=RestoreStage, legacyMarker=stage+".verified";
             if(RestorePending) {
                 string busy=host.IdleProblem();
@@ -1798,18 +1798,21 @@ namespace SoloStone
                 if(journal==null || journal.InstallId!=record.InstallId ||
                     !Guid.TryParseExact(journal.Aside,"N",out _)) throw new InvalidOperationException(RestoreRecoveryMessage);
                 CompleteRestore(record,journal);
-                return;
+                return true;
             }
             // Finish saves-only restores left by older launchers.
+            bool movedLegacy=false;
             if(File.Exists(legacyMarker) && Directory.Exists(stage) && !Directory.Exists(host.SaveRoot)) {
                 Safety.NoLinks(stage); Safety.NoLinks(host.SaveRoot);
                 Directory.Move(stage,host.SaveRoot);
+                movedLegacy=true;
             }
             if(Directory.Exists(stage)) {
                 if(File.Exists(RecordPath)) DeleteRestoreTree(ClientConfig(InstallRecord.Load(root))+".solostone-restore");
                 DeleteRestoreTree(stage);
             }
             Atomic.Delete(legacyMarker);
+            return movedLegacy;
         }
         void DeleteRestoreTree(string path) {
             if(Directory.Exists(path) && IsMountPoint(path))

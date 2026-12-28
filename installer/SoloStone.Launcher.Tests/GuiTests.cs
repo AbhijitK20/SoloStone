@@ -71,10 +71,12 @@ sealed class FakeLauncherOps : ILauncherOps
     public Action RecoverRestore;
     public bool AfterHelper { get; set; }
     public ResumeOutcome Resume() { Calls.Add("Resume"); if (ResumeFails != null) throw ResumeFails; return Resumed; }
-    public void FinishRestore() {
+    public bool RestoreRecovered;
+    public bool FinishRestore() {
         Calls.Add("FinishRestore");
         if (OpenLeases == 0) throw new Exception("Recovery must hold the lifecycle lease.");
         RecoverRestore?.Invoke();
+        return RestoreRecovered;
     }
     public Exception StatusFails;
     public StatusReport Status() { Calls.Add("Status"); if (StatusFails != null) throw StatusFails; return Report; }
@@ -89,7 +91,8 @@ sealed class FakeLauncherOps : ILauncherOps
         Calls.Add("ApplyLocalFile:" + path); AppliedLocalFile = path; AppliedAccepting = acceptWarning; AppliedSource = source; AppliedExpectedVersion = expectedVersion; AppliedExpectedSha256 = expectedPackageSha256; cancel.ThrowIfCancellationRequested();
         return Applied;
     }
-    public void Restart() { Calls.Add("Restart:leases=" + OpenLeases); }
+    public Exception RestartFails;
+    public void Restart() { Calls.Add("Restart:leases=" + OpenLeases); if (RestartFails != null) throw RestartFails; }
     public int Launch(bool acceptWarning, Action<string> progress) {
         Calls.Add("Launch"); AcceptedWarning = acceptWarning;
         if (LaunchFails != null) throw LaunchFails;
@@ -949,11 +952,35 @@ static partial class Program
         ops.RollbackFails = new System.ComponentModel.Win32Exception(5, "Access is denied");
         ops.Report.JournalPhase = SwapJournal.Undoing;
         runner.RestoreBackupAndContinue("b-rb", returnStable: false);
-        Check(!m.OffersBackup && !m.CanPlay && m.RestartRequired && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("reopen SoloStone"), "helper launch Win32Exception clears offer, blocks Play, and asks user to reopen");
-        // Health-pending Swapped journal stays playable.
+        Check(!m.OffersBackup && !m.CanPlay && !m.Idle && !m.CanRestoreSaves && !m.CanBackupSaves && !m.CanRollback && !m.CanReturnToStable && m.CanClose && m.RestartRequired && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("reopen SoloStone"), "helper launch Win32Exception clears offer, gates mutations via Idle, keeps Close enabled, and asks user to reopen");
+        // Fix #2: RestoreBackup throws after publishing journal, FinishRestore completes it -> clears offer and reports restored saves without switching versions.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.ReturnToStable();
+        ops.Calls.Clear();
+        ops.RestoreFails = new IOException("interrupted after journal");
+        ops.RestoreRecovered = true;
+        runner.RestoreBackupAndContinue("b-v29", returnStable: true);
+        Check(!m.OffersBackup && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && !ops.Calls.Contains("ReturnToStable"), "committed restore completed by FinishRestore clears offer and reports restored saves");
+        // Fix #3: ordinary RollBack shares helper launch Win32Exception recovery.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.PreviousVersion = "0.9.0-playtest.1";
+        ops.RollbackFails = new System.ComponentModel.Win32Exception(5, "Access is denied");
+        ops.Report.JournalPhase = SwapJournal.Undoing;
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.RollBack();
+        Check(!m.CanPlay && !m.Idle && !m.CanRestoreSaves && m.RestartRequired && m.CanClose && m.NoticeIsProblem && m.Notice.Contains("reopen SoloStone"), "ordinary RollBack Win32Exception gates mutations and asks user to reopen");
+        // Fix #4: Restart() throwing Win32Exception after RollbackOutcome.Done requires manual restart and disables mutations.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.PreviousVersion = "0.9.0-playtest.1";
+        ops.RolledBack = new RollbackResult { Outcome = RollbackOutcome.Done, Version = "0.9.0-playtest.1", Message = "Rolled back." };
+        ops.RestartFails = new System.ComponentModel.Win32Exception(2, "File not found");
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.RollBack();
+        Check(m.RestartRequired && !m.Idle && !m.CanPlay && !m.CanRestoreSaves && m.CanClose && m.NoticeIsProblem && m.Notice.Contains("reopen SoloStone"), "failed Restart after Done gates mutations and asks user to reopen");
+        // Health-pending Swapped journal stays playable and idle.
         ops = new FakeLauncherOps(); ops.Report.JournalPhase = SwapJournal.Swapped;
         m = Started(ops);
-        Check(!m.SwapInProgress && m.CanPlay, "Swapped health-pending journal keeps Play enabled");
+        Check(!m.SwapInProgress && m.Idle && m.CanPlay && m.CanRestoreSaves, "Swapped health-pending journal keeps Play and saves enabled");
         // Direct RestoreBackup(returnStable: true) still works cleanly.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.3"; ops.Report.PreviousVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline);

@@ -86,7 +86,7 @@ namespace SoloStone
         }
         public StatusReport Status()
             => StatusReport.Build(root, Engine(), TestedClient.Compiled(), UpdateConfig.Compiled(), new ReleaseBindingCheck(), WindowsHost.IdleFailures(root));
-        public void FinishRestore() => Engine().FinishRestore();
+        public bool FinishRestore() => Engine().FinishRestore();
         public UpdateStatus Check(CancellationToken cancel) => NewService().Check(cancel);
         public UpdateResult Apply(bool acceptWarning, CancellationToken cancel, string offeredVersion, Action committing, string source = null)
             => NewService().Apply(acceptWarning, cancel, offeredVersion, committing, source);
