@@ -92,6 +92,7 @@ function New-Bundle([string]$LauncherOut, [string]$DestDir, [string]$Version, [i
     Copy-Item -LiteralPath (Join-Path $repoRoot 'installer\NOTICE.txt') -Destination (Join-Path $DestDir 'NOTICE.txt')
 
     $payload = Join-Path $DestDir 'payload'
+    New-Item -ItemType Directory -Path $payload -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'client.config') -Destination (Join-Path $payload 'client.config')
     $doorstop = @"
 [General]
