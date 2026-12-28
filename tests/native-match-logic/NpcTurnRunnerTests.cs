@@ -2626,18 +2626,18 @@ internal static class NpcTurnRunnerTests
 
         // 14. Real BackgroundDecisionJob late-lethal pool billing:
         // (a) final parallel poll crossing nominal deadline (BackgroundRunning true -> false) debits pool;
-        // (b) lethal finishing below nominal followed by ordinary planning crossing nominal does NOT debit pool.
-        foreach (bool crossDuringLethal in new[] { true, false })
+        // (b) lethal finishing below nominal followed by ordinary planning crossing nominal does NOT debit pool (Waiting=true and Waiting=false inline poll).
+        foreach (var mode in new[] { (cross: true, waiting: true), (cross: false, waiting: true), (cross: false, waiting: false) })
         {
             var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1); // 1000 ms wall
             var clock = new FakeClock();
             int acted = 0;
             BackgroundDecisionJob bgJob = null;
-            var runner = new NpcTurnRunner(profile, "bg-final-poll-pool-" + crossDuringLethal, () => clock.Now, () => acted < 1,
+            var runner = new NpcTurnRunner(profile, "bg-final-poll-pool-" + mode.cross + "-" + mode.waiting, () => clock.Now, () => acted < 1,
                 () => new GoldenContext(2, 1, 71, profile),
                 c =>
                 {
-                    var inner = new FinalPollBackgroundJob(end, clock, crossDuringLethal);
+                    var inner = new FinalPollBackgroundJob(end, clock, mode.cross, mode.waiting);
                     return bgJob = new BackgroundDecisionJob(inner, null, null);
                 },
                 reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
@@ -2650,12 +2650,12 @@ internal static class NpcTurnRunnerTests
             var spin = System.Diagnostics.Stopwatch.StartNew();
             while (bgJob.OffloadRunning && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
             while (runner.Active && spin.ElapsedMilliseconds < 5000) { runner.Tick(); System.Threading.Thread.Sleep(1); }
-            if (crossDuringLethal)
+            if (mode.cross)
                 Check(acted == 1 && bgJob.UsedLatePool && runner.LatePoolSpentMilliseconds > 0 && runner.LateExtendedDecisions == 1,
                     "final parallel poll crossing nominal missed late-lethal pool debit: used=" + bgJob.UsedLatePool + " spent=" + runner.LatePoolSpentMilliseconds);
             else
                 Check(acted == 1 && !bgJob.UsedLatePool && runner.LatePoolSpentMilliseconds == 0 && runner.LateExtendedDecisions == 0,
-                    "ordinary planning overrun after early lethal finish charged late-lethal pool: used=" + bgJob.UsedLatePool + " spent=" + runner.LatePoolSpentMilliseconds);
+                    "ordinary planning overrun after early lethal finish charged late-lethal pool (waiting=" + mode.waiting + "): used=" + bgJob.UsedLatePool + " spent=" + runner.LatePoolSpentMilliseconds);
         }
 
         // 15. PollOffload refreshes InnerBackgroundNodes while paused so LivePlanNodes sees intervening partition nodes.
@@ -2667,7 +2667,52 @@ internal static class NpcTurnRunnerTests
             bg.PollOffload();
             Check(bg.InnerBackgroundNodes == 42, "PollOffload did not refresh InnerBackgroundNodes while paused: " + bg.InnerBackgroundNodes);
         }
-        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, final-poll pool debit, and paused bg node refresh");
+
+        // 16. Delayed resume after plan-cap handoff preserves expired unfinished partitions for runner extension.
+        {
+            bool prevParallel = GoldenPilot.ParallelLethalEnabled;
+            try
+            {
+                GoldenPilot.ParallelLethalEnabled = true;
+                var deckGame = BuildSimpleParityGame(9099);
+                for (int i = 0; i < 3; i++)
+                {
+                    var m = SabberStoneCore.Model.Entities.Entity.FromCard(deckGame.Player1, Cards.FromId("CS2_182"), zone: deckGame.Player1.BoardZone);
+                    m[GameTag.EXHAUSTED] = 0;
+                    m[GameTag.NUM_ATTACKS_THIS_TURN] = 0;
+                }
+                deckGame.Player1.BaseMana = 10; deckGame.Player1.UsedMana = 0;
+                deckGame.Player2.Hero.Damage = 20; // 3 x 4 atk = 12 >= 10 HP left -> LethalPlausible == true
+                var profile = WithLiveBudget(NpcCatalog.All.First(p => p.Budget.TurnWallSeconds > 0), 45, 1);
+                var pilot = new GoldenPilot(profile);
+                var view = pilot.Options.FairViewFactory(deckGame, deckGame.CurrentPlayer.PlayerId, 9099, DeckStyle.Tempo);
+                var inner = pilot.Begin(view, new GoldenContext(deckGame.Turn, 1, 9099, profile));
+                var parallel = (ParallelLethalSearch)typeof(GoldenDecisionJob)
+                    .GetField("parallel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(inner);
+                var bg = new BackgroundDecisionJob(inner, r => view.FaultReporter = r, null);
+                bg.ConfigureOffload(() => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                    profile.Budget.TurnNodes, profile.Budget.LethalNodes + GoldenDecisionJob.LethalExtraNodes);
+                // Nominal start sets HoldExpiredForExtension = true when lethal is plausible.
+                bg.StartOffload(windowMilliseconds: 0, validationMode: false, nominalWindowMilliseconds: 0);
+                Check(parallel.HoldExpiredForExtension, "StartOffload must enable HoldExpiredForExtension on plausible unextended search");
+                var spin = System.Diagnostics.Stopwatch.StartNew();
+                while (bg.OffloadRunning && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
+                while (parallel.PartitionsActive && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
+                parallel.Poll();
+                Check(!parallel.IsDone && bg.LethalActive,
+                    "expired unfinished partitions must remain held and LethalActive until runner grants or rejects extension");
+                // Authorized extension clears hold and resumes partitions cleanly.
+                bg.StartOffload(windowMilliseconds: 5000, validationMode: false, nominalWindowMilliseconds: 0);
+                Check(!parallel.HoldExpiredForExtension, "extended StartOffload must clear HoldExpiredForExtension");
+                spin.Restart();
+                while ((bg.OffloadRunning || parallel.PartitionsActive) && spin.ElapsedMilliseconds < 10000)
+                    System.Threading.Thread.Sleep(2);
+                bg.StopOffload();
+                Check(parallel.IsDone && parallel.Nodes > 0, "delayed resume did not execute resumed partitions: nodes=" + parallel.Nodes);
+            }
+            finally { GoldenPilot.ParallelLethalEnabled = prevParallel; }
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, final-poll pool debit, paused bg node refresh, and delayed-resume hold");
     }
 
     private sealed class EndlessTrimLethalStub : IGoldenDecisionJob, INpcSearchContinuation, INpcLethalBound, INpcBackgroundSearch
@@ -2714,13 +2759,14 @@ internal static class NpcTurnRunnerTests
         private readonly BotAction action;
         private readonly FakeClock clock;
         private readonly bool crossDuringLethal;
+        private readonly bool waitFlag;
         private bool bgRunning = true;
         private bool done;
-        internal FinalPollBackgroundJob(BotAction action, FakeClock clock, bool crossDuringLethal)
-        { this.action = action; this.clock = clock; this.crossDuringLethal = crossDuringLethal; }
+        internal FinalPollBackgroundJob(BotAction action, FakeClock clock, bool crossDuringLethal, bool waitFlag = true)
+        { this.action = action; this.clock = clock; this.crossDuringLethal = crossDuringLethal; this.waitFlag = waitFlag; }
         public bool LethalPlausible => true;
         public int BackgroundNodes => done ? 10 : 5;
-        public bool Waiting => bgRunning;
+        public bool Waiting => waitFlag && bgRunning;
         public bool BackgroundClock => true;
         public bool BackgroundRunning => bgRunning;
         public void LimitBackground(double milliseconds) { }

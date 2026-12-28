@@ -310,6 +310,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     public void LimitBackground(double milliseconds) { parallel?.LimitMilliseconds(milliseconds); }
     public bool BackgroundPartitionsActive => parallel?.PartitionsActive == true;
     public long LastPartitionFinishedTimestamp => parallel?.LastPartitionFinishedTimestamp ?? -1;
+    public void SetHoldExpired(bool hold) { if (parallel != null) parallel.HoldExpiredForExtension = hold; }
     public void ExtendBackground(double milliseconds) { parallel?.ExtendMilliseconds(milliseconds); }
     public bool Waiting => parallel != null && !parallel.IsDone
         && (planner != null && planner.IsDone || !Preparing && cap <= (minimum?.Nodes ?? 0));

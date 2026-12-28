@@ -21,6 +21,7 @@ internal sealed class ParallelLethalSearch
     private long lastPartitionFinishedTicks = -1;
     internal bool PartitionsActive => Volatile.Read(ref activePartitions) > 0;
     internal long LastPartitionFinishedTimestamp => Interlocked.Read(ref lastPartitionFinishedTicks);
+    internal bool HoldExpiredForExtension { get; set; }
     internal void LimitMilliseconds(double milliseconds)
     {
         long limit = Stopwatch.GetTimestamp() + (long)(Math.Max(0, milliseconds) * Stopwatch.Frequency / 1000);
@@ -140,11 +141,13 @@ internal sealed class ParallelLethalSearch
             if (ResumeUnfinishedLocked()) return;
             if (!running.All(task => task.IsCompleted)) return;
             if (ResumeUnfinishedLocked()) return;
+            var found = workers.FirstOrDefault(worker => worker.Result.Outcome == LethalOutcome.Found);
+            bool allNone = found == null && workers.All(worker => worker.Result.Outcome == LethalOutcome.None);
+            if (found == null && !allNone && HoldExpiredForExtension && Volatile.Read(ref cancelled) == 0)
+                return;
             tasks = (Task[])running.Clone();
             Task.WaitAll(tasks); Collect();
-            var found = workers.FirstOrDefault(worker => worker.Result.Outcome == LethalOutcome.Found);
-            Finish(found != null ? LethalOutcome.Found : workers.All(worker => worker.Result.Outcome == LethalOutcome.None)
-                ? LethalOutcome.None : LethalOutcome.Incomplete, found?.Result.Line);
+            Finish(found != null ? LethalOutcome.Found : allNone ? LethalOutcome.None : LethalOutcome.Incomplete, found?.Result.Line);
         }
     }
 

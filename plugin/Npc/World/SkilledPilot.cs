@@ -261,6 +261,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
         // of stepping a parked search (each step costs a turn node, so one slice could burn the turn's node budget), and
         // gives them its deadline. A lethal-miss replacement job inherits what is left of that deadline.
         private readonly BackgroundDeadline deadline = new BackgroundDeadline();
+        private bool holdExpired;
         private int previousBackgroundNodes;
         public int BackgroundNodes => previousBackgroundNodes + ((current as INpcBackgroundSearch)?.BackgroundNodes ?? 0);
         public bool Waiting => !IsDone && pricing == null && (current as INpcBackgroundSearch)?.Waiting == true;
@@ -269,6 +270,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
         public void LimitBackground(double milliseconds) { deadline.Limit(milliseconds); (current as INpcBackgroundSearch)?.LimitBackground(milliseconds); }
         public bool BackgroundPartitionsActive => (current as INpcBackgroundExtension)?.BackgroundPartitionsActive == true;
         public long LastPartitionFinishedTimestamp => (current as INpcBackgroundExtension)?.LastPartitionFinishedTimestamp ?? -1;
+        public void SetHoldExpired(bool hold) { holdExpired = hold; (current as INpcBackgroundExtension)?.SetHoldExpired(hold); }
         public void ExtendBackground(double milliseconds) { deadline.Extend(milliseconds); (current as INpcBackgroundExtension)?.ExtendBackground(milliseconds); }
         public void PollBackground() { (current as INpcBackgroundSearch)?.PollBackground(); }
         public void StopBackground() { (current as INpcBackgroundSearch)?.StopBackground(); }
@@ -321,6 +323,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
                         previousBackgroundNodes += spent;
                         current = next;
                         if (planCap != null) (current as INpcPlanNodeCap)?.CapPlanNodes(planCap);
+                        (current as INpcBackgroundExtension)?.SetHoldExpired(holdExpired);
                         deadline.Apply(current); return;
                     }
                 }

@@ -249,5 +249,29 @@ public static class ParallelLethalTests
         Check(extendable.Nodes >= nodesAtPause && extendable.Nodes > 0 && initCalls == 2,
             "ExtendMilliseconds lost node accounting or re-ran beforeWorker: nodes=" + extendable.Nodes + " initCalls=" + initCalls);
         Check(!extendable.PartitionsActive, "PartitionsActive remained true after completion");
+
+        // HoldExpiredForExtension = true: Poll() after expired deadline preserves unfinished partitions until ExtendMilliseconds or Stop.
+        var held = new ParallelLethalSearch(state, 4000) { HoldExpiredForExtension = true };
+        held.LimitMilliseconds(0);
+        held.Poll();
+        wait.Restart();
+        while (held.PartitionsActive && wait.ElapsedMilliseconds < 5000) Thread.Sleep(1);
+        for (int i = 0; i < 5; i++) { held.Poll(); Thread.Yield(); }
+        Check(!held.IsDone && held.Result.Outcome == LethalOutcome.Incomplete,
+            "HoldExpiredForExtension finalized unfinished partitions before runner granted/rejected extension");
+        held.ExtendMilliseconds(5000);
+        wait.Restart();
+        while (!held.IsDone && wait.ElapsedMilliseconds < 10000) { held.Poll(); Thread.Yield(); }
+        Check(held.IsDone && Signature(held.Result) == expected,
+            "held expired search did not resume to exact unsplit outcome: " + Signature(held.Result) + " vs " + expected);
+
+        var heldStopped = new ParallelLethalSearch(state, 4000) { HoldExpiredForExtension = true };
+        heldStopped.LimitMilliseconds(0);
+        heldStopped.Poll();
+        wait.Restart();
+        while (heldStopped.PartitionsActive && wait.ElapsedMilliseconds < 5000) Thread.Sleep(1);
+        heldStopped.Stop();
+        Check(heldStopped.IsDone && heldStopped.Result.Outcome == LethalOutcome.Incomplete,
+            "Stop() did not finalize held expired search as Incomplete");
     }
 }
