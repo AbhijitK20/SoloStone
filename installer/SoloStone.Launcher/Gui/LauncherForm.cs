@@ -39,7 +39,8 @@ namespace SoloStone
         readonly FlowLayoutPanel uninstallButtons = new FlowLayoutPanel { Name = "uninstall.buttons", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true };
         readonly Button uninstallGo = Ui.Button("uninstall.go", Texts.UninstallGo), uninstallKeep = Ui.Button("uninstall.keep", Texts.UninstallKeep);
         readonly FlowLayoutPanel footer = Ui.Footer("launcher.footer");
-        readonly Button play = Ui.Button("launcher.play", Texts.Play), rollback = Ui.Button("launcher.rollback", Texts.RollBack), restore = Ui.Button("launcher.restore-backup", Texts.RestoreBackup),
+        readonly Button play = Ui.Button("launcher.play", Texts.Play), rollback = Ui.Button("launcher.rollback", Texts.RollBack), returnToStable = Ui.Button("launcher.return-stable", Texts.RollBack), restore = Ui.Button("launcher.restore-backup", Texts.RestoreBackup),
+            installFromFile = Ui.Button("launcher.install-file", Texts.InstallFromFile),
             backupSaves = Ui.Button("launcher.backup-saves", Texts.BackUpSaves), restoreSaves = Ui.Button("launcher.restore-saves", Texts.RestoreSaves),
             steamDeck = Ui.Button("launcher.steam-deck", Texts.SteamDeck),
             upgradeClient = Ui.Button("launcher.upgrade-client", Texts.UpgradeClient), deleteClientBackup = Ui.Button("launcher.delete-backup", Texts.DeleteClientBackup),
@@ -89,7 +90,7 @@ namespace SoloStone
             };
             ClientSizeChanged += (s, e) => freeNotice.MaximumSize = new Size(ClientSize.Width, 0);
             stack.Controls.AddRange(new Control[] { headline, tested, yours, release, detail, accept, play, update, bar, updateButtons, notice, protection, changeProtection, upgradeRow, upgradeStatus, upgradeAccept, upgradeButtons, switchBox, uninstall, uninstallText, deleteSaves, uninstallButtons, fanNotice });
-            foreach (var button in new[] { firewall, steamDeck, backupSaves, restoreSaves, restore, deleteClientBackup, upgradeClient, rollback }) footer.Controls.Add(button);
+            foreach (var button in new[] { firewall, steamDeck, installFromFile, backupSaves, restoreSaves, restore, deleteClientBackup, upgradeClient, returnToStable, rollback }) footer.Controls.Add(button);
             stack.Dock = DockStyle.Fill; Controls.Add(stack); Controls.Add(footer); Controls.Add(freeNotice); Controls.Add(header);
             AcceptButton = play;
             retryTimer.Tick += (s, e) => {
@@ -131,13 +132,30 @@ namespace SoloStone
             later.Click += (s, e) => { if (model.CanOffer) { runner.Later(); } };
             skipVersion.Click += (s, e) => { if (model.CanSkipVersion) { model.Busy("Saving your choice…"); Render(); Background(() => runner.SkipVersion()); } };
             play.Click += (s, e) => Play();
-            rollback.Click += (s, e) => { if (model.CanRollback) { model.Busy("Rolling back…"); Render(); Background(() => runner.RollBack()); } };
+            rollback.Click += (s, e) => {
+                if (!model.CanRollback) return;
+                if (model.RollbackTargetsStable) { model.Busy("Returning to SoloStone " + model.StableReturnVersion + "…"); Render(); Background(() => runner.ReturnToStable()); }
+                else { model.Busy("Rolling back…"); Render(); Background(() => runner.RollBack()); }
+            };
+            returnToStable.Click += (s, e) => { if (model.CanReturnToStable) { model.Busy("Returning to SoloStone " + model.StableReturnVersion + "…"); Render(); Background(() => runner.ReturnToStable()); } };
+            installFromFile.Click += (s, e) => {
+                if (!model.CanInstallFromFile) return;
+                using (var dialog = new OpenFileDialog {
+                    Title = Texts.InstallFileTitle, Filter = Texts.InstallFileFilter,
+                    CheckFileExists = true, Multiselect = false
+                }) {
+                    if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName)) return;
+                    string chosen = dialog.FileName;
+                    BeginApply((token, committing) => runner.InstallFromFile(chosen, token, committing));
+                }
+            };
             restore.Click += (s, e) => {
                 if (!model.CanRestoreBackup) return;
                 string id = model.BackupId;
+                bool returnStable = model.PendingReturnToStable;
                 if (MessageBox.Show(this, model.RollbackRestoreConfirmation,
                     Texts.RestoreBackup, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK)
-                    RestoreSelectedBackup(id, rollback: true);
+                    RestoreSelectedBackup(id, rollback: !returnStable, returnStable: returnStable);
             };
             backupSaves.Click += (s, e) => {
                 if (!model.CanBackupSaves) return;
@@ -214,9 +232,9 @@ namespace SoloStone
             uninstallKeep.Click += (s, e) => { confirmingUninstall = false; deleteSaves.Checked = false; Render(); };
             uninstallGo.Click += (s, e) => Uninstall();
         }
-        void RestoreSelectedBackup(string id, bool rollback = false) {
+        void RestoreSelectedBackup(string id, bool rollback = false, bool returnStable = false) {
             model.Busy(Texts.RestoringSaves); Render();
-            Background(() => runner.RestoreBackup(id, rollback));
+            Background(() => runner.RestoreBackup(id, rollback, returnStable));
         }
         void CheckUpgradeFolder() {
             string source = upgradeRow.Box.Text;
@@ -305,7 +323,9 @@ namespace SoloStone
                 uninstallText.Visible = confirmingUninstall; uninstallText.SetText(Texts.UninstallAskFor(model.Report?.ClientPath));
                 deleteSaves.Visible = confirmingUninstall; uninstallButtons.Visible = confirmingUninstall;
                 bool free = !confirmingUninstall && !showUpgrade;
-                play.Enabled = model.CanPlay && free; rollback.Visible = model.CanRollback || (installed && (!string.IsNullOrEmpty(model.Report.PreviousVersion) || model.Report.ClientBackupRestorable)); rollback.Enabled = model.CanRollback && free;
+                play.Enabled = model.CanPlay && free; rollback.Text = model.RollbackButtonText; rollback.Visible = model.CanRollback || (installed && (!string.IsNullOrEmpty(model.Report.PreviousVersion) || model.Report.ClientBackupRestorable)); rollback.Enabled = model.CanRollback && free;
+                returnToStable.Visible = installed && free && model.ShowSeparateReturnToStable; if (model.StableReturnVersion != null) returnToStable.Text = Texts.ReturnToStableText(model.StableReturnVersion); returnToStable.Enabled = model.CanReturnToStable && free;
+                installFromFile.Visible = installed && free && model.Report.UpdatesConfigured; installFromFile.Enabled = model.CanInstallFromFile && free;
                 upgradeClient.Visible = installed && free; upgradeClient.Enabled = model.CanUpgradeClient && free;
                 deleteClientBackup.Visible = model.HasClientBackup; deleteClientBackup.Text = Texts.DeleteClientBackupText(model.ClientBackupBytes); deleteClientBackup.Enabled = model.CanDeleteClientBackup && free;
                 restore.Visible = model.OffersBackup; restore.Enabled = model.CanRestoreBackup && free;

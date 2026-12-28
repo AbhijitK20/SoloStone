@@ -83,6 +83,11 @@ sealed class FakeLauncherOps : ILauncherOps
         if (LatestNow != null && offeredVersion != null && LatestNow != offeredVersion) return new UpdateResult { Outcome = UpdateOutcome.NewerOffered, Version = LatestNow, Message = "SoloStone " + LatestNow + " is available" };
         return Applied;
     }
+    public string AppliedLocalFile, AppliedExpectedVersion, AppliedExpectedSha256;
+    public UpdateResult ApplyLocalFile(string path, bool acceptWarning, CancellationToken cancel, Action committing, string source = null, string expectedVersion = null, string expectedPackageSha256 = null) {
+        Calls.Add("ApplyLocalFile:" + path); AppliedLocalFile = path; AppliedAccepting = acceptWarning; AppliedSource = source; AppliedExpectedVersion = expectedVersion; AppliedExpectedSha256 = expectedPackageSha256; cancel.ThrowIfCancellationRequested();
+        return Applied;
+    }
     public void Restart() { Calls.Add("Restart:leases=" + OpenLeases); }
     public int Launch(bool acceptWarning, Action<string> progress) {
         Calls.Add("Launch"); AcceptedWarning = acceptWarning;
@@ -91,8 +96,10 @@ sealed class FakeLauncherOps : ILauncherOps
         return LaunchCode;
     }
     public RollbackResult Rollback() { Calls.Add("Rollback"); return RolledBack; }
+    public RollbackResult ReturnedToStable;
+    public RollbackResult ReturnToStable() { Calls.Add("ReturnToStable"); return ReturnedToStable ?? RolledBack; }
     public Exception RestoreFails;
-    public RestoreResult RestoreBackup(string id, bool rollback) { Calls.Add((rollback ? "RestoreRollbackBackup:" : "RestoreBackup:") + id); if (RestoreFails != null) throw RestoreFails; return new RestoreResult { BackupId = id, Message = "Your saves were restored from " + id + "." }; }
+    public RestoreResult RestoreBackup(string id, bool rollback, bool returnStable = false) { Calls.Add((returnStable ? "RestoreStableBackup:" : rollback ? "RestoreRollbackBackup:" : "RestoreBackup:") + id); if (RestoreFails != null) throw RestoreFails; return new RestoreResult { BackupId = id, Message = "Your saves were restored from " + id + "." }; }
     public BackupResult BackupedUp = new BackupResult { BackupId = "20261217T120000000Z-0.1.0", BackupDirectory = @"C:\SoloStone\backups\20261217T120000000Z-0.1.0", Message = "Your saves were backed up to C:\\SoloStone\\backups\\20261217T120000000Z-0.1.0." };
     public Exception BackupFails;
     public BackupResult BackupSaves() { Calls.Add("BackupSaves"); if (BackupFails != null) throw BackupFails; Report.Backups = new[] { BackupedUp.BackupId }; return BackupedUp; }
@@ -843,6 +850,50 @@ static partial class Program
         runner.SetUpdates(false); Check(ops.Calls.Contains("SaveUpdatesSetting:False") && !m.UpdatesOn && m.Update == UpdateUi.Off, "the switch saves and shows off");
         // The state is readable as JSON for the live driver.
         var json = m.Snapshot().ToJson(); Check(json.Contains("\"window\":\"launcher\"") && json.Contains("\"canPlay\""), "launcher state reads as JSON");
+        // Local .ssupdate install flow, including Warning confirmation staying local instead of hitting GitHub.
+        ops = new FakeLauncherOps(); ops.Report.UpdatesConfigured = true; m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        Check(m.CanInstallFromFile, "Install update from file enabled when configured and idle");
+        string pkgHash = new string('A', 64);
+        ops.Applied = new UpdateResult { Outcome = UpdateOutcome.NeedsConfirmation, Version = "0.9.0-playtest.2", PackageSha256 = pkgHash, Message = "Untested client." };
+        runner.InstallFromFile(@"C:\dl\playtest.ssupdate", CancellationToken.None);
+        Check(m.CanConfirmUpdate && m.PendingLocalFile == @"C:\dl\playtest.ssupdate" && m.PendingLocalVersion == "0.9.0-playtest.2" && m.PendingLocalSha256 == pkgHash && ops.Calls.Contains(@"ApplyLocalFile:C:\dl\playtest.ssupdate"), "local warning holds file path, version, and hash for confirmation");
+        ops.Applied = new UpdateResult { Outcome = UpdateOutcome.Swapped, Version = "0.9.0-playtest.2", Message = "Installed." };
+        Check(runner.ConfirmUpdate(CancellationToken.None) && ops.AppliedAccepting == true && ops.AppliedExpectedVersion == "0.9.0-playtest.2" && ops.AppliedExpectedSha256 == pkgHash && !ops.Calls.Contains("Apply"), "ConfirmUpdate retries local file with bound version/hash without calling GitHub");
+        // Cancelling local client-upgrade panel dismisses the local offer so Update now cannot fire online.
+        ops = new FakeLauncherOps(); ops.Report.UpdatesConfigured = true; m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        ops.Applied = new UpdateResult { Outcome = UpdateOutcome.NeedsClientUpgrade, Version = "0.9.0-playtest.2", PackageSha256 = pkgHash, Message = "Needs new client." };
+        runner.InstallFromFile(@"C:\dl\playtest.ssupdate", CancellationToken.None);
+        m.CloseUpgrade();
+        Check(!m.CanOffer && m.PendingLocalFile == null && m.Update == UpdateUi.Declined, "CloseUpgrade after local NeedsClientUpgrade dismisses offer");
+        // Return to stable button state & flow.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.1"; ops.Report.PreviousVersion = "0.8.1"; ops.Report.StableReturnVersion = "0.8.1";
+        m = Started(ops);
+        Check(!m.ShowSeparateReturnToStable && m.RollbackTargetsStable && m.RollbackButtonText == "Return to 0.8.1", "on playtest.1 rollback button targets ReturnToStable");
+        ops.Report.ReleaseVersion = "0.9.0-playtest.3"; ops.Report.PreviousVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        Check(m.ShowSeparateReturnToStable && !m.RollbackTargetsStable && m.CanReturnToStable && m.RollbackButtonText == Texts.RollBack, "on playtest.3 separate Return to 0.8.1 button appears");
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
+        runner.ReturnToStable();
+        Check(m.OffersBackup && m.PendingReturnToStable && m.BackupId == "b-v29", "ReturnToStable schema bump offers pre-playtest backup");
+        runner.RestoreBackup(m.BackupId, rollback: false, returnStable: true);
+        Check(ops.Calls.Contains("RestoreStableBackup:b-v29"), "PendingReturnToStable restore uses RestoreStableBackup");
+        // Options.Parse checks for new commands.
+        string optRoot = Path.Combine(Path.GetTempPath(), "ss-opt-test");
+        var oPre = Options.Parse(new[] { "preflight", "--quiet", "--root", optRoot, "--app", Path.Combine(optRoot, "app"), "--allow-upgrade", "--version", "0.9.0-playtest.1" });
+        Check(oPre.AllowUpgrade && oPre.Version == "0.9.0-playtest.1", "preflight parses --allow-upgrade and --version");
+        var oStaged = Options.Parse(new[] { "install-staged", "--root", optRoot, "--no-launch" });
+        Check(oStaged.Command == "install-staged" && oStaged.NoLaunch, "install-staged parses --no-launch");
+        Refuses(() => Options.Parse(new[] { "install-staged", "--root", optRoot, "--from", optRoot }), "install-staged refuses --from");
+        var oRetRestore = Options.Parse(new[] { "restore-backup", "--root", optRoot, "--id", "b-1", "--return-stable" });
+        Check(oRetRestore.ReturnStableBackup && oRetRestore.BackupId == "b-1", "restore-backup parses --return-stable");
+        string optPkg = Path.Combine(Path.GetTempPath(), "p.ssupdate");
+        var oFile = Options.Parse(new[] { "update-file", "--root", optRoot, "--file", optPkg });
+        Check(oFile.Command == "update-file" && oFile.FilePath == optPkg, "update-file parses --file");
+        Check(Options.Parse(new[] { "return-to-stable", "--root", optRoot }).Command == "return-to-stable", "return-to-stable parses");
+        var oHelperArgs = Options.HelperArguments("finish-return-stable", optRoot, "0.8.1", 42);
+        Check(oHelperArgs.Contains("finish-return-stable") && oHelperArgs.Contains("--version 0.8.1") && oHelperArgs.Contains("--wait-pid 42"), "finish-return-stable helper arguments formatted");
+        var oHelper = Options.Parse(new[] { "finish-return-stable", "--version", "0.8.1", "--root", optRoot, "--wait-pid", "42" });
+        Check(oHelper.Command == "finish-return-stable" && oHelper.Version == "0.8.1" && oHelper.WaitPid == 42, "finish-return-stable helper parses");
     }
     static void GuiWording() {
         // Plain words for the player: no build-process vocabulary in anything the windows say.
@@ -902,5 +953,6 @@ static partial class Program
         string iss = Source("SoloStone.iss");
         Check(new FirewallCancelledException(true).Message == FirewallCancelledException.RemovingText && Source("Program.cs").Contains("e is FirewallCancelledException?6:")
             && iss.Contains("(Code = 6)") && iss.Contains("Permission wasn''t given.") && iss.Contains("may already have been removed") && !iss.Contains("were already removed") && !iss.Contains("unused sibling"), "a refused uninstall prompt keeps its facts straight");
+        Check(iss.Contains("Uninstallable=not IsUpgradeMode") && iss.Contains("DestDir: \"{code:GetInstallDir}\"") && iss.Contains("Code = 10") && iss.Contains("install-staged"), "Inno setup supports in-place upgrade mode");
     }
 }

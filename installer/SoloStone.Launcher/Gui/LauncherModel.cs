@@ -17,10 +17,12 @@ namespace SoloStone
         StatusReport Status();                                           // reads only, no network
         UpdateStatus Check(CancellationToken cancel);                    // the only network use
         UpdateResult Apply(bool acceptWarning, CancellationToken cancel, string offeredVersion, Action committing, string source = null);
+        UpdateResult ApplyLocalFile(string path, bool acceptWarning, CancellationToken cancel, Action committing, string source = null, string expectedVersion = null, string expectedPackageSha256 = null);
         void Restart();                                                  // start Root\app\SoloStone.exe again and exit this process
         int Launch(bool acceptWarning, Action<string> progress);         // no network from here on
         RollbackResult Rollback();
-        RestoreResult RestoreBackup(string id, bool rollback);
+        RollbackResult ReturnToStable();
+        RestoreResult RestoreBackup(string id, bool rollback, bool returnStable = false);
         BackupResult BackupSaves();                                             // an on-demand copy of the saves, read only
         BackupResult BackupSavesToFile(string path);                            // the portable .zip copy the player picks a place for
         RestoreResult RestoreSavesFromFile(string path);                        // restore from a portable .zip or a profile .xml
@@ -46,7 +48,11 @@ namespace SoloStone
         public bool WarningConfirmed { get; private set; }
         public string OfferedVersion { get; private set; }
         public UpdateResult PendingUpdate { get; private set; }
+        public string PendingLocalFile { get; private set; }
+        public string PendingLocalVersion { get; private set; }
+        public string PendingLocalSha256 { get; private set; }
         public SaveBackupInfo RollbackBackup { get; private set; }
+        public bool PendingReturnToStable { get; private set; }
         public bool OffersBackup => RollbackBackup != null;
         public string BackupId => RollbackBackup?.Id;
         public string RollbackRestoreWarning { get; private set; }
@@ -79,7 +85,13 @@ namespace SoloStone
         public bool CanOffer => Idle && Update == UpdateUi.Offered;
         public bool CanSkipVersion => CanOffer && !string.IsNullOrEmpty(OfferedVersion);
         public bool CanConfirmUpdate => Idle && Update == UpdateUi.NeedsConfirmation && PendingUpdate != null;
+        public string StableReturnVersion => Installed && !string.IsNullOrEmpty(Report.StableReturnVersion) ? Report.StableReturnVersion : null;
         public bool CanRollback => Idle && Installed && (!string.IsNullOrEmpty(Report.PreviousVersion) || Report.ClientBackupRestorable);
+        public bool CanReturnToStable => Idle && Installed && !string.IsNullOrEmpty(StableReturnVersion) && !UpdateBusy && !UpgradeOpen;
+        public bool ShowSeparateReturnToStable => !string.IsNullOrEmpty(StableReturnVersion) && StableReturnVersion != Report?.PreviousVersion;
+        public bool RollbackTargetsStable => !string.IsNullOrEmpty(StableReturnVersion) && StableReturnVersion == Report?.PreviousVersion;
+        public string RollbackButtonText => RollbackTargetsStable ? Texts.ReturnToStableText(StableReturnVersion) : Texts.RollBack;
+        public bool CanInstallFromFile => Idle && Installed && Report.UpdatesConfigured && !UpdateBusy && !UpgradeOpen;
         public bool CanRestoreBackup => Idle && OffersBackup;
         public bool CanBackupSaves => Idle && Installed;
         public bool HasSaveBackups => Installed && Report.Backups?.Length > 0;
@@ -162,34 +174,41 @@ namespace SoloStone
             Update = UpdateUi.Declined; OfferedVersion = null;
             UpdateText = "SoloStone " + version + " is available, but you skipped it.";
         }
-        public void UpdateLater() { Update = UpdateUi.Declined; OfferedVersion = null; UpdateText = "No update this time. SoloStone will ask again next time."; }
-        public void VersionSkipped(string version) { Notice = ""; NoticeIsProblem = false; Update = UpdateUi.Declined; OfferedVersion = null; UpdateText = "Skipped SoloStone " + version + ". SoloStone will ask again when a newer version is out."; }
+        void ClearLocalOffer() { PendingLocalFile = null; PendingLocalVersion = null; PendingLocalSha256 = null; }
+        public void UpdateLater() { Update = UpdateUi.Declined; OfferedVersion = null; ClearLocalOffer(); UpdateText = "No update this time. SoloStone will ask again next time."; }
+        public void VersionSkipped(string version) { Notice = ""; NoticeIsProblem = false; Update = UpdateUi.Declined; OfferedVersion = null; ClearLocalOffer(); UpdateText = "Skipped SoloStone " + version + ". SoloStone will ask again when a newer version is out."; }
         public void UpdateApplying() { Notice = ""; NoticeIsProblem = false; Update = UpdateUi.Applying; UpdateText = "Downloading and checking the update…"; }
         public void UpdateCommitting() { Update = UpdateUi.Committing; UpdateText = "Installing the update…"; }
-        public void UpdateApplied(UpdateResult result) {
+        public void UpdateApplied(UpdateResult result, string localFile = null) {
             UpdateText = result.Message ?? "";
             switch (result.Outcome) {
-                case UpdateOutcome.Swapped: Update = UpdateUi.Swapped; UpdateText = result.Message; break;
-                case UpdateOutcome.NeedsConfirmation: Update = UpdateUi.NeedsConfirmation; PendingUpdate = result; break;
+                case UpdateOutcome.Swapped: Update = UpdateUi.Swapped; ClearLocalOffer(); UpdateText = result.Message; break;
+                case UpdateOutcome.NeedsConfirmation:
+                    Update = UpdateUi.NeedsConfirmation; PendingUpdate = result;
+                    if (localFile != null) { PendingLocalFile = localFile; PendingLocalVersion = result.Version; PendingLocalSha256 = result.PackageSha256; }
+                    else ClearLocalOffer();
+                    break;
                 case UpdateOutcome.NeedsClientUpgrade:
                     Update = UpdateUi.Offered; OfferedVersion = result.Version;
+                    if (localFile != null) { PendingLocalFile = localFile; PendingLocalVersion = result.Version; PendingLocalSha256 = result.PackageSha256; }
+                    else ClearLocalOffer();
                     OpenUpgradePanel();
                     CoupledRelease = result.Version;
                     break;
-                case UpdateOutcome.Held: Update = UpdateUi.Held; break;
-                case UpdateOutcome.NewerOffered: Update = UpdateUi.Offered; OfferedVersion = result.Version; break;
-                case UpdateOutcome.Nothing: Update = UpdateUi.UpToDate; break;
-                default: Update = UpdateUi.Failed; break;
+                case UpdateOutcome.Held: Update = UpdateUi.Held; ClearLocalOffer(); break;
+                case UpdateOutcome.NewerOffered: Update = UpdateUi.Offered; OfferedVersion = result.Version; ClearLocalOffer(); break;
+                case UpdateOutcome.Nothing: Update = UpdateUi.UpToDate; ClearLocalOffer(); break;
+                default: Update = UpdateUi.Failed; ClearLocalOffer(); break;
             }
         }
-        public void UpdateSkipped() { Update = UpdateUi.Skipped; UpdateText = "Update skipped. You can play now. SoloStone will look again next time."; }
-        public void UpdateFailed(string message) { Update = UpdateUi.Failed; UpdateText = "The update did not install, so the current version stays. " + message; }
+        public void UpdateSkipped() { Update = UpdateUi.Skipped; ClearLocalOffer(); UpdateText = "Update skipped. You can play now. SoloStone will look again next time."; }
+        public void UpdateFailed(string message) { Update = UpdateUi.Failed; ClearLocalOffer(); UpdateText = "The update did not install, so the current version stays. " + message; }
         public void Ready() { Phase = LauncherPhase.Ready; }
         internal void RefreshSaveBackups(SaveBackupInfo[] backups) { Report.Backups = backups.Select(backup => backup.Id).ToArray(); }
         public void Restarting() { Phase = LauncherPhase.Restarting; }
         public void ConfirmWarning(bool on) { WarningConfirmed = on && ShowWarning; }
         public void SwitchChanged(bool on) { if (Report != null) Report.CheckForUpdates = on; if (!on) { Update = UpdateUi.Off; UpdateText = "Update checks are off."; } }
-        public void ClearUpdateOffer() { PendingUpdate = null; }
+        public void ClearUpdateOffer() { PendingUpdate = null; ClearLocalOffer(); }
 
         void Say(string text, bool problem) { Notice = text ?? ""; NoticeIsProblem = problem; }
         public void Busy(string text) { Phase = LauncherPhase.Working; Say(text, false); }
@@ -209,11 +228,11 @@ namespace SoloStone
             ClearRollbackBackup();
             switch (result.Outcome) {
                 case RollbackOutcome.Done: Say(result.Message, false); Phase = LauncherPhase.Restarting; break;
-                case RollbackOutcome.SaveSchemaTooNew: Say(result.Message, true); RollbackBackup = result.Backup; RollbackRestoreWarning = result.Message; Settle(); break;
+                case RollbackOutcome.SaveSchemaTooNew: Say(result.Message, true); RollbackBackup = result.Backup; RollbackRestoreWarning = result.Message; PendingReturnToStable = result.IsStableReturn; Settle(); break;
                 default: Say(result.Message, true); Settle(); break;
             }
         }
-        void ClearRollbackBackup() { RollbackBackup = null; RollbackRestoreWarning = null; }
+        void ClearRollbackBackup() { RollbackBackup = null; RollbackRestoreWarning = null; PendingReturnToStable = false; }
         public void Restored(RestoreResult result) { Say(result.Message, false); ClearRollbackBackup(); Settle(); }
         internal void RestoreRecoveryFailed(string problem) { RestoreRecoveryProblem = problem; Say(problem, true); }
         public void SavesBackedUp(BackupResult result) { Say(result.Message, false); Settle(); }
@@ -235,7 +254,15 @@ namespace SoloStone
             if (string.IsNullOrWhiteSpace(UpgradeSource)) UpgradeSource = Report?.ClientSourcePath ?? "";
             UpgradePlan = null; UpgradeWarningConfirmed = false;
         }
-        public void CloseUpgrade() { UpgradeOpen = false; CoupledRelease = null; UpgradeChecking = false; UpgradePlan = null; UpgradeWarningConfirmed = false; }
+        public void CloseUpgrade() {
+            if (!string.IsNullOrEmpty(PendingLocalFile)) {
+                ClearLocalOffer();
+                Update = UpdateUi.Declined;
+                OfferedVersion = null;
+                UpdateText = "No update this time. Choose the update file again when you are ready.";
+            }
+            UpgradeOpen = false; CoupledRelease = null; UpgradeChecking = false; UpgradePlan = null; UpgradeWarningConfirmed = false;
+        }
         public void EditUpgradeSource(string source) { UpgradeSource = source ?? ""; UpgradePlan = null; UpgradeWarningConfirmed = false; }
         public void BeginUpgradeCheck(string source) { EditUpgradeSource(source); UpgradeChecking = true; }
         public void FinishUpgradeCheck(ClientUpgradePlan plan) { UpgradeChecking = false; UpgradePlan = plan; if (plan != null && !string.IsNullOrEmpty(plan.Source)) UpgradeSource = plan.Source; }
@@ -255,9 +282,9 @@ namespace SoloStone
         public LauncherSnapshot Snapshot() => new LauncherSnapshot {
             Window = "launcher", Phase = Phase.ToString(), Update = Update.ToString(), UpdateText = UpdateText, Installed = Installed, Verdict = Report?.Verdict?.KindName,
             TestedVersion = Report?.Verdict?.TestedVersion ?? Report?.TestedVersion, ClientVersion = Report?.Verdict?.FoundVersion ?? Report?.ClientVersion, ReleaseVersion = Report?.ReleaseVersion,
-            PreviousVersion = Report?.PreviousVersion, HeldVersion = Report?.HeldVersion, HeldReason = Report?.HeldReason, UpdatesConfigured = Report?.UpdatesConfigured ?? false, CheckForUpdates = Report?.CheckForUpdates ?? false,
-            Notice = Notice, NoticeIsProblem = NoticeIsProblem, WarningConfirmed = WarningConfirmed, CanPlay = CanPlay, CanSkip = CanSkip, CanConfirmUpdate = CanConfirmUpdate, CanUpdateNow = CanOffer, CanLater = CanOffer, CanSkipVersion = CanSkipVersion, OfferedVersion = OfferedVersion,
-            CanRollback = CanRollback, CanRestoreBackup = CanRestoreBackup, CanBackupSaves = CanBackupSaves, CanRestoreSaves = CanRestoreSaves, CanDeploySteamDeck = CanDeploySteamDeck, CanSwitch = CanSwitch, CanUninstall = CanUninstall, CanFixFirewall = CanFixFirewall, AppContainer = AppContainer, CanChangeProtection = CanChangeProtection,
+            PreviousVersion = Report?.PreviousVersion, StableReturnVersion = StableReturnVersion, HeldVersion = Report?.HeldVersion, HeldReason = Report?.HeldReason, UpdatesConfigured = Report?.UpdatesConfigured ?? false, CheckForUpdates = Report?.CheckForUpdates ?? false,
+            Notice = Notice, NoticeIsProblem = NoticeIsProblem, WarningConfirmed = WarningConfirmed, CanPlay = CanPlay, CanSkip = CanSkip, CanConfirmUpdate = CanConfirmUpdate, CanInstallFromFile = CanInstallFromFile, CanUpdateNow = CanOffer, CanLater = CanOffer, CanSkipVersion = CanSkipVersion, OfferedVersion = OfferedVersion,
+            CanRollback = CanRollback, CanReturnToStable = CanReturnToStable, CanRestoreBackup = CanRestoreBackup, CanBackupSaves = CanBackupSaves, CanRestoreSaves = CanRestoreSaves, CanDeploySteamDeck = CanDeploySteamDeck, CanSwitch = CanSwitch, CanUninstall = CanUninstall, CanFixFirewall = CanFixFirewall, AppContainer = AppContainer, CanChangeProtection = CanChangeProtection,
             CanUpgradeClient = CanUpgradeClient, CanDeleteClientBackup = CanDeleteClientBackup, ClientBackupVersion = ClientBackupVersion, ClientBackupBytes = ClientBackupBytes,
             UpgradeOpen = UpgradeOpen, UpgradeSpace = UpgradePlan?.Space.ToString(), CanRunClientUpgrade = CanRunClientUpgrade,
             Backups = Report?.Backups ?? new string[0], JournalPhase = Report?.JournalPhase };
@@ -275,6 +302,7 @@ namespace SoloStone
         [DataMember(Name = "clientVersion")] public string ClientVersion;
         [DataMember(Name = "releaseVersion")] public string ReleaseVersion;
         [DataMember(Name = "previousVersion")] public string PreviousVersion;
+        [DataMember(Name = "stableReturnVersion")] public string StableReturnVersion;
         [DataMember(Name = "heldVersion")] public string HeldVersion;
         [DataMember(Name = "heldReason")] public string HeldReason;
         [DataMember(Name = "updatesConfigured")] public bool UpdatesConfigured;
@@ -285,11 +313,13 @@ namespace SoloStone
         [DataMember(Name = "canPlay")] public bool CanPlay;
         [DataMember(Name = "canSkip")] public bool CanSkip;
         [DataMember(Name = "canConfirmUpdate")] public bool CanConfirmUpdate;
+        [DataMember(Name = "canInstallFromFile")] public bool CanInstallFromFile;
         [DataMember(Name = "canUpdateNow")] public bool CanUpdateNow;
         [DataMember(Name = "canLater")] public bool CanLater;
         [DataMember(Name = "canSkipVersion")] public bool CanSkipVersion;
         [DataMember(Name = "offeredVersion")] public string OfferedVersion;
         [DataMember(Name = "canRollback")] public bool CanRollback;
+        [DataMember(Name = "canReturnToStable")] public bool CanReturnToStable;
         [DataMember(Name = "canRestoreBackup")] public bool CanRestoreBackup;
         [DataMember(Name = "canBackupSaves")] public bool CanBackupSaves;
         [DataMember(Name = "canRestoreSaves")] public bool CanRestoreSaves;
@@ -380,9 +410,33 @@ namespace SoloStone
             }
         }
         // After the player confirmed a Warning verdict on the new release.
-        public bool ConfirmUpdate(CancellationToken skip, Action committing = null) => ApplyChosen(true, skip, model.PendingUpdate?.Version, committing);
+        public bool ConfirmUpdate(CancellationToken skip, Action committing = null)
+            => !string.IsNullOrEmpty(model.PendingLocalFile)
+                ? ApplyLocal(model.PendingLocalFile, true, skip, committing, model.PendingLocalVersion, model.PendingLocalSha256)
+                : ApplyChosen(true, skip, model.PendingUpdate?.Version, committing);
         // After the player chose Update now. The warning path, if any, asks again on its own.
         public bool UpdateNow(CancellationToken skip, Action committing = null) => ApplyChosen(false, skip, model.OfferedVersion, committing);
+        public bool InstallFromFile(string path, CancellationToken skip, Action committing = null) => ApplyLocal(path, false, skip, committing, null, null);
+        bool ApplyLocal(string path, bool acceptWarning, CancellationToken skip, Action committing, string expectedVersion, string expectedSha256) {
+            bool restart = false;
+            using (ops.Lease()) {
+                post(model.UpdateApplying);
+                try {
+                    string problem = RecoverSaves();
+                    if (problem != null) post(() => { model.UpdateFailed(problem); model.RestoreRecoveryFailed(problem); });
+                    else {
+                        var result = ops.ApplyLocalFile(path, acceptWarning, skip, committing, expectedVersion: expectedVersion, expectedPackageSha256: expectedSha256);
+                        post(() => model.UpdateApplied(result, path));
+                        restart = result.Outcome == UpdateOutcome.Swapped;
+                    }
+                }
+                catch (OperationCanceledException) { post(model.UpdateSkipped); }
+                catch (Exception e) when (Messages.Expected(e)) { string message = Messages.Friendly(e); post(() => model.UpdateFailed(message)); }
+                if (!restart) { try { var report = ReadStatus(); post(() => model.ApplyReport(report)); } catch (Exception e) when (Messages.Expected(e)) { } post(model.Ready); }
+            }
+            if (restart) Restart();
+            return restart;
+        }
         bool ApplyChosen(bool acceptWarning, CancellationToken skip, string offered, Action committing) {
             bool restart = false;
             using (ops.Lease()) {
@@ -451,7 +505,9 @@ namespace SoloStone
                 return 1;
             }
         }
-        public void RollBack() {
+        public void RollBack() => RunRollbackOrReturn(ops.Rollback);
+        public void ReturnToStable() => RunRollbackOrReturn(ops.ReturnToStable);
+        void RunRollbackOrReturn(Func<RollbackResult> action) {
             bool restart = false;
             try {
                 using (ops.Lease()) {
@@ -463,7 +519,7 @@ namespace SoloStone
                         post(() => { if (report != null) model.ApplyReport(report); model.Failure(problem); model.RestoreRecoveryFailed(problem); });
                         return;
                     }
-                    var result = ops.Rollback();
+                    var result = action();
                     post(() => model.RolledBack(result));
                     restart = result.Outcome == RollbackOutcome.Done;
                     if (!restart) { var report = ReadStatus(); post(() => model.ApplyReport(report)); }
@@ -472,8 +528,8 @@ namespace SoloStone
             catch (Exception e) when (Messages.Expected(e)) { string message = Messages.Friendly(e); post(() => model.Failure(message)); }
             if (restart) Restart();
         }
-        public void RestoreBackup(string id, bool rollback = false)
-            => RunSaveOperation(() => ops.RestoreBackup(id, rollback), model.Restored);
+        public void RestoreBackup(string id, bool rollback = false, bool returnStable = false)
+            => RunSaveOperation(() => ops.RestoreBackup(id, rollback, returnStable), model.Restored);
         public void BackupSaves() => RunSaveOperation(ops.BackupSaves, model.SavesBackedUp);
         public void BackupSavesToFile(string path) => RunSaveOperation(() => ops.BackupSavesToFile(path), model.SavesBackedUp);
         public void RestoreSavesFromFile(string path) => RunSaveOperation(() => ops.RestoreSavesFromFile(path), model.Restored);
@@ -560,7 +616,10 @@ namespace SoloStone
                     // A pending restore must finish before client and release files move together.
                     string problem = RecoverSaves();
                     if (problem != null) { post(() => { model.Failure(problem); model.RestoreRecoveryFailed(problem); }); return; }
-                    result = ops.Apply(acceptWarning, cancel, release, null, source);
+                    string localFile = model.PendingLocalFile;
+                    result = !string.IsNullOrEmpty(localFile)
+                        ? ops.ApplyLocalFile(localFile, acceptWarning, cancel, null, source, model.PendingLocalVersion, model.PendingLocalSha256)
+                        : ops.Apply(acceptWarning, cancel, release, null, source);
                 }
                 if (result.Outcome == UpdateOutcome.Swapped) Restart();
                 else if (result.Outcome == UpdateOutcome.NewerOffered)

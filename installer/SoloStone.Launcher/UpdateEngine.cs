@@ -360,8 +360,10 @@ namespace SoloStone
             }
         }
         public string Create(string saveRoot,string clientConfig,string fromVersion)
-            => Create(saveRoot,clientConfig,fromVersion,requireProfile:false);
-        internal string Create(string saveRoot,string clientConfig,string fromVersion,bool requireProfile) {
+            => Create(saveRoot,clientConfig,fromVersion,requireProfile:false,pinned:null,suspendPrune:false);
+        internal string Create(string saveRoot,string clientConfig,string fromVersion,bool requireProfile)
+            => Create(saveRoot,clientConfig,fromVersion,requireProfile,pinned:null,suspendPrune:false);
+        internal string Create(string saveRoot,string clientConfig,string fromVersion,bool requireProfile,ISet<string> pinned,bool suspendPrune=false) {
             var scan=Saves.Scan(saveRoot);
             DateTime now=DateTime.UtcNow; string id;
             while(true) {
@@ -381,7 +383,7 @@ namespace SoloStone
             if(manifest.Files.Count!=0) Hashes.Verify(partial,manifest.Files);
             Atomic.Save(Path.Combine(partial,"backup.json"),manifest);
             Directory.Move(partial,final);
-            Prune();
+            Prune(pinned,suspendPrune);
             return id;
         }
         IEnumerable<string> Ids() => Directory.Exists(folder)
@@ -400,9 +402,23 @@ namespace SoloStone
                 yield return manifest;
             }
         }
-        void Prune() {
+        void Prune(ISet<string> pinned=null,bool suspendPrune=false) {
             foreach(string partial in Directory.GetDirectories(folder,".partial-*")) FsOps.DeleteTree(partial);
-            foreach(var old in List().Skip(Keep)) FsOps.DeleteTree(PathOf(old.Id));
+            if(suspendPrune) return;
+            var all=List();
+            var keepIds=new HashSet<string>(all.Take(Keep).Select(b=>b.Id),StringComparer.Ordinal);
+            if(pinned!=null) foreach(string id in pinned) if(!string.IsNullOrEmpty(id)) keepIds.Add(id);
+            int newestSchema=all.FirstOrDefault(b=>b.SaveSchema>0)?.SaveSchema??0;
+            var keptSchemas=new HashSet<int>();
+            foreach(var b in all) {
+                if(b.SaveSchema<=0 || b.SaveSchema>=newestSchema || b.Files==null || !b.HasSavePayload || keptSchemas.Contains(b.SaveSchema)) continue;
+                try {
+                    var verified=Verified(b.Id);
+                    if(verified.SaveSchema==b.SaveSchema && verified.HasSavePayload && keptSchemas.Add(b.SaveSchema))
+                        keepIds.Add(b.Id);
+                } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { }
+            }
+            foreach(var old in all) if(!keepIds.Contains(old.Id)) FsOps.DeleteTree(PathOf(old.Id));
         }
         // Would restoring this backup lose nothing? Same relative paths, sizes and hashes for every save. A file that can't be read counts as changed.
         public bool SavesUnchanged(BackupManifest manifest,string saveRoot) {
@@ -441,6 +457,7 @@ namespace SoloStone
         // These start another launcher and return. The caller's process then exits, and the other one waits for that before it touches anything.
         void HandOffSwap(string stagedApp,string version,string source=null,bool acceptWarning=false);
         void HandOffUndo(string helperFolder);
+        void HandOffReturnToStable(string helperFolder,string version);
     }
     [DataContract] public sealed class HeldUpdate
     {
@@ -495,7 +512,7 @@ namespace SoloStone
     public enum UpdateOutcome { Nothing, Swapped, Held, NeedsConfirmation, Refused, Failed, NewerOffered, NeedsClientUpgrade }
     public sealed class UpdateResult
     {
-        public UpdateOutcome Outcome; public string Version, Message; public Verdict Verdict;
+        public UpdateOutcome Outcome; public string Version, Message, PackageSha256; public Verdict Verdict;
     }
     public enum ResumeOutcome { Nothing, HealthPending, Undone, HandedOff }
     // Failed: restore and hold for good. RetryLater: restore, hold a day, and for good the second time. NoEvidence: nothing changes and the check stays pending.
@@ -526,9 +543,114 @@ namespace SoloStone
     public sealed class UpdateRestoredException : InvalidOperationException { public UpdateRestoredException(string message) : base(message) { } }
     public sealed class HealthResult { public bool Restored; public string Message; }
     public enum RollbackOutcome { Done, NoPrevious, NotIdle, SaveSchemaTooNew }
+    [DataContract] public sealed class StableBaseline
+    {
+        [DataMember(Name="schema")] public int Schema;
+        [DataMember(Name="version")] public string Version;
+        [DataMember(Name="saveSchema")] public int SaveSchema;
+        [DataMember(Name="clientVersion")] public string ClientVersion;
+        [DataMember(Name="clientFiles")] public Dictionary<string,string> ClientFiles;
+        [DataMember(Name="backupId", EmitDefaultValue=false)] public string BackupId;
+        [DataMember(Name="files")] public Dictionary<string,string> Files;
+    }
+    public static class LocalUpdatePackage
+    {
+        const int MaxPackageEntries=8;
+        const int MaxCentralDirBytes=64*1024;
+        const long MaxOuterBytes=ReleaseManifest.MaxAssetBytes+LocalUpdateManifest.MaxBytes+Minisign.MaxSignatureFile+MaxCentralDirBytes;
+        static void CheckZipMetadataBounds(FileStream stream) {
+            long length=stream.Length;
+            if(length<=0 || length>MaxOuterBytes) throw new InvalidOperationException("The update file has an invalid size.");
+            int tailLen=(int)Math.Min(length,65557);
+            byte[] tail=new byte[tailLen];
+            stream.Seek(length-tailLen,SeekOrigin.Begin);
+            int got=0;
+            while(got<tailLen) {
+                int r=stream.Read(tail,got,tailLen-got);
+                if(r<=0) break;
+                got+=r;
+            }
+            int eocd=-1;
+            for(int i=got-22;i>=0;i--) {
+                if(tail[i]==0x50 && tail[i+1]==0x4B && tail[i+2]==0x05 && tail[i+3]==0x06) {
+                    int commentLen=BitConverter.ToUInt16(tail,i+20);
+                    if(i+22+commentLen==got) { eocd=i; break; }
+                }
+            }
+            if(eocd<0) throw new InvalidOperationException("This file is not a valid update package.");
+            ushort totalEntries=BitConverter.ToUInt16(tail,eocd+10);
+            uint cdSize=BitConverter.ToUInt32(tail,eocd+12);
+            if(totalEntries==0xFFFF || totalEntries>MaxPackageEntries || cdSize==0xFFFFFFFF || cdSize>MaxCentralDirBytes)
+                throw new InvalidOperationException("The update file contains too many items.");
+            stream.Seek(0,SeekOrigin.Begin);
+        }
+        static byte[] ReadCapped(ZipArchiveEntry entry,int cap,string label) {
+            if(entry.Length>cap) throw new InvalidOperationException(label+" is larger than expected.");
+            using(var input=entry.Open())
+            using(var output=new MemoryStream()) {
+                var buffer=new byte[8192]; int read; long total=0;
+                while((read=input.Read(buffer,0,buffer.Length))>0) {
+                    total+=read; if(total>cap) throw new InvalidOperationException(label+" is larger than expected.");
+                    output.Write(buffer,0,read);
+                }
+                return output.ToArray();
+            }
+        }
+        public static LatestRelease ExtractAndVerify(string packagePath,ManifestStore store,string destinationZip,CancellationToken cancel=default(CancellationToken)) {
+            if(string.IsNullOrWhiteSpace(packagePath)) throw new InvalidOperationException("Choose an update file first.");
+            Safety.NoLinks(packagePath); Safety.NoLinks(destinationZip);
+            if(!File.Exists(packagePath)) throw new InvalidOperationException("That update file could not be found.");
+            string part=destinationZip+".part"; Safety.NoLinks(part);
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationZip));
+            if(File.Exists(part)) File.Delete(part);
+            try {
+                using(var stream=new FileStream(packagePath,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                    CheckZipMetadataBounds(stream);
+                    using(var archive=new ZipArchive(stream,ZipArchiveMode.Read)) {
+                        if(archive.Entries.Count>MaxPackageEntries) throw new InvalidOperationException("The update file contains too many items.");
+                        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var entries=new Dictionary<string,ZipArchiveEntry>(StringComparer.Ordinal);
+                        foreach(var entry in archive.Entries) {
+                            cancel.ThrowIfCancellationRequested();
+                            string name=entry.FullName;
+                            int unixMode=(entry.ExternalAttributes>>16)&0xF000;
+                            if(unixMode==0xA000 || (entry.ExternalAttributes&0x400)!=0) throw new InvalidOperationException("The update file contains a link, which SoloStone refuses.");
+                            if(string.IsNullOrEmpty(name) || name.Contains("/") || name.Contains("\\") || name.Contains(":") || name.Contains(".."))
+                                throw new InvalidOperationException("The update file contains an unsafe item name.");
+                            if(!seen.Add(name)) throw new InvalidOperationException("The update file lists an item twice.");
+                            entries[name]=entry;
+                        }
+                        ZipArchiveEntry manifestEntry, sigEntry;
+                        if(!entries.TryGetValue(LocalUpdateManifest.FileName,out manifestEntry) || !entries.TryGetValue(LocalUpdateManifest.FileName+".minisig",out sigEntry))
+                            throw new InvalidOperationException("This file is not a signed SoloStone update package.");
+                        byte[] packageBytes=ReadCapped(manifestEntry,LocalUpdateManifest.MaxBytes,"Update package manifest");
+                        byte[] sigBytes=ReadCapped(sigEntry,Minisign.MaxSignatureFile,"Update package signature");
+                        var manifest=store.VerifyLocalPackage(packageBytes,sigBytes);
+                        ZipArchiveEntry assetEntry;
+                        if(!entries.TryGetValue(manifest.Asset.Name,out assetEntry))
+                            throw new InvalidOperationException("The update package is missing its release archive.");
+                        using(var input=assetEntry.Open())
+                        using(var output=new FileStream(part,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                            var buffer=new byte[256*1024]; long total=0; int read;
+                            while((read=input.Read(buffer,0,buffer.Length))>0) {
+                                cancel.ThrowIfCancellationRequested();
+                                total+=read; if(total>manifest.Asset.Size) throw new InvalidOperationException("The update package archive is larger than expected.");
+                                output.Write(buffer,0,read);
+                            }
+                        }
+                        if(new FileInfo(part).Length!=manifest.Asset.Size || !Safety.Same(Hashes.FileHash(part),manifest.Asset.Sha256))
+                            throw new InvalidOperationException("The update package failed its size or hash check.");
+                        if(File.Exists(destinationZip)) File.Delete(destinationZip);
+                        File.Move(part,destinationZip);
+                        return manifest.ToLatestRelease();
+                    }
+                }
+            } catch { if(File.Exists(part)) File.Delete(part); throw; }
+        }
+    }
     public sealed class RollbackResult
     {
-        public RollbackOutcome Outcome; public string Message, Version; public SaveBackupInfo Backup;
+        public RollbackOutcome Outcome; public string Message, Version; public SaveBackupInfo Backup; public bool IsStableReturn;
         public bool OffersBackup => Backup!=null;
         public string BackupId => Backup?.Id;
     }
@@ -649,9 +771,29 @@ namespace SoloStone
         string App => Path.Combine(root,"app");
         string Updates => Path.Combine(root,"updates");
         string Releases => Path.Combine(root,"releases");
+        string StableFolder => Path.Combine(Releases,".stable");
+        string StableManifestPath => Path.Combine(StableFolder,"baseline.json");
+        string StableAppFolder => Path.Combine(StableFolder,"app");
         string JournalPath => Path.Combine(Updates,"journal.json");
         string HeldPath => Path.Combine(root,"state","held.json");
         string AttemptsPath => Path.Combine(root,"state","swap-attempts.json");
+        bool StableBaselineUnreadable() {
+            try {
+                Safety.NoLinks(StableManifestPath);
+                return File.Exists(StableManifestPath) && Atomic.TryRead<StableBaseline>(StableManifestPath)==null;
+            } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) {
+                return true;
+            }
+        }
+        ISet<string> StablePinnedIds() {
+            try {
+                Safety.NoLinks(StableManifestPath);
+                var baseline=Atomic.TryRead<StableBaseline>(StableManifestPath);
+                if(baseline!=null && !string.IsNullOrEmpty(baseline.BackupId))
+                    return new HashSet<string>(new[]{baseline.BackupId},StringComparer.Ordinal);
+            } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { }
+            return null;
+        }
         public SwapAttempts Attempts() => Atomic.TryRead<SwapAttempts>(AttemptsPath);
         // A failed swap's whole cost is here. The count must survive whatever the undo does next, and must never itself end the swap's reporting.
         int CountFailure(string version,string from) {
@@ -668,17 +810,49 @@ namespace SoloStone
         static string WaitWords(int failures) => failures>=SwapAttempts.FailuresBeforeWait?" This was its second failure in a row, so SoloStone waits a day before trying again.":"";
         // One backup per version and release while the saves stand still. Backups keep 3, so a retry on every start would push out the one a rollback needs.
         // Saves played since then need their own: a schema-bump rollback restores this backup, and must not lose that play.
-        void BackUpOnce(string version,InstallRecord record,string staged) {
+        string BackUpOnce(string version,InstallRecord record,string staged) {
             var had=Attempts();
             var backups=new Backups(root);
             if(had!=null && had.Version==version && had.From==record.ReleaseVersion && had.BackupId!=null) {
-                try { if(backups.SavesUnchanged(backups.Verified(had.BackupId),host.SaveRoot)) { Say("Your saves were already backed up for this update."); return; } }
+                try { if(backups.SavesUnchanged(backups.Verified(had.BackupId),host.SaveRoot)) { Say("Your saves were already backed up for this update."); return had.BackupId; } }
                 catch(InvalidOperationException) { } // Gone or damaged: this try needs its own.
             }
             Say("Backing up your saves…");
-            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion);
+            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile:false,pinned:StablePinnedIds(),suspendPrune:StableBaselineUnreadable());
             bool same=had!=null && had.Version==version && had.From==record.ReleaseVersion;
             Atomic.Save(AttemptsPath,new SwapAttempts { Version=version, From=record.ReleaseVersion, Failures=same?had.Failures:0, LastFailedUtc=same?had.LastFailedUtc:null, BackupId=id });
+            return id;
+        }
+        // When stepping from a stable release onto a prerelease, keep a verified copy of the stable app and
+        // pin the pre-playtest save backup so playtesters can return even after several playtest builds.
+        void CaptureStableBaselineIfNeeded(InstallRecord record,string backupId,string targetVersion,InstallRecord client) {
+            if(client!=null || !SemVer.Valid(record.ReleaseVersion) || !SemVer.Valid(targetVersion)) return;
+            if(SemVer.IsPrerelease(record.ReleaseVersion) || !SemVer.IsPrerelease(targetVersion)) return;
+            var info=ReleaseInfo.TryRead(App);
+            if(info==null || info.Version!=record.ReleaseVersion)
+                throw new InvalidOperationException("The current release metadata is missing or damaged, so a return snapshot could not be saved.");
+            string partial=StableFolder+".partial", partialApp=Path.Combine(partial,"app");
+            FsOps.DeleteTree(partial);
+            Directory.CreateDirectory(partialApp);
+            try {
+                var files=new Dictionary<string,string>(StringComparer.Ordinal);
+                string appPrefix=App+Path.DirectorySeparatorChar;
+                foreach(string file in Safety.Tree(App).OrderBy(p=>p,StringComparer.Ordinal)) {
+                    string relative=file.Substring(appPrefix.Length).Replace(Path.DirectorySeparatorChar,'/');
+                    string name=Path.GetFileName(relative);
+                    if(!relative.Contains("/") && (name.StartsWith("unins",StringComparison.OrdinalIgnoreCase) || name==".solostone-app")) continue;
+                    string dst=Safety.Child(partialApp,relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                    files[relative]=FsOps.CopyHashed(file,dst,CancellationToken.None);
+                }
+                CheckStagedFiles(partialApp,new LatestRelease { Version=record.ReleaseVersion, SaveSchema=info.SaveSchema },record);
+                var baseline=new StableBaseline { Schema=1, Version=record.ReleaseVersion, SaveSchema=info.SaveSchema,
+                    ClientVersion=record.ClientVersion, ClientFiles=new Dictionary<string,string>(record.Files,StringComparer.OrdinalIgnoreCase),
+                    BackupId=backupId, Files=files };
+                Atomic.Save(Path.Combine(partial,"baseline.json"),baseline);
+                FsOps.DeleteTree(StableFolder);
+                Directory.Move(partial,StableFolder);
+            } catch { FsOps.DeleteTree(partial); throw; }
         }
         string RecordPath => Path.Combine(root,"install.json");
         string RestoreStage => host.SaveRoot+".solostone-restore";
@@ -744,6 +918,38 @@ namespace SoloStone
             FsOps.DeleteTree(unpack); FsOps.DeleteTree(staged); Directory.CreateDirectory(unpack);
             try {
                 Unpack(zip,unpack,cancel);
+                CheckStagedFiles(unpack,latest,record);
+                Directory.Move(unpack,staged);
+            } catch { FsOps.DeleteTree(unpack); throw; }
+            return staged;
+        }
+        // Stages an already-extracted app directory (e.g. from Setup's temporary folder during an in-place upgrade).
+        public string StageFromDirectory(string sourceAppDir,LatestRelease latest,CancellationToken cancel=default(CancellationToken)) {
+            if(!NoSwapInProgress) throw new InvalidOperationException("Another update is still finishing. Start SoloStone again.");
+            sourceAppDir=Safety.Canonical(sourceAppDir); Safety.NoLinks(sourceAppDir);
+            if(!Directory.Exists(sourceAppDir)) throw new InvalidOperationException("The update folder could not be found.");
+            var record=InstallRecord.Load(root);
+            string versionFolder=Path.Combine(Updates,latest.Version), staged=StagedApp(latest.Version), unpack=staged+".unpacking";
+            if(Directory.Exists(Updates)) foreach(string other in Directory.GetDirectories(Updates)) if(!Safety.Same(other,versionFolder)) FsOps.DeleteTree(other);
+            FsOps.DeleteTree(unpack); FsOps.DeleteTree(staged); Directory.CreateDirectory(unpack);
+            try {
+                long total=0; int count=0;
+                string prefix=sourceAppDir+Path.DirectorySeparatorChar;
+                foreach(string file in Safety.Tree(sourceAppDir).OrderBy(p=>p,StringComparer.Ordinal)) {
+                    cancel.ThrowIfCancellationRequested();
+                    if(++count>MaxEntries) throw new InvalidOperationException("The update contains too many files.");
+                    string relative=file.Substring(prefix.Length).Replace(Path.DirectorySeparatorChar,'/');
+                    string target=EntryPath(unpack,relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read))
+                    using(var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                        var buffer=new byte[256*1024]; int read;
+                        while((read=input.Read(buffer,0,buffer.Length))>0) {
+                            total+=read; if(total>MaxUnpacked) throw new InvalidOperationException("The update is larger than SoloStone allows.");
+                            output.Write(buffer,0,read);
+                        }
+                    }
+                }
                 CheckStagedFiles(unpack,latest,record);
                 Directory.Move(unpack,staged);
             } catch { FsOps.DeleteTree(unpack); throw; }
@@ -884,7 +1090,8 @@ namespace SoloStone
                     }
                 }
                 journal=Plan(record,new LatestRelease { Version=version, SaveSchema=info.SaveSchema },staged,client);
-                BackUpOnce(version,record,staged);
+                string backupId=BackUpOnce(version,record,staged);
+                CaptureStableBaselineIfNeeded(record,backupId,version,client);
                 Point("backup:done");
                 Say("Installing SoloStone "+version+"…");
                 Save(journal); Point("phase:"+journal.Phase);
@@ -932,9 +1139,9 @@ namespace SoloStone
             return Saves.Scan(host.SaveRoot).Problem;
         }
         static string ClientConfig(InstallRecord record) => Path.Combine(record.Client,"BepInEx","config");
-        SwapJournal Plan(InstallRecord record,LatestRelease latest,string staged,InstallRecord client=null) {
+        SwapJournal Plan(InstallRecord record,LatestRelease latest,string staged,InstallRecord client=null,bool allowDowngrade=false) {
             if(!SemVer.Valid(record.ReleaseVersion)) throw new InvalidOperationException("The installed version is unknown. "+InstallRecord.StartOver);
-            if(!SemVer.Newer(latest.Version,record.ReleaseVersion)) throw new InvalidOperationException("SoloStone never installs a version that is not newer.");
+            if(!allowDowngrade && !SemVer.Newer(latest.Version,record.ReleaseVersion)) throw new InvalidOperationException("SoloStone never installs a version that is not newer.");
             ConfigRepair.ResumeBackup(record);
             record.Payload.Verify(record.Client);
             string oldRelease=Path.Combine(Releases,record.ReleaseVersion);
@@ -1091,7 +1298,9 @@ namespace SoloStone
                 Point("client:retired-prior-record");
             }
             string keep=Path.Combine(Releases,journal.From);
-            if(Directory.Exists(Releases)) foreach(string old in Directory.GetDirectories(Releases)) if(!Safety.Same(old,keep)) FsOps.DeleteTree(old);
+            // Keep .stable until the official release confirms health, so an auto-undo back to a playtest keeps it.
+            if(Directory.Exists(Releases)) foreach(string old in Directory.GetDirectories(Releases))
+                if(!Safety.Same(old,keep) && !Safety.Same(old,StableFolder)) FsOps.DeleteTree(old);
             Point("cleanup:releases");
             TryDelete(Path.Combine(Updates,journal.To),"cleanup:staged"); // The launcher doing this runs from there on the way in. Resume clears it later.
             var held=Held();
@@ -1125,12 +1334,10 @@ namespace SoloStone
             // A version that may be tried again keeps its verified zip, so a retry downloads nothing. Stage unpacks it again, because the helper can't delete all of the folder it runs from.
             TryDelete(journal.HoldReason!=null?Path.Combine(Updates,journal.To):StagedApp(journal.To),"undo:staged"); Point("undo:staged-done");
             TryDelete(Path.Combine(Releases,journal.From),"undo:release"); Point("undo:release-done");
+            if(!SemVer.IsPrerelease(journal.From)) TryDelete(StableFolder,"undo:stable");
             Atomic.Delete(JournalPath);
         }
-        // Restores from a release that may be running right now: the launcher files go to a helper folder, and that copy does the work.
-        bool BeginUndo(SwapJournal journal) {
-            ConfigRepair.ResumeBackup(journal.After);
-            if(!host.RunningFrom(App)) { Undo(journal); return false; }
+        void CopyAppToHelper() {
             string partial=HelperFolder+".partial";
             FsOps.DeleteTree(partial); FsOps.DeleteTree(HelperFolder);
             string prefix=App+Path.DirectorySeparatorChar;
@@ -1144,6 +1351,12 @@ namespace SoloStone
             }
             Point("helper:copied");
             Directory.Move(partial,HelperFolder);
+        }
+        // Restores from a release that may be running right now: the launcher files go to a helper folder, and that copy does the work.
+        bool BeginUndo(SwapJournal journal) {
+            ConfigRepair.ResumeBackup(journal.After);
+            if(!host.RunningFrom(App)) { Undo(journal); return false; }
+            CopyAppToHelper();
             journal.Helper=HelperFolder; journal.HelperSha=journal.ExeNew; journal.Phase=SwapJournal.Undoing; Save(journal); Point("helper:ready");
             host.HandOffUndo(HelperFolder);
             return true;
@@ -1219,6 +1432,7 @@ namespace SoloStone
         public void RunHelper(string command,string version,string source=null,bool acceptWarning=false) {
             try {
                 if(command=="finish-undo") FinishUndo();
+                else if(command=="finish-return-stable") FinishReturnToStable(version);
                 else Say(FinishSwap(version,source,acceptWarning).Message);
             }
             catch(Exception e) when(e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException) {
@@ -1246,6 +1460,7 @@ namespace SoloStone
                 journal.Health="confirmed"; journal.HoldReason=null; journal.HoldRetryAfter=null;
                 Atomic.Save(Path.Combine(keep,"rollback.json"),journal); Point("health:kept");
                 File.Delete(JournalPath);
+                if(!SemVer.IsPrerelease(journal.To)) TryDelete(StableFolder,"health:stable");
                 ClearNote();
                 return none;
             }
@@ -1300,6 +1515,165 @@ namespace SoloStone
         public string PreviousVersion() {
             try { return PreviousRelease()?.From; }
             catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return null; }
+        }
+        // Fast local read for the launcher button. Full hash verification runs before returning.
+        public string StableReturnVersion() {
+            try {
+                if(!NoSwapInProgress) return null;
+                var record=InstallRecord.Load(root);
+                if(!SemVer.IsPrerelease(record.ReleaseVersion)) return null;
+                Safety.NoLinks(StableManifestPath); Safety.NoLinks(StableAppFolder);
+                var baseline=Atomic.TryRead<StableBaseline>(StableManifestPath);
+                if(baseline==null || baseline.Schema!=1 || !SemVer.Valid(baseline.Version) || SemVer.IsPrerelease(baseline.Version)
+                    || baseline.SaveSchema<=0 || baseline.ClientVersion!=record.ClientVersion
+                    || baseline.ClientFiles==null || baseline.ClientFiles.Count==0 || !Hashes.SameSet(baseline.ClientFiles,record.Files)
+                    || baseline.Files==null || baseline.Files.Count==0
+                    || !File.Exists(Path.Combine(StableAppFolder,"SoloStone.exe"))) return null;
+                return baseline.Version;
+            }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return null; }
+        }
+        StableBaseline VerifyStableBaseline(InstallRecord record) {
+            Safety.NoLinks(StableFolder); Safety.NoLinks(StableManifestPath); Safety.NoLinks(StableAppFolder);
+            if(!Directory.Exists(StableAppFolder) || !File.Exists(StableManifestPath))
+                throw new InvalidOperationException("No saved stable release snapshot was found.");
+            var baseline=Atomic.TryRead<StableBaseline>(StableManifestPath);
+            if(baseline==null || baseline.Schema!=1 || !SemVer.Valid(baseline.Version) || SemVer.IsPrerelease(baseline.Version)
+                || baseline.SaveSchema<=0 || baseline.Files==null || baseline.Files.Count==0)
+                throw new InvalidOperationException("The saved stable release snapshot is damaged.");
+            if(baseline.ClientVersion!=record.ClientVersion || baseline.ClientFiles==null || baseline.ClientFiles.Count==0
+                || !Hashes.SameSet(baseline.ClientFiles,record.Files))
+                throw new InvalidOperationException("Your Hearthstone copy changed after leaving SoloStone "+baseline.Version+", so you cannot return to it automatically.");
+            string prefix=StableAppFolder+Path.DirectorySeparatorChar;
+            var actual=Safety.Tree(StableAppFolder).Select(p=>p.Substring(prefix.Length).Replace(Path.DirectorySeparatorChar,'/')).ToArray();
+            if(!new HashSet<string>(actual,StringComparer.Ordinal).SetEquals(baseline.Files.Keys))
+                throw new InvalidOperationException("The saved stable release snapshot is incomplete or changed.");
+            Hashes.Verify(StableAppFolder,baseline.Files);
+            var info=ReleaseInfo.TryRead(StableAppFolder);
+            if(info==null || info.Version!=baseline.Version || info.SaveSchema!=baseline.SaveSchema)
+                throw new InvalidOperationException("The saved stable release snapshot does not match its version record.");
+            if(!File.Exists(Path.Combine(StableAppFolder,"SoloStone.exe")))
+                throw new InvalidOperationException("The saved stable release snapshot is missing the launcher.");
+            CheckStagedFiles(StableAppFolder,new LatestRelease { Version=baseline.Version, SaveSchema=baseline.SaveSchema },record);
+            return baseline;
+        }
+        void CheckStableClientVerdict(string version) {
+            Verdict verdict;
+            try { verdict=host.CheckStaged(StableAppFolder,root); }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception) { verdict=null; }
+            if(verdict==null || verdict.Kind==VerdictKind.Block)
+                throw new InvalidOperationException("Your Hearthstone copy could not be verified for SoloStone "+version+". "+(verdict?.Message??""));
+        }
+        BackupManifest FindStableBackup(Backups backups,StableBaseline baseline) {
+            if(!string.IsNullOrEmpty(baseline.BackupId)) {
+                try {
+                    var pinned=backups.Verified(baseline.BackupId);
+                    if(RollbackCompatible(backups,pinned,baseline.SaveSchema)) return pinned;
+                } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { }
+            }
+            return backups.ListVerified().FirstOrDefault(b=>RollbackCompatible(backups,b,baseline.SaveSchema));
+        }
+        // Returns from one or more playtest builds directly back to the preserved stable release snapshot.
+        // Uses the current launcher as the helper so older stable executables never have to understand downgrades.
+        public RollbackResult ReturnToStable() {
+            if(!NoSwapInProgress) return new RollbackResult { Outcome=RollbackOutcome.NotIdle, Message="Another update is still finishing. Start SoloStone again." };
+            InstallRecord record;
+            try { record=InstallRecord.Load(root); }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) {
+                return new RollbackResult { Outcome=RollbackOutcome.NoPrevious, Message="The SoloStone installation could not be read." };
+            }
+            if(!SemVer.IsPrerelease(record.ReleaseVersion))
+                return new RollbackResult { Outcome=RollbackOutcome.NoPrevious, Message="You are already on a public release." };
+            StableBaseline baseline;
+            try {
+                baseline=VerifyStableBaseline(record);
+                CheckStableClientVerdict(baseline.Version);
+            }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) {
+                return new RollbackResult { Outcome=RollbackOutcome.NoPrevious, Message=FriendlyError(e) };
+            }
+            string busy=host.IdleProblem();
+            var scan=Saves.Scan(host.SaveRoot);
+            if(busy!=null || scan.Problem!=null)
+                return new RollbackResult { Outcome=RollbackOutcome.NotIdle, Version=baseline.Version, IsStableReturn=true, Message=busy??scan.Problem };
+            if(baseline.SaveSchema<scan.MaxVersion) {
+                var backups=new Backups(root);
+                var chosen=FindStableBackup(backups,baseline);
+                return new RollbackResult { Outcome=RollbackOutcome.SaveSchemaTooNew, Version=baseline.Version, IsStableReturn=true,
+                    Backup=chosen==null?null:BackupInfo(backups,chosen),
+                    Message=chosen!=null?"SoloStone "+baseline.Version+" cannot read your current saves. Restoring this pre-playtest backup lets you return to "+baseline.Version+" (your current playtest saves are kept aside safely)."
+                        +(chosen.HasSavePayload?"":" This backup contains no saves.")
+                        :"SoloStone "+baseline.Version+" cannot read your current saves, and no backup it can read remains." };
+            }
+            if(!host.RunningFrom(App)) {
+                FinishReturnToStable(baseline.Version);
+                return new RollbackResult { Outcome=RollbackOutcome.Done, Version=baseline.Version, IsStableReturn=true,
+                    Message="SoloStone "+baseline.Version+" is restored." };
+            }
+            CopyAppToHelper();
+            host.HandOffReturnToStable(HelperFolder,baseline.Version);
+            return new RollbackResult { Outcome=RollbackOutcome.Done, Version=baseline.Version, IsStableReturn=true,
+                Message="Returning to SoloStone "+baseline.Version+". The launcher opens again when it finishes." };
+        }
+        public void FinishReturnToStable(string version) {
+            if(!NoSwapInProgress) throw new InvalidOperationException("Another update is still finishing. Start SoloStone again.");
+            string idle=IdleProblem();
+            if(idle!=null) throw new InvalidOperationException(idle);
+            var record=InstallRecord.Load(root);
+            if(!SemVer.IsPrerelease(record.ReleaseVersion)) throw new InvalidOperationException("You are already on a public release.");
+            var baseline=VerifyStableBaseline(record);
+            if(version!=null && baseline.Version!=version) throw new InvalidOperationException("The saved stable release snapshot changed.");
+            CheckStableClientVerdict(baseline.Version);
+            var scan=Saves.Scan(host.SaveRoot);
+            if(baseline.SaveSchema<scan.MaxVersion) throw new InvalidOperationException("SoloStone "+baseline.Version+" cannot read your current saves.");
+            ConfigRepair.ResumeBackup(record);
+            // Retain any prior Swapped journal until Save(journal) atomically replaces it.
+            var journal=Plan(record,new LatestRelease { Version=baseline.Version, SaveSchema=baseline.SaveSchema },StableAppFolder,client:null,allowDowngrade:true);
+            bool switchedToCommit=false;
+            try {
+                Save(journal); Point("phase:"+journal.Phase);
+                for(int i=0;i<journal.Moves.Count;i++) {
+                    journal.Started=i; Save(journal); Point("start:"+i);
+                    Forward(journal.Moves[i]);
+                }
+                VerifyForward(journal);
+                journal.Phase=SwapJournal.Moved; Save(journal); Point("phase:"+journal.Phase);
+                Atomic.Save(RecordPath,journal.After); Point("record:saved");
+                // Switch to a legacy-undo-shaped commit journal before ReplaceExe:
+                // - Crash before ReplaceExe: playtest Resume() hands off to Helper, which runs Undo and completes ReplaceExe.
+                // - Crash after ReplaceExe: unmodified v0.8.1 Resume() sees Phase=Undoing, Started=-1, ExeIs(ExeOld)=true
+                //   (tidyOnly), deletes the journal without entering HealthPending, and never puts the playtest back.
+                var commitJournal=new SwapJournal {
+                    Schema=1, Id=journal.Id, From=baseline.Version, To=record.ReleaseVersion,
+                    FromSaveSchema=baseline.SaveSchema, ToSaveSchema=journal.FromSaveSchema,
+                    Phase=SwapJournal.Undoing, Started=-1,
+                    ExeOld=journal.ExeNew, ExeNew=journal.ExeOld,
+                    Helper=HelperFolder, HelperSha=journal.ExeOld,
+                    Before=journal.After, After=record,
+                    Moves=new List<SwapMove> {
+                        new SwapMove { Op="keep", Src=AppExe, Dst=Path.Combine(StableAppFolder,"SoloStone.exe"), Sha=journal.ExeNew }
+                    }
+                };
+                Save(commitJournal); Point("phase:commit-undo");
+                switchedToCommit=true;
+                ReplaceExe(Path.Combine(StableAppFolder,"SoloStone.exe"),journal.ExeNew);
+                Point("exe:committed");
+            } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) {
+                LogFailure("Returning to "+baseline.Version+" failed",journal,e);
+                if(!switchedToCommit && !Committed(journal)) Undo(journal);
+                throw;
+            }
+            // Leave the returned-to stable release completely clean (no pending health journal or stale playtest folders).
+            Atomic.Delete(JournalPath);
+            TryDelete(StableFolder,"return:stable");
+            if(Directory.Exists(Releases)) foreach(string old in Directory.GetDirectories(Releases)) TryDelete(old,"return:releases");
+            if(Directory.Exists(Updates)) foreach(string old in Directory.GetDirectories(Updates))
+                if(!Safety.Same(old,HelperFolder)) TryDelete(old,"return:updates");
+            Atomic.Delete(AttemptsPath);
+            var held=Held();
+            if(held!=null && SemVer.IsPrerelease(held.Version)) Atomic.Delete(HeldPath);
+            ClearNote();
+            Say("SoloStone "+baseline.Version+" is restored.");
         }
         static bool HasExactManifestSaves(Backups backups,BackupManifest backup) {
             string saves=Path.Combine(backups.PathOf(backup.Id),"saves");
@@ -1357,7 +1731,7 @@ namespace SoloStone
         public BackupResult BackupNow(InstallRecord record) => CreateBackup(record,requireProfile:false);
         BackupResult CreateBackup(InstallRecord record,bool requireProfile) {
             var backups=new Backups(root);
-            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile);
+            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile,StablePinnedIds(),suspendPrune:StableBaselineUnreadable());
             backups.Verified(id); // Success is said only for a backup that reads back whole.
             return new BackupResult { BackupId=id, BackupDirectory=backups.PathOf(id), Message="Your saves were backed up to "+backups.PathOf(id)+"." };
         }
@@ -1469,8 +1843,10 @@ namespace SoloStone
                 if(!Safety.Same(hash,row.Value) || !Safety.Same(Hashes.FileHash(destination),row.Value)) throw new InvalidOperationException("The backup failed its hash check. Nothing was changed.");
             }
         }
-        public RestoreResult RestoreBackup(string id=null) => Restore(id,false);
-        internal RestoreResult RestoreRollbackBackup(string id) => Restore(id,true);
+        enum RestoreMode { Normal, Rollback, StableReturn }
+        public RestoreResult RestoreBackup(string id=null) => Restore(id,RestoreMode.Normal);
+        internal RestoreResult RestoreRollbackBackup(string id) => Restore(id,RestoreMode.Rollback);
+        internal RestoreResult RestoreStableBackup(string id) => Restore(id,RestoreMode.StableReturn);
         // Every guard that must hold before any staging, shared by internal and file restores. A refusal here
         // leaves the live saves, the settings and the backups folder exactly as they were.
         void PreflightRestore(InstallRecord record,SaveRestoreJournal journal,out string aside,out string oldConfig,out string configStage) {
@@ -1530,7 +1906,7 @@ namespace SoloStone
             CompleteRestore(record,journal);
         }
         // Stage both trees and preserve the current settings before committing either tree.
-        RestoreResult Restore(string id,bool rollback) {
+        RestoreResult Restore(string id,RestoreMode mode) {
             FinishRestore();
             string busy=host.IdleProblem();
             if(busy!=null) throw new InvalidOperationException(busy);
@@ -1539,19 +1915,26 @@ namespace SoloStone
             var backups=new Backups(root);
             var manifest=id==null?backups.ListVerified().FirstOrDefault(b=>HasReadableSaves(backups,b)):backups.Verified(id);
             if(manifest==null) throw new InvalidOperationException("There is no verified backup to restore.");
+            var record=InstallRecord.Load(root);
             int? schemaCeiling=null;
-            if(rollback) {
+            if(mode==RestoreMode.Rollback) {
                 var previous=PreviousRelease();
                 if(id==null || previous==null || !RollbackCompatible(backups,manifest,previous.FromSaveSchema))
                     throw new InvalidOperationException("That backup is no longer available for rollback.");
                 schemaCeiling=previous.FromSaveSchema;
+            }
+            else if(mode==RestoreMode.StableReturn) {
+                if(id==null) throw new InvalidOperationException("That backup is no longer available for returning to the stable release.");
+                var baseline=VerifyStableBaseline(record);
+                if(!RollbackCompatible(backups,manifest,baseline.SaveSchema))
+                    throw new InvalidOperationException("That backup is no longer available for returning to SoloStone "+baseline.Version+".");
+                schemaCeiling=baseline.SaveSchema;
             }
             else if(!manifest.HasSavePayload)
                 // An explicit restore needs saves up front; a backup whose manifest holds none refuses even when an
                 // unlisted file has been dropped into its folder (only manifest files are staged and committed).
                 throw new InvalidOperationException("That backup contains no saves. Nothing was changed.");
             id=manifest.Id;
-            var record=InstallRecord.Load(root);
             var journal=new SaveRestoreJournal { InstallId=record.InstallId, Aside=Guid.NewGuid().ToString("N"),
                 HadSaves=Directory.Exists(host.SaveRoot), HadConfig=Directory.Exists(ClientConfig(record)), Files=manifest.Files };
             string aside, oldConfig, configStage;
