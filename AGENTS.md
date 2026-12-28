@@ -21,6 +21,13 @@ For people and coding agents alike. Be direct and brief.
   missing from others.
 - **Single-player saves:** Profile and save validation is only for catching corruption, schema bugs, and impossible client crashes — do not add anti-cheat or anti-tampering checks against players editing their own local saves.
 
+## Main-thread hygiene and background work
+
+- **No synchronous disk I/O on the Unity main thread in interactive flows.** Never run `File.*`, `Directory.*`, `Flush(true)`, `File.Replace`, backup directory hashing, or ZIP/archive creation inline during UI clicks or per-frame ticks. Use ordered background workers with shutdown drains (`Dispose` / `Application.wantsToQuit`) or two-phase commits (prepare snapshot on main thread, serialize/flush on worker while UI spinner animates, apply immutable result back on main thread).
+- **No per-frame or per-action cloning, full-catalogue rebuilds, or scene walks.** Avoid `XmlSerializer` cloning (`LocalProfile.Clone`), full-collection sorts, `FindObjectsOfType`/`GetComponentsInChildren` scans, and `O(history)` replays inside `Update()` loops or routine mutations. Use read-only refs (`ProductRef`, `RecipeRef`, `ReceiptProductRef`), direct field copies, incremental maps, and revision-keyed caches.
+- **Scope post-action refreshes strictly to what changed.** Do not call full `RefreshPrices`, `RefreshCosmetics`, or `UpdateProductStatus` rebuilds after a single pack, coin, pet, or cosmetic change, and never replace unchanged native `PriceDataModel` / UI model instances.
+- **Offload heavy pure CPU work off the Unity main thread.** Backup verification, archive compression, search/simulation, and batch validation belong on worker threads; Unity's main thread applies the finished result and drives UI updates only.
+
 ## Branches, commits and pull requests
 
 - Work on a named branch (`feature/<name>` or `fix/<name>`), never on `main`. Naming and commit style: [docs/GIT.md](docs/GIT.md).

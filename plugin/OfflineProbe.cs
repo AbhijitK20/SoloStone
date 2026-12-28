@@ -208,7 +208,7 @@ public sealed class OfflineProbe : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
         harmony.Patch(AccessTools.Method(typeof(Hearthstone.HearthstoneApplication), "Exit", Type.EmptyTypes),
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
-        Application.wantsToQuit += () => { TraceExit(); try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { } return true; };
+        Application.wantsToQuit += () => { TraceExit(); try { LocalProfileBackups.WaitForBackground(); } catch (Exception) { } try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { } return true; };
         StartupTiming.Mark("login-guard-patches");
         Network.SetShouldBeConnectedToAurora(false);
 #if SOLOSTONE_INSTALLER
@@ -322,6 +322,7 @@ public sealed class OfflineProbe : BaseUnityPlugin
 #if !STANDARD_PROOF
         LocalProfileBackups.Log = message => diagnosticLog.LogWarning(message);
         LocalProfileBackups.BackgroundMatchBackups = true;
+        LocalProfileBackups.BackgroundAutomatic = true;
 #endif
         GoldenPilot.ConfigureLethalHost(launch.Deck);
         Logger.LogInfo("NPC_LETHAL_MODE host=" + (launch.Deck ? "deck" : "windows")

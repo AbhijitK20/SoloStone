@@ -315,7 +315,7 @@ internal static partial class NativeUIProbe
         return coins;
     }
 
-    private static void RefreshCoins() {
+    internal static void RefreshCoins() {
         var old = cache.TryGetValue(typeof(NetCache.NetCacheCoins), out object previous)
             ? ((NetCache.NetCacheCoins)previous).FavoriteCoins.ToArray() : new int[0];
         var coins = CosmeticCoins();

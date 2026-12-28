@@ -273,6 +273,10 @@ partial class NativeBundleHarness
     private static float purchaseBegan;
     private static string purchaseFailure;
     private static LocalPurchaseReceipt purchaseReceipt;
+    private static bool asyncPurchaseCommit;
+    private static System.Threading.Tasks.Task<LocalProfile.CommitWriteResult> purchaseCommitTask;
+    private static LocalProfile.PreparedPurchase preparedPurchase;
+    private static object purchasePreviousLedger;
     private static readonly NativeShopPurchase purchases = new();
     private static readonly HashSet<BuyProductEventArgs> requests = new();
     private static Transaction transaction;
@@ -952,6 +956,49 @@ partial class NativeBundleHarness
                 && !state.IsFresh(p1, l1, new object(), v1, 3) && !state.IsFresh(p1, l1, s1, new object(), 3) && !state.IsFresh(p1, l1, s1, v1, 4),
                 "freshness needs the same profile, ledger, shop, service and catalogue version");
             state.Invalidate(); check(!state.IsFresh(p1, l1, s1, v1, 3), "invalidated until the next complete rebuild");
+
+            // Scoped RefreshAfterPurchase preserves unchanged models' exact PriceDataModel instances.
+            RefreshPrices();
+            var priceRefsBefore = NativeShopPurchase.Products.ToDictionary(p => p.Id, p => products.GetProductDataModel(NativeShopPurchase.PmtId(p)).Prices[0]);
+            var beforeLedger = Profile.LedgerIdentity;
+            var packReceipt = new NativeShopPurchase().Commit(Profile, Profile.PurchaseSequence + 5000, NativeShopPurchase.PmtId(pack), "XSH", 1, Profile.PurchasePrice(pack.Id));
+            RefreshAfterPurchase(packReceipt, beforeLedger);
+            check(!RefreshNeeded(), "scoped pack refresh keeps catalogue fresh without a full rebuild");
+            check(NativeShopPurchase.Products.All(p => ReferenceEquals(priceRefsBefore[p.Id], products.GetProductDataModel(NativeShopPurchase.PmtId(p)).Prices[0])),
+                "scoped pack refresh does not replace unchanged PriceDataModel instances");
+
+            // Async two-phase purchase commit parity (commit succeeds on worker and applies cleanly on main thread).
+            asyncPurchaseCommit = true;
+            try
+            {
+                Time.realtimeSinceStartup += 1;
+                int goldBeforeAsync = Profile.Gold, packsBeforeAsync = Profile.UnopenedPacks;
+                long seqBeforeAsync = Profile.PurchaseSequence;
+                int goldAfterExpected = goldBeforeAsync - Profile.PurchasePrice(pack.Id);
+                Click(pack);
+                TickPurchase(); // Prepares & starts worker task.
+                check(purchaseCommitTask != null && !committed && !successSent, "async purchase starts worker commit before completing");
+                check(purchaseCommitTask.Wait(10000), "async purchase worker finished");
+                TickPurchase(); // Applies committed result; harness Method() throws before successSent.
+                check(committed && !successSent && purchaseCommitTask == null && preparedPurchase == null
+                    && Profile.Gold == goldAfterExpected
+                    && Profile.UnopenedPacks == packsBeforeAsync + 1
+                    && Profile.PurchaseSequence == seqBeforeAsync + 1,
+                    "async two-phase purchase commits atomically and matches sync invariants");
+                TickPurchase(); // Retry after commit must never double-debit.
+                check(Profile.Gold == goldAfterExpected
+                    && Profile.UnopenedPacks == packsBeforeAsync + 1
+                    && Profile.PurchaseSequence == seqBeforeAsync + 1,
+                    "async purchase retry after commit does not double-debit");
+                var asyncTx = transaction;
+                auth.Response(true, asyncTx);
+            }
+            finally
+            {
+                asyncPurchaseCommit = false;
+                purchaseCommitTask = null;
+                preparedPurchase = null;
+            }
 
             // A pack tile opens the native page (its stepper buys); the tile itself never orders.
             Time.realtimeSinceStartup += 1; Time.frameCount++;

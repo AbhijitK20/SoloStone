@@ -6,7 +6,7 @@ internal static partial class NativeUIProbe
     internal static void RefreshShopPurchase(LocalPurchaseReceipt receipt)
     {
         NativeTestControl.AssertMainThread();
-        PublishBoosters();
+        if (receipt.Granted.Packs.Count != 0) PublishBoosters();
         if (receipt.Granted.Cards.Count != 0)
         {
             var visibleGrants = receipt.Granted.Cards.Select(card => card.CardId)
@@ -27,7 +27,9 @@ internal static partial class NativeUIProbe
                 log?.LogWarning("NATIVE_SHOP purchase replay skipped projection for dormant Classic deck " + saved.Id);
             else ProjectNewPersonalDeck(saved);
         }
-        RefreshCosmetics();
+        if (receipt.Granted.Pet != null) RefreshPets();
+        if (receipt.Granted.Coin.HasValue) RefreshCoins();
+        if (receipt.Granted.CardBack.HasValue || receipt.Granted.HeroSkin != null) RefreshCosmetics();
     }
 
     internal static void ProjectNewPersonalDeck(LocalCustomDeck saved)

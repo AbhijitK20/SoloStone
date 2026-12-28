@@ -1005,7 +1005,12 @@ public sealed partial class LocalProfile
         return owned;
     }
 
-    private static IReadOnlyDictionary<string, EngineCard[]> ExpansionRosters()
+    private static readonly Lazy<IReadOnlyDictionary<string, EngineCard[]>> expansionRosters =
+        new Lazy<IReadOnlyDictionary<string, EngineCard[]>>(BuildExpansionRosters);
+
+    private static IReadOnlyDictionary<string, EngineCard[]> ExpansionRosters() => expansionRosters.Value;
+
+    private static IReadOnlyDictionary<string, EngineCard[]> BuildExpansionRosters()
     {
 #if ENGINE_SOURCE
         var all = LocalShop.StandardCollectionCards.Where(card => card != null && !LocalCardCatalog.IsCore(card.Id)).ToArray();

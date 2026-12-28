@@ -3,12 +3,14 @@ partial class NativeShopProjectionHarness
 {
     private static LocalProfile Profile;
     private static Dictionary<long, LocalDeck> decks = new();
-    private static int grants, boosters, cosmetics, ranks, warnings;
+    private static int grants, boosters, cosmetics, pets, coins, ranks, warnings;
     private sealed class LogDouble { internal void LogWarning(string message) => warnings++; }
     private static LogDouble log = new();
     private static class NativeTestControl { internal static void AssertMainThread() { } }
     private static void PublishBoosters() => boosters++;
     private static void RefreshCosmetics() => cosmetics++;
+    private static void RefreshPets() => pets++;
+    private static void RefreshCoins() => coins++;
     private static void AddNativeGrants(Dictionary<string, int> cards) {
         foreach (var pair in cards) { CollectionManager.Instance.Counts[pair.Key] = CollectionManager.Instance.GetTotalOwnedCount(pair.Key) + pair.Value; grants += pair.Value; }
     }
@@ -64,11 +66,34 @@ partial class NativeShopProjectionHarness
                 .All(g => CollectionManager.Instance.GetTotalOwnedCount(g.Key) >= g.Count()), "native purchased deck has every card owned");
             check(CollectionManager.Instance.Creates == 1 && CollectionManager.Instance.GetDeck(receipt.Granted.DeckId.Value).Loaded,
                 "retry finishes saved deck once, beforeCreation=" + beforeCreation);
-            check(cosmetics == 2 && ranks == 2 && boosters == 3, "shared projection completes notifications after retry");
+            check(cosmetics == 0 && pets == 0 && coins == 0 && ranks == 2 && boosters == 0,
+                "deck projection scopes notifications (no redundant boosters/cosmetics refresh)");
             int warningsBefore = warnings, cosmeticsBefore = cosmetics;
             profile.DeleteDraft(receipt.Granted.DeckId.Value);
             RefreshShopPurchase(receipt);
-            check(warnings == warningsBefore + 1 && cosmetics == cosmeticsBefore + 1, "deleted deck replay logs warning and still refreshes cosmetics");
+            check(warnings == warningsBefore + 1 && cosmetics == cosmeticsBefore, "deleted deck replay logs warning without redundant cosmetics refresh");
+        }
+        // Scoped refreshes for each non-deck product kind.
+        using (var profile = new LocalProfile(fresh("native-projection-scoped", 100000)))
+        {
+            Profile = profile; decks = new(); grants = boosters = cosmetics = pets = coins = ranks = 0;
+            CollectionManager.Instance = new CollectionManager { Counts = profile.Collection.ToDictionary(x => x.Key, x => x.Value) };
+            void BuyAndProject(string kind)
+            {
+                var p = NativeShopPurchase.Products.First(x => x.Kind == kind && profile.PurchasePrice(x.Id) > 0);
+                var r = new NativeShopPurchase().Commit(profile, profile.PurchaseSequence + 1000, NativeShopPurchase.PmtId(p), "XSH", 1, profile.PurchasePrice(p.Id));
+                RefreshShopPurchase(r);
+            }
+            BuyAndProject("Pack");
+            check(boosters == 1 && cosmetics == 0 && pets == 0 && coins == 0 && ranks == 0, "pack buy only publishes boosters");
+            BuyAndProject("Pet");
+            check(boosters == 1 && cosmetics == 0 && pets == 1 && coins == 0 && ranks == 0, "pet buy only refreshes pets");
+            BuyAndProject("Coin");
+            check(boosters == 1 && cosmetics == 0 && pets == 1 && coins == 1 && ranks == 0, "coin buy only refreshes coins");
+            BuyAndProject("CardBack");
+            check(boosters == 1 && cosmetics == 1 && pets == 1 && coins == 1 && ranks == 0, "card back buy refreshes cosmetics");
+            BuyAndProject("HeroSkin");
+            check(boosters == 1 && cosmetics == 2 && pets == 1 && coins == 1 && ranks == 0, "hero skin buy refreshes cosmetics");
         }
         Profile = null;
     }

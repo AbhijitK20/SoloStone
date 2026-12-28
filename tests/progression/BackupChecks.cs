@@ -114,6 +114,7 @@ internal static class BackupChecks
             LocalProfile.CommitFaultHook = null;
             LocalProfileBackups.Log = null;
             LocalProfileBackups.BackgroundMatchBackups = false;
+            LocalProfileBackups.BackgroundAutomatic = false;
             LocalProfileBackups.UtcNow = () => DateTime.UtcNow;
         }
     }
@@ -220,6 +221,36 @@ internal static class BackupChecks
             LocalProfileBackups.FaultHook = null;
             LocalProfileBackups.Log = null;
             LocalProfileBackups.BackgroundMatchBackups = false;
+            LocalProfileBackups.BackgroundAutomatic = false;
+        }
+
+        // BackgroundAutomatic routes pack backups off the calling thread using pre-serialized commit bytes in FIFO order.
+        string autoPath = ProfilePath(root, "background-auto"); Seed(autoPath);
+        var autoEntered = new ManualResetEventSlim();
+        var autoRelease = new ManualResetEventSlim();
+        try
+        {
+            using (var auto = new LocalProfile(autoPath))
+            {
+                LocalProfileBackups.BackgroundAutomatic = true;
+                LocalProfileBackups.FaultHook = stage => { if (stage == "data-written") { autoEntered.Set(); autoRelease.Wait(10000); } };
+                int initialCount = LocalProfileBackups.List(autoPath).Count;
+                auto.OpenPack(FairPackRules.Legacy);
+                Check(autoEntered.Wait(10000), "OpenPack did not route its backup to the worker under BackgroundAutomatic");
+                Check(LocalProfileBackups.List(autoPath).Count == initialCount, "OpenPack waited for its backup");
+                byte[] afterPack = File.ReadAllBytes(autoPath);
+                autoRelease.Set();
+                Check(LocalProfileBackups.WaitForBackground(), "BackgroundAutomatic backup did not drain");
+                var latest = LocalProfileBackups.List(autoPath)[0];
+                Check(latest.Reason == "pack" && latest.Sha256 == LocalProfileBackups.Hash(afterPack),
+                    "BackgroundAutomatic pack backup lost pre-serialized commit bytes");
+            }
+        }
+        finally
+        {
+            autoRelease.Set();
+            LocalProfileBackups.FaultHook = null;
+            LocalProfileBackups.BackgroundAutomatic = false;
         }
     }
 
