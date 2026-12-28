@@ -17,10 +17,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "pack_update.py")
 
 
-def make_release_zip(path: str, release_info: dict | None = None, payload: bytes = b"hello") -> str:
+def make_release_zip(path: str, release_info: dict | None = None, payload: bytes = b"hello", include_notice: bool = True) -> str:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         if release_info is not None:
             zf.writestr("release.json", json.dumps(release_info))
+        if include_notice:
+            zf.writestr("NOTICE.txt", "SoloStone notice")
         zf.writestr("SoloStone.exe", payload)
     return path
 
@@ -177,6 +179,45 @@ class PackUpdateTests(unittest.TestCase):
             r = run_cli("pack", "--zip", mismatch_zip, "--manifest", mm_manifest_path, "--sig", sig_path, "--out", out_pkg)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("saveSchema", r.stderr)
+
+    def test_refuses_test_hooks_and_missing_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ver = "0.9.0-playtest.1"
+            hook_zip = os.path.join(tmp, f"SoloStone-TEST-HOOKS-{ver}.zip")
+            make_release_zip(hook_zip, {"schema": 1, "version": ver, "saveSchema": 34, "sourceRevision": "abc"})
+            r = run_cli("prepare", "--zip", hook_zip, "--out", os.path.join(tmp, "h1"))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("TEST-HOOKS", r.stderr)
+
+            with open(hook_zip, "rb") as f:
+                hb = f.read()
+            hook_manifest = os.path.join(tmp, "package.json")
+            with open(hook_manifest, "w", encoding="ascii") as f:
+                json.dump(
+                    {
+                        "schema": 1,
+                        "version": ver,
+                        "saveSchema": 34,
+                        "asset": {
+                            "name": f"SoloStone-TEST-HOOKS-{ver}.zip",
+                            "size": len(hb),
+                            "sha256": hashlib.sha256(hb).hexdigest(),
+                        },
+                    },
+                    f,
+                )
+            sig_path = os.path.join(tmp, "package.json.minisig")
+            with open(sig_path, "wb") as f:
+                f.write(fake_sig(f"file:package.json version:{ver}"))
+            r2 = run_cli("pack", "--zip", hook_zip, "--manifest", hook_manifest, "--sig", sig_path, "--out", os.path.join(tmp, "h.ssupdate"))
+            self.assertNotEqual(r2.returncode, 0)
+            self.assertIn("TEST-HOOKS", r2.stderr)
+
+            no_notice = os.path.join(tmp, f"SoloStone-{ver}.zip")
+            make_release_zip(no_notice, {"schema": 1, "version": ver, "saveSchema": 34, "sourceRevision": "abc"}, include_notice=False)
+            r3 = run_cli("prepare", "--zip", no_notice, "--out", os.path.join(tmp, "n1"))
+            self.assertNotEqual(r3.returncode, 0)
+            self.assertIn("NOTICE", r3.stderr)
 
 
 if __name__ == "__main__":

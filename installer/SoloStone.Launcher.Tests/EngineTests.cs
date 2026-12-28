@@ -2557,5 +2557,67 @@ static partial class Program
         var swapRes=ue.FinishSwap("2.0.0-playtest.1");
         Check(swapRes.Outcome==UpdateOutcome.Swapped && InstallRecord.Load(uf.Root).ReleaseVersion=="2.0.0-playtest.1","StageFromDirectory + FinishSwap upgrades in place");
         Check(File.ReadAllText(Path.Combine(uf.Client,"BepInEx","config","player.cfg"))=="player settings","in-place upgrade preserves player config");
+
+        // 7. ReturnToStable records Helper/HelperSha on initial journal and hands off cleanly when crashed mid-return.
+        var hf=NewFixture(temp,saveSchema:29);
+        var hPt1=BuildRelease(hf,"2.0.0-playtest.1",34);
+        var hEng=hf.Engine();
+        hEng.Stage(ZipOf(hf,"2.0.0-playtest.1"),hPt1);
+        hf.Host.InApp=false;
+        hEng.FinishSwap("2.0.0-playtest.1");
+        Check(hEng.JournalActive && hEng.Journal.Phase==SwapJournal.Swapped,"playtest swapped and awaiting health");
+        string hAppExe=Path.Combine(hf.App,"SoloStone.exe");
+        string hHelperExe=Path.Combine(hf.Root,"updates","undo-helper","SoloStone.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(hHelperExe));
+        File.Copy(hAppExe,hHelperExe,true);
+        string hExeHash=Hashes.FileHash(hAppExe);
+        // Abort before commit: must preserve prior Swapped journal (health/rollback state).
+        int hFailCount=0;
+        hEng.Fault=point=>{ if(point=="start:0" && hFailCount++==0) throw new IOException("simulated abort"); };
+        bool hThrew=false;
+        try { hEng.FinishReturnToStable("1.0.0"); } catch(IOException) { hThrew=true; }
+        hEng.Fault=null;
+        Check(hThrew && hEng.JournalActive && hEng.Journal.Phase==SwapJournal.Swapped && hEng.Journal.To=="2.0.0-playtest.1","aborted ReturnToStable preserves prior Swapped journal");
+        // Crash mid-return before commit: initial journal carries Helper/HelperSha so Resume() from App hands off instead of undoing in-process.
+        bool hCrashed=false;
+        hEng.Fault=point=>{ if(point=="start:0") throw new SimulatedCrash(); };
+        try { hEng.FinishReturnToStable("1.0.0"); } catch(SimulatedCrash) { hCrashed=true; }
+        hEng.Fault=null;
+        var midJournal=hEng.Journal;
+        Check(hCrashed && midJournal!=null && !string.IsNullOrEmpty(midJournal.Helper) && Safety.Same(midJournal.HelperSha,hExeHash),"ReturnToStable initial journal records Helper and HelperSha");
+        Check(midJournal.PreviousJournal!=null && midJournal.PreviousJournal.Phase==SwapJournal.Swapped,"ReturnToStable journal preserves prior Swapped journal for crash recovery");
+        hf.Host.InApp=true;
+        int hHandOffsBefore=hf.Host.HandOffs;
+        Check(hf.Engine().Resume()==ResumeOutcome.HandedOff && hf.Host.HandOffs==hHandOffsBefore+1 && Safety.Same(hf.Host.LastHelper,Path.Combine(hf.Root,"updates","undo-helper")),"Resume from App after mid-return crash hands off to Helper");
+        Check(hEng.JournalActive && hEng.Journal.Phase==SwapJournal.Swapped && hEng.Journal.To=="2.0.0-playtest.1","crash recovery undo restores prior Swapped journal");
+
+        // 8. Backups.Prune ignores unrestorable backup when choosing schema representative and keeps newly created backup on clock rollback.
+        var pf=NewFixture(temp);
+        var pBackups=new Backups(pf.Root);
+        string pCfg=Path.Combine(pf.Client,"BepInEx","config");
+        File.WriteAllText(Path.Combine(pf.Saves,"profile.xml"),ProfileXml(29));
+        string goodV29=pBackups.Create(pf.Saves,pCfg,"0.8.0");
+        string badCatalogV29=pBackups.Create(pf.Saves,pCfg,"0.8.1");
+        // Valid hash manifest, but un-restorable mixed layout (extra uncatalogued file in saves/).
+        WriteRel(pBackups.PathOf(badCatalogV29),"saves/profiles/orphan/profile.xml",ProfileXml(29));
+        File.WriteAllText(Path.Combine(pf.Saves,"profile.xml"),ProfileXml(34));
+        for(int i=1;i<=4;i++) pBackups.Create(pf.Saves,pCfg,"0.9.0-playtest."+i,requireProfile:false,pinned:null,suspendPrune:false,
+            usable:b=>{ try { return File.Exists(Path.Combine(pBackups.PathOf(b.Id),"saves","profile.xml")) && !Directory.Exists(Path.Combine(pBackups.PathOf(b.Id),"saves","profiles","orphan")); } catch { return false; } });
+        Check(Directory.Exists(pBackups.PathOf(goodV29)),"unrestorable newer v29 backup does not displace older restorable v29 backup");
+        // Simulate clock rollback: pre-existing backups with future timestamps must not prune the brand-new backup ID.
+        for(int i=1;i<=3;i++) {
+            string futureId="20990101T00000"+i+"000Z-0.9.0";
+            string futureDir=pBackups.PathOf(futureId);
+            Directory.CreateDirectory(Path.Combine(futureDir,"saves"));
+            File.WriteAllText(Path.Combine(futureDir,"saves","profile.xml"),ProfileXml(34));
+            var fm=new BackupManifest { Schema=1, Id=futureId, From="0.9.0", Utc="2099-01-01T00:00:0"+i+".000Z", SaveSchema=34,
+                Files=new Dictionary<string,string> { { "saves/profile.xml", Hashes.FileHash(Path.Combine(futureDir,"saves","profile.xml")) } } };
+            Atomic.Save(Path.Combine(futureDir,"backup.json"),fm);
+        }
+        string newlyCreated=pBackups.Create(pf.Saves,pCfg,"0.9.0-playtest.9");
+        Check(Directory.Exists(pBackups.PathOf(newlyCreated)),"newly created backup survives pruning even after clock rollback");
+
+        // 9. ReleaseScan detects smoke build marker.
+        Check(ReleaseScan.Found(System.Text.Encoding.ASCII.GetBytes("SOLOSTONE_SMOKE_BUILD"),ReleaseScan.LauncherTokens()).Length==1,"ReleaseScan rejects SOLOSTONE_SMOKE_BUILD marker");
     }
 }

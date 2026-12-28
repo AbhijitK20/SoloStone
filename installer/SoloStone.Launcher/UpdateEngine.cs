@@ -60,7 +60,7 @@ namespace SoloStone
     {
         static string W(params string[] parts) => string.Concat(parts);
         static string[] Lab() => new[]{W("BattleNet","\\","Hearthstone"),W("HSOffline","Probe")};
-        public static string[] LauncherTokens() => Lab().Concat(new[]{W("SOLOSTONE_","TEST_CONTROL"),W("SOLOSTONE_","TEST_DISCOVERY"),W("SOLOSTONE_","TEST_UPDATE_BASE"),W("elevate-","request.txt"),W("Test","Control"),W("Test","Elevation"),W("Test","Discovery"),W("BF","FM")}).ToArray();
+        public static string[] LauncherTokens() => Lab().Concat(new[]{W("SOLOSTONE_","TEST_CONTROL"),W("SOLOSTONE_","TEST_DISCOVERY"),W("SOLOSTONE_","TEST_UPDATE_BASE"),W("SOLOSTONE_","SMOKE_BUILD"),W("elevate-","request.txt"),W("Test","Control"),W("Test","Elevation"),W("Test","Discovery"),W("BF","FM")}).ToArray();
         public static string[] PluginTokens() => Lab().Concat(new[]{W("client-check","-plant"),W("restore-","request"),W("enable-test","-control"),W("Tcp","Listener"),W("HS test ","control"),W("enable-","playtest"),W("benchmark-","ranks"),W("playtest-","opponent"),W("guide-cards-","fail.txt"),W("test-loaner-","group"),W("screenshot-","request"),W("hs-native-ui-","prototype"),W("HSNative","UIProbe"),W("Hearthstone","Offline"),W("local.hs.","native.ui.probe"),W("local.hs.","offline.probe")}).ToArray();
         public static string[] Found(byte[] binary,IEnumerable<string> tokens) => tokens.Where(token=>Has(binary,System.Text.Encoding.ASCII.GetBytes(token)) || Has(binary,System.Text.Encoding.Unicode.GetBytes(token))).ToArray();
         static bool Has(byte[] data,byte[] token) {
@@ -363,7 +363,7 @@ namespace SoloStone
             => Create(saveRoot,clientConfig,fromVersion,requireProfile:false,pinned:null,suspendPrune:false);
         internal string Create(string saveRoot,string clientConfig,string fromVersion,bool requireProfile)
             => Create(saveRoot,clientConfig,fromVersion,requireProfile,pinned:null,suspendPrune:false);
-        internal string Create(string saveRoot,string clientConfig,string fromVersion,bool requireProfile,ISet<string> pinned,bool suspendPrune=false) {
+        internal string Create(string saveRoot,string clientConfig,string fromVersion,bool requireProfile,ISet<string> pinned,bool suspendPrune=false,Func<BackupManifest,bool> usable=null) {
             var scan=Saves.Scan(saveRoot);
             DateTime now=DateTime.UtcNow; string id;
             while(true) {
@@ -383,7 +383,7 @@ namespace SoloStone
             if(manifest.Files.Count!=0) Hashes.Verify(partial,manifest.Files);
             Atomic.Save(Path.Combine(partial,"backup.json"),manifest);
             Directory.Move(partial,final);
-            Prune(pinned,suspendPrune);
+            Prune(pinned,suspendPrune,createdId:id,usable:usable);
             return id;
         }
         IEnumerable<string> Ids() => Directory.Exists(folder)
@@ -402,11 +402,12 @@ namespace SoloStone
                 yield return manifest;
             }
         }
-        void Prune(ISet<string> pinned=null,bool suspendPrune=false) {
+        void Prune(ISet<string> pinned=null,bool suspendPrune=false,string createdId=null,Func<BackupManifest,bool> usable=null) {
             foreach(string partial in Directory.GetDirectories(folder,".partial-*")) FsOps.DeleteTree(partial);
             if(suspendPrune) return;
             var all=List();
             var keepIds=new HashSet<string>(all.Take(Keep).Select(b=>b.Id),StringComparer.Ordinal);
+            if(!string.IsNullOrEmpty(createdId)) keepIds.Add(createdId);
             if(pinned!=null) foreach(string id in pinned) if(!string.IsNullOrEmpty(id)) keepIds.Add(id);
             int newestSchema=all.FirstOrDefault(b=>b.SaveSchema>0)?.SaveSchema??0;
             var keptSchemas=new HashSet<int>();
@@ -414,7 +415,7 @@ namespace SoloStone
                 if(b.SaveSchema<=0 || b.SaveSchema>=newestSchema || b.Files==null || !b.HasSavePayload || keptSchemas.Contains(b.SaveSchema)) continue;
                 try {
                     var verified=Verified(b.Id);
-                    if(verified.SaveSchema==b.SaveSchema && verified.HasSavePayload && keptSchemas.Add(b.SaveSchema))
+                    if(verified.SaveSchema==b.SaveSchema && verified.HasSavePayload && (usable==null || usable(verified)) && keptSchemas.Add(b.SaveSchema))
                         keepIds.Add(b.Id);
                 } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { }
             }
@@ -508,6 +509,7 @@ namespace SoloStone
         [DataMember(Name="before")] public InstallRecord Before;
         [DataMember(Name="after")] public InstallRecord After;
         [DataMember(Name="clientSwap", EmitDefaultValue=false)] public ClientSwap ClientSwap;
+        [DataMember(Name="previousJournal", EmitDefaultValue=false)] public SwapJournal PreviousJournal;
     }
     public enum UpdateOutcome { Nothing, Swapped, Held, NeedsConfirmation, Refused, Failed, NewerOffered, NeedsClientUpgrade }
     public sealed class UpdateResult
@@ -818,7 +820,7 @@ namespace SoloStone
                 catch(InvalidOperationException) { } // Gone or damaged: this try needs its own.
             }
             Say("Backing up your saves…");
-            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile:false,pinned:StablePinnedIds(),suspendPrune:StableBaselineUnreadable());
+            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile:false,pinned:StablePinnedIds(),suspendPrune:StableBaselineUnreadable(),usable:b=>RollbackCompatible(backups,b,b.SaveSchema));
             bool same=had!=null && had.Version==version && had.From==record.ReleaseVersion;
             Atomic.Save(AttemptsPath,new SwapAttempts { Version=version, From=record.ReleaseVersion, Failures=same?had.Failures:0, LastFailedUtc=same?had.LastFailedUtc:null, BackupId=id });
             return id;
@@ -846,6 +848,10 @@ namespace SoloStone
                     files[relative]=FsOps.CopyHashed(file,dst,CancellationToken.None);
                 }
                 CheckStagedFiles(partialApp,new LatestRelease { Version=record.ReleaseVersion, SaveSchema=info.SaveSchema },record);
+                if(!string.IsNullOrEmpty(backupId)) {
+                    try { new Backups(root).Verified(backupId); }
+                    catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { backupId=null; }
+                }
                 var baseline=new StableBaseline { Schema=1, Version=record.ReleaseVersion, SaveSchema=info.SaveSchema,
                     ClientVersion=record.ClientVersion, ClientFiles=new Dictionary<string,string>(record.Files,StringComparer.OrdinalIgnoreCase),
                     BackupId=backupId, Files=files };
@@ -1335,7 +1341,11 @@ namespace SoloStone
             TryDelete(journal.HoldReason!=null?Path.Combine(Updates,journal.To):StagedApp(journal.To),"undo:staged"); Point("undo:staged-done");
             TryDelete(Path.Combine(Releases,journal.From),"undo:release"); Point("undo:release-done");
             if(!SemVer.IsPrerelease(journal.From)) TryDelete(StableFolder,"undo:stable");
-            Atomic.Delete(JournalPath);
+            if(journal.PreviousJournal!=null && ValidJournal(journal.PreviousJournal)
+                && journal.PreviousJournal.Phase==SwapJournal.Swapped
+                && MatchesInstalledPair(InstallRecord.Load(root),journal.PreviousJournal.After))
+                Save(journal.PreviousJournal);
+            else Atomic.Delete(JournalPath);
         }
         void CopyAppToHelper() {
             string partial=HelperFolder+".partial";
@@ -1386,6 +1396,7 @@ namespace SoloStone
                 || !Safety.Same(journal.Before.Client,journal.After.Client) || journal.Before.InstallId!=journal.After.InstallId
                 || journal.Before.ReleaseVersion!=journal.From || journal.After.ReleaseVersion!=journal.To)) return false;
             Func<string,bool> owned=path=>!string.IsNullOrEmpty(path) && new[]{App,Releases,Updates,journal.Before.ClientPath}.Any(folder=>Safety.Within(Path.GetFullPath(path),folder));
+            if(journal.PreviousJournal!=null && (journal.PreviousJournal.PreviousJournal!=null || journal.PreviousJournal.Phase!=SwapJournal.Swapped || !ValidJournal(journal.PreviousJournal))) return false;
             return (string.IsNullOrEmpty(journal.Helper) || Safety.Within(Path.GetFullPath(journal.Helper),Updates)) && journal.Moves.All(move=>owned(move.Src) && owned(move.Dst));
         }
         // Committed means the new launcher is in place. From then on the swap only goes forward. An identical exe has no replace, so there the phase decides.
@@ -1627,8 +1638,19 @@ namespace SoloStone
             var scan=Saves.Scan(host.SaveRoot);
             if(baseline.SaveSchema<scan.MaxVersion) throw new InvalidOperationException("SoloStone "+baseline.Version+" cannot read your current saves.");
             ConfigRepair.ResumeBackup(record);
-            // Retain any prior Swapped journal until Save(journal) atomically replaces it.
+            // Preserve any prior Swapped journal so an aborted return before confirmation keeps health/rollback state.
+            SwapJournal priorSwapped=null;
+            if(File.Exists(JournalPath)) {
+                var prior=Atomic.TryRead<SwapJournal>(JournalPath);
+                if(ValidJournal(prior) && prior.Phase==SwapJournal.Swapped) priorSwapped=prior;
+            }
             var journal=Plan(record,new LatestRelease { Version=baseline.Version, SaveSchema=baseline.SaveSchema },StableAppFolder,client:null,allowDowngrade:true);
+            journal.PreviousJournal=priorSwapped;
+            string helperExe=Path.Combine(HelperFolder,"SoloStone.exe");
+            if(File.Exists(helperExe) && Safety.Same(Hashes.FileHash(helperExe),journal.ExeOld)) {
+                journal.Helper=HelperFolder;
+                journal.HelperSha=journal.ExeOld;
+            }
             bool switchedToCommit=false;
             try {
                 Save(journal); Point("phase:"+journal.Phase);
@@ -1731,7 +1753,7 @@ namespace SoloStone
         public BackupResult BackupNow(InstallRecord record) => CreateBackup(record,requireProfile:false);
         BackupResult CreateBackup(InstallRecord record,bool requireProfile) {
             var backups=new Backups(root);
-            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile,StablePinnedIds(),suspendPrune:StableBaselineUnreadable());
+            string id=backups.Create(host.SaveRoot,ClientConfig(record),record.ReleaseVersion,requireProfile,StablePinnedIds(),suspendPrune:StableBaselineUnreadable(),usable:b=>RollbackCompatible(backups,b,b.SaveSchema));
             backups.Verified(id); // Success is said only for a backup that reads back whole.
             return new BackupResult { BackupId=id, BackupDirectory=backups.PathOf(id), Message="Your saves were backed up to "+backups.PathOf(id)+"." };
         }

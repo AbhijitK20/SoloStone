@@ -62,12 +62,17 @@ def read_release_info(zip_path: str) -> dict:
     asset_name = os.path.basename(zip_path)
     if not valid_asset_name(asset_name):
         raise ValueError(f"Invalid asset file name: {asset_name}")
+    if "test-hooks" in asset_name.lower():
+        raise ValueError(f"Refusing TEST-HOOKS live-test archive: {asset_name}")
     size = os.path.getsize(zip_path)
     if size <= 0 or size > MAX_ASSET_BYTES:
         raise ValueError(f"Invalid release zip size: {size}")
     with zipfile.ZipFile(zip_path, "r") as zf:
-        if "release.json" not in zf.namelist():
+        names = set(zf.namelist())
+        if "release.json" not in names:
             raise ValueError("Release zip is missing release.json")
+        if "NOTICE.txt" not in names and "NOTICE" not in names:
+            raise ValueError("Release zip is missing NOTICE.txt or NOTICE")
         entry = zf.getinfo("release.json")
         if entry.file_size > MAX_RELEASE_JSON_BYTES:
             raise ValueError("release.json is larger than expected")
@@ -118,6 +123,8 @@ def validate_manifest(raw: bytes, zip_path: str) -> dict:
     digest = asset.get("sha256")
     if not valid_asset_name(name):
         raise ValueError(f"Invalid asset name in package.json: {name!r}")
+    if "test-hooks" in name.lower():
+        raise ValueError(f"Refusing TEST-HOOKS live-test archive: {name}")
     if not isinstance(size, int) or isinstance(size, bool) or size <= 0 or size > MAX_ASSET_BYTES:
         raise ValueError(f"Invalid asset size in package.json: {size!r}")
     if not isinstance(digest, str) or len(digest) != 64 or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):

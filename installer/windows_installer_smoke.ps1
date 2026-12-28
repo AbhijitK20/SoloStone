@@ -66,9 +66,10 @@ function Stop-StrayLaunchers([string]$InstallRoot) {
         if ($helpers.Count -eq 0) { break }
         Start-Sleep -Milliseconds 500
     }
+    $rootPrefix = $InstallRoot.TrimEnd('\') + '\'
     $procs = @(Get-CimInstance Win32_Process -Filter "Name='SoloStone.exe'" -ErrorAction SilentlyContinue)
     foreach ($proc in $procs) {
-        if ($proc.ExecutablePath -and $proc.ExecutablePath.StartsWith($InstallRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        if ($proc.ExecutablePath -and $proc.ExecutablePath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
             Write-Host "Stopping spawned launcher PID $($proc.ProcessId) ($($proc.CommandLine))"
             Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
         }
@@ -196,12 +197,11 @@ function Invoke-InnoWait([string]$Exe, [string[]]$Arguments, [string]$Label, [in
 }
 
 $originalFirewallProfiles = @{}
-$hadExistingRoot = Test-Path -LiteralPath $root
+if (Test-Path -LiteralPath $root) {
+    throw "Refusing to overwrite existing $root"
+}
 
 try {
-    if ($hadExistingRoot) {
-        throw "Refusing to overwrite existing $root"
-    }
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     $outDir = Join-Path $work 'out'
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
@@ -351,20 +351,34 @@ internal static class Program
     $signingPub = (& $Dotnet run --project $testsProj -c Release --no-build -- tool keygen $keysDir signing | Out-String).Trim()
     Assert-True ($LASTEXITCODE -eq 0 -and $signingPub.StartsWith('RW')) 'Generate throwaway signing key'
 
-    $launcherOut = Join-Path $work 'launcher-build'
     $launcherProj = Join-Path $repoRoot 'installer\SoloStone.Launcher\SoloStone.Launcher.csproj'
-    Invoke-Checked $Dotnet @(
-        'build', $launcherProj, '-c', 'Release', '-p:NuGetAudit=false',
-        '--output', $launcherOut,
-        "-p:SoloStoneRootKey=$rootPub",
-        "-p:SoloStoneSigningKey=$signingPub",
-        '-p:SoloStoneRepo=KeyStarr/SoloStone',
-        '-p:SoloStoneSeqFloor=0',
-        "-p:TestedClientFile=$testedClientPath",
-        "-p:ClientBindingsFile=$bindingsPath"
-    ) 'Build SoloStone.Launcher'
+    function Build-SmokeLauncher([string]$DestDir, [string]$InfoVersion) {
+        Invoke-Checked $Dotnet @(
+            'build', $launcherProj, '-c', 'Release', '-p:NuGetAudit=false',
+            '--output', $DestDir,
+            "-p:SoloStoneRootKey=$rootPub",
+            "-p:SoloStoneSigningKey=$signingPub",
+            '-p:SoloStoneRepo=KeyStarr/SoloStone',
+            '-p:SoloStoneSeqFloor=0',
+            '-p:SoloStoneSmokeBuild=true',
+            "-p:InformationalVersion=$InfoVersion",
+            "-p:TestedClientFile=$testedClientPath",
+            "-p:ClientBindingsFile=$bindingsPath"
+        ) "Build SoloStone.Launcher ($InfoVersion)"
+    }
+    $launcher081 = Join-Path $work 'launcher-build-0.8.1'
+    $launcherPt1 = Join-Path $work 'launcher-build-0.9.0-playtest.1'
+    $launcherPt2 = Join-Path $work 'launcher-build-0.9.0-playtest.2'
+    Build-SmokeLauncher $launcher081 '0.8.1'
+    Build-SmokeLauncher $launcherPt1 '0.9.0-playtest.1'
+    Build-SmokeLauncher $launcherPt2 '0.9.0-playtest.2'
 
-    $preflightClient = Invoke-ProcessWait (Join-Path $launcherOut 'SoloStone.exe') "check-client --source `"$clientDir`" --json"
+    $exeHash081 = Get-Sha256Upper (Join-Path $launcher081 'SoloStone.exe')
+    $exeHashPt1 = Get-Sha256Upper (Join-Path $launcherPt1 'SoloStone.exe')
+    $exeHashPt2 = Get-Sha256Upper (Join-Path $launcherPt2 'SoloStone.exe')
+    Assert-True (($exeHash081 -ne $exeHashPt1) -and ($exeHashPt1 -ne $exeHashPt2) -and ($exeHash081 -ne $exeHashPt2)) "Expected 3 distinct SoloStone.exe hashes across versions, got $exeHash081 / $exeHashPt1 / $exeHashPt2"
+
+    $preflightClient = Invoke-ProcessWait (Join-Path $launcher081 'SoloStone.exe') "check-client --source `"$clientDir`" --json"
     Assert-True ($preflightClient.ExitCode -eq 0) "check-client failed ($($preflightClient.ExitCode)): $($preflightClient.StdOut) $($preflightClient.StdErr)"
     Assert-True (($preflightClient.StdOut -match '"verdict"\s*:\s*"Allow"') -and ($preflightClient.StdOut -match '"exact"\s*:\s*true')) "Unexpected check-client verdict: $($preflightClient.StdOut) $($preflightClient.StdErr)"
     Write-Host "Pre-flight check-client passed: $($preflightClient.StdOut.Trim())"
@@ -379,9 +393,9 @@ internal static class Program
     $b081 = Join-Path $work 'bundle-0.8.1'
     $bPt1 = Join-Path $work 'bundle-0.9.0-playtest.1'
     $bPt2 = Join-Path $work 'bundle-0.9.0-playtest.2'
-    New-Bundle $launcherOut $b081 '0.8.1' 29 'v081'
-    New-Bundle $launcherOut $bPt1 '0.9.0-playtest.1' 34 'v090pt1'
-    New-Bundle $launcherOut $bPt2 '0.9.0-playtest.2' 34 'v090pt2'
+    New-Bundle $launcher081 $b081 '0.8.1' 29 'v081'
+    New-Bundle $launcherPt1 $bPt1 '0.9.0-playtest.1' 34 'v090pt1'
+    New-Bundle $launcherPt2 $bPt2 '0.9.0-playtest.2' 34 'v090pt2'
 
     $issPath = Join-Path $repoRoot 'installer\SoloStone.iss'
     Invoke-Checked $iscc @('/DAppVersion=0.8.1', "/DStageDir=$b081", '/DSetupBase=SoloStone-Setup-0.8.1', "/O$outDir", $issPath) 'Compile SoloStone-Setup-0.8.1.exe'
@@ -411,11 +425,12 @@ internal static class Program
 
     $setup081 = Join-Path $outDir 'SoloStone-Setup-0.8.1.exe'
     $setup081Log = Join-Path $work 'setup-0.8.1.log'
-    $setup081Exit = Invoke-InnoWait $setup081 @('/SILENT', '/SUPPRESSMSGBOXES', "/SOURCE=$clientDir", "/LOG=$setup081Log") 'SoloStone-Setup-0.8.1.exe'
+    $setup081Exit = Invoke-InnoWait $setup081 @('/SILENT', '/SUPPRESSMSGBOXES', "/SOURCE=`"$clientDir`"", "/LOG=`"$setup081Log`"") 'SoloStone-Setup-0.8.1.exe'
     Assert-True ($setup081Exit -eq 0) "SoloStone-Setup-0.8.1.exe exited $setup081Exit"
 
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'install.json')) 'install.json exists after 0.8.1 install'
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'app\SoloStone.exe')) 'app\SoloStone.exe exists'
+    Assert-True ((Get-Sha256Upper (Join-Path $root 'app\SoloStone.exe')) -eq $exeHash081) 'installed SoloStone.exe matches 0.8.1 hash'
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'app\unins000.exe')) 'app\unins000.exe exists'
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'app\.solostone-app')) 'app\.solostone-app exists'
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'client\Hearthstone.exe')) 'client\Hearthstone.exe exists'
@@ -435,11 +450,12 @@ internal static class Program
     Write-Host '=== [5/8] Live-testing real in-place upgrade (0.8.1 -> 0.9.0-playtest.1) ==='
     $setupPt1 = Join-Path $outDir 'SoloStone-Setup-0.9.0-playtest.1.exe'
     $setupPt1Log = Join-Path $work 'setup-0.9.0-playtest.1.log'
-    $setupPt1Exit = Invoke-InnoWait $setupPt1 @('/SILENT', '/SUPPRESSMSGBOXES', "/LOG=$setupPt1Log") 'SoloStone-Setup-0.9.0-playtest.1.exe'
+    $setupPt1Exit = Invoke-InnoWait $setupPt1 @('/SILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$setupPt1Log`"") 'SoloStone-Setup-0.9.0-playtest.1.exe'
     Assert-True ($setupPt1Exit -eq 0) "SoloStone-Setup-0.9.0-playtest.1.exe exited $setupPt1Exit"
 
     $recPt1 = Read-Json (Join-Path $root 'install.json')
     Assert-True ($recPt1.releaseVersion -eq '0.9.0-playtest.1') "Expected releaseVersion 0.9.0-playtest.1, got $($recPt1.releaseVersion)"
+    Assert-True ((Get-Sha256Upper (Join-Path $root 'app\SoloStone.exe')) -eq $exeHashPt1) 'installed SoloStone.exe replaced with 0.9.0-playtest.1 binary'
     $clientAfterStamp = (Get-Item -LiteralPath (Join-Path $root 'client\Hearthstone.exe')).LastWriteTimeUtc
     Assert-True ($clientAfterStamp -eq $clientBeforeStamp) "Client copy timestamp changed ($clientBeforeStamp -> $clientAfterStamp)"
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'app\unins000.exe')) 'unins000.exe preserved across in-place upgrade'
@@ -475,6 +491,7 @@ internal static class Program
         return ($j.phase -eq 'Swapped')
     } 60 'update-file swap to 0.9.0-playtest.2'
     Stop-StrayLaunchers $root
+    Assert-True ((Get-Sha256Upper (Join-Path $root 'app\SoloStone.exe')) -eq $exeHashPt2) 'installed SoloStone.exe replaced with 0.9.0-playtest.2 binary'
 
     $launchPt2 = Invoke-ProcessWait $launcherExe "launch --quiet --root `"$root`""
     Assert-True ($launchPt2.ExitCode -eq 0) "launch 0.9.0-playtest.2 failed ($($launchPt2.ExitCode)): $($launchPt2.StdOut) $($launchPt2.StdErr)"
@@ -508,6 +525,7 @@ internal static class Program
             (-not (Test-Path -LiteralPath (Join-Path $root 'releases\.stable')))
     } 60 'return-to-stable completion back to 0.8.1'
     Stop-StrayLaunchers $root
+    Assert-True ((Get-Sha256Upper (Join-Path $root 'app\SoloStone.exe')) -eq $exeHash081) 'installed SoloStone.exe restored to 0.8.1 binary'
 
     $restoredSave = Get-Content -LiteralPath $saveFile -Raw
     Assert-True ($restoredSave -match '<Version>29</Version>') "Expected restored save version 29, got: $restoredSave"
@@ -517,7 +535,7 @@ internal static class Program
 
     Write-Host '=== [8/8] Live-testing real unins000.exe /SILENT uninstall ==='
     $uninstLog = Join-Path $work 'uninstall.log'
-    $uninstExit = Invoke-InnoWait (Join-Path $root 'app\unins000.exe') @('/SILENT', '/SUPPRESSMSGBOXES', "/LOG=$uninstLog") 'unins000.exe'
+    $uninstExit = Invoke-InnoWait (Join-Path $root 'app\unins000.exe') @('/SILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$uninstLog`"") 'unins000.exe'
     Assert-True ($uninstExit -eq 0) "unins000.exe exited $uninstExit"
 
     Wait-Until {
@@ -554,7 +572,7 @@ finally {
             Set-NetFirewallProfile -Profile $toDisable -Enabled False -ErrorAction SilentlyContinue
         }
     }
-    if (-not $hadExistingRoot -and (Test-Path -LiteralPath $root)) {
+    if (Test-Path -LiteralPath $root) {
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
     }
     if (Test-Path -LiteralPath $work) {
