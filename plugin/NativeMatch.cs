@@ -1661,8 +1661,11 @@ public sealed class NativeMatch
         send(17, packet);
     }
 
+    private static readonly HashSet<string> DefaultOpposingConcealSources =
+        new HashSet<string>(StringComparer.Ordinal) { "TIME_041", "DRG_306", "REV_022" };
+
     private bool UsesDefaultOpposingConceal(PowerEntityChoices choices) =>
-        Game.IdEntityDic.TryGetValue(choices.SourceId, out var source) && source.Card.Id == "TIME_041";
+        Game.IdEntityDic.TryGetValue(choices.SourceId, out var source) && DefaultOpposingConcealSources.Contains(source.Card.Id);
 
     // Native reveal of the opposing backs, polled once per NPC frame while one is pending.
     private void ObserveOpposingChoiceReveal()
@@ -8159,7 +8162,7 @@ public sealed class NativeMatch
     // and the guess was right when it was chosen. Without that row the spell never ends: the choice stays (clientChoiceId,
     // mustWaitForChoices) and the power queue stays stalled (#115, lane 1 2026-11-15). The row may only exist in the ANSWER's history:
     // earlier it would give the correct card away.
-    private static readonly HashSet<string> GuessChoiceSources = new HashSet<string>(StringComparer.Ordinal) { "TIME_041", "UNG_035", "CORE_UNG_035", "REV_022" };
+    private static readonly HashSet<string> GuessChoiceSources = new HashSet<string>(StringComparer.Ordinal) { "TIME_041", "UNG_035", "CORE_UNG_035", "REV_022", "DRG_306" };
     private (int Source, int Target)? guessResult;
 
     // Offers are client ids; toEngine maps one to its engine entity; picks are engine ids. With no correct offer (the enemy hand was
@@ -8171,11 +8174,25 @@ public sealed class NativeMatch
             || !Game.IdEntityDic.TryGetValue(choices.SourceId, out var source) || !GuessChoiceSources.Contains(source.Card.Id)) return null;
         var chosen = new HashSet<int>(picks ?? Enumerable.Empty<int>());
         // Curious Glimmerroot (legacy ChoiceAction.GLIMMERROOT, same client conceal spell, lane 1 2026-11-15): the correct offer is the
-        // card that started in the opponent's deck; Forefather marks it with CorrectAnswer.
+        // card that started in the opponent's deck; Envoy of Lazul (DRG_306) checks the opponent's current hand directly;
+        // Forefather (TIME_041) and Murloc Holmes (REV_022) mark offers with CorrectAnswer.
         var opponentDeck = source.Controller.Opponent.DeckCards.Select(card => card.Id).ToHashSet(StringComparer.Ordinal);
         bool glimmerroot = source.Card.Id.EndsWith("UNG_035", StringComparison.Ordinal);
-        int target = offers.FirstOrDefault(id => Game.IdEntityDic.TryGetValue(toEngine(id), out var offer)
-            && (glimmerroot ? opponentDeck.Contains(offer.Card.Id) : offer[SabberStoneCore.Actions.DiscoverRealRules.CorrectAnswer] == 1));
+        bool envoy = source.Card.Id == "DRG_306";
+        int target;
+        if (envoy)
+        {
+            bool InOpponentHand(IPlayable offer) => source.Controller.Opponent.HandZone.Any(h => h.Card.IsSameCardAs(offer.Card));
+            // Prefer a chosen offer that matches the opponent's hand so right/wrong reveal always agrees with EnvoyResolve.
+            target = offers.FirstOrDefault(id => chosen.Contains(toEngine(id)) && Game.IdEntityDic.TryGetValue(toEngine(id), out var offer) && InOpponentHand(offer));
+            if (target == 0)
+                target = offers.FirstOrDefault(id => Game.IdEntityDic.TryGetValue(toEngine(id), out var offer) && InOpponentHand(offer));
+        }
+        else
+        {
+            target = offers.FirstOrDefault(id => Game.IdEntityDic.TryGetValue(toEngine(id), out var offer)
+                && (glimmerroot ? opponentDeck.Contains(offer.Card.Id) : offer[SabberStoneCore.Actions.DiscoverRealRules.CorrectAnswer] == 1));
+        }
         if (target == 0) target = offers.FirstOrDefault(id => !chosen.Contains(toEngine(id)));
         return target != 0 ? (choices.SourceId, target) : ((int, int)?)null;
     }
@@ -8639,7 +8656,7 @@ public sealed class NativeMatch
             && TagValue(entity.Tags, GameTag.ZONE) == (int)EngineZone.SETASIDE
             && TagValue(entity.Tags, SabberStoneCore.Actions.Generic.PrivateDecisionOfferTag) != 0
             && Game.IdEntityDic.TryGetValue(TagValue(entity.Tags, GameTag.CREATOR), out var choiceSource)
-            && choiceSource.Card.Id == "TIME_041";
+            && choiceSource.Card.Id is "TIME_041" or "DRG_306";
 #endif
         return new PegasusGame.PowerHistoryEntity
         {
