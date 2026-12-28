@@ -615,8 +615,11 @@ internal static class LocalUiTextChecks
                         id + " save.delete.date avoids English month/weekday names");
                 }
 
-                check(table["options.countdown"].Contains('\n') && table["options.deck-inference"].Contains('\n'),
-                    id + " two-line option labels contain a newline");
+                string[] countdownLines = table["options.countdown"].Split('\n');
+                string[] inferenceLines = table["options.deck-inference"].Split('\n');
+                check(countdownLines.Length == 2 && countdownLines.All(line => !string.IsNullOrWhiteSpace(line))
+                    && inferenceLines.Length == 2 && inferenceLines.All(line => !string.IsNullOrWhiteSpace(line)),
+                    id + " two-line option labels have exactly two non-empty lines");
 
                 for (int i = 0; i < NativeCreditsText.PageCount; i++)
                 {
@@ -624,18 +627,20 @@ internal static class LocalUiTextChecks
                     string title = table[entry.TitleKey];
                     string body = table[entry.BodyKey];
                     string[] lines = body.Split('\n');
+                    string header = NativeCreditsText.PageHeader(i, title);
                     check(!string.IsNullOrWhiteSpace(title)
-                        && NativeCreditsText.PageHeader(i, title) == title + " (" + (i + 1) + "/" + NativeCreditsText.PageCount + ")",
+                        && header == title + " (" + (i + 1) + "/" + NativeCreditsText.PageCount + ")",
                         id + " Credits title formats cleanly on page " + i);
                     check(body.Length <= 900 && lines.Length <= 14 && lines.All(line => line.Length <= 115)
                         && !body.Contains("—", StringComparison.Ordinal) && !body.Contains("<@", StringComparison.Ordinal)
                         && !body.Contains("<i>", StringComparison.Ordinal) && !body.Any(char.IsSurrogate),
                         id + " Credits page " + i + " fits budget and uses safe plain text");
 
+                    string context = header + " " + body;
                     var pageSnap = new UiSnapshot();
                     if (NativeCreditsText.HasNext(i))
-                        pageSnap.Elements.Add(new UiElement { Id = NativeCreditsText.NextId, Type = "Button", Label = NativeCreditsText.NextLabel, Context = body });
-                    pageSnap.Elements.Add(new UiElement { Id = NativeCreditsText.CloseId, Type = "Button", Label = NativeCreditsText.CloseLabel, Context = body });
+                        pageSnap.Elements.Add(new UiElement { Id = NativeCreditsText.NextId, Type = "Button", Label = NativeCreditsText.NextLabel, Context = context });
+                    pageSnap.Elements.Add(new UiElement { Id = NativeCreditsText.CloseId, Type = "Button", Label = NativeCreditsText.CloseLabel, Context = context });
                     UiRules.Finish(pageSnap);
                     check(pageSnap.Elements.All(e => e.Denied == null), id + " TestControl allows Credits dialog buttons on page " + i);
                 }
