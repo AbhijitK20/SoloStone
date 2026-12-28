@@ -58,7 +58,7 @@ namespace SoloStone
             this.ops = ops;
             model = new LauncherModel(warningPreAccepted);
             runner = new LauncherRunner(model, ops, a => Ui.Post(this, () => { a(); Render(); }));
-            Icon = Ui.AppIcon(); Name = "launcher"; Text = Texts.AppName; StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(620, 650); MinimumSize = new Size(520, 500);
+            Icon = Ui.AppIcon(); Name = "launcher"; Text = Texts.AppName; StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(660, 650); MinimumSize = new Size(540, 500);
             AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96F, 96F); Font = SystemFonts.MessageBoxFont; MaximizeBox = false;
             title.Font = new Font(Font.FontFamily, Font.Size * 1.6f, FontStyle.Bold);
             var header = new Panel { Name = "launcher.header", Dock = DockStyle.Top, Height = 64, Padding = new Padding(20, 10, 20, 10) };
@@ -80,7 +80,7 @@ namespace SoloStone
                 restore.ForeColor = Color.White; restore.UseVisualStyleBackColor = false;
             }
             uninstall.FlatStyle = FlatStyle.Flat; uninstall.FlatAppearance.BorderSize = 0; uninstall.ForeColor = Color.FromArgb(65, 90, 120);
-            uninstall.MinimumSize = Size.Empty; uninstall.Padding = Padding.Empty;
+            uninstall.MinimumSize = new Size(64, 24); uninstall.Padding = Padding.Empty;
             updateButtons.Controls.AddRange(new Control[] { skip, updateNow, later, skipVersion, installUpdate });
             switchBox.Margin = new Padding(0, 6, 16, 0); installFromFile.Margin = Padding.Empty;
             updateTools.Controls.AddRange(new Control[] { switchBox, installFromFile });
