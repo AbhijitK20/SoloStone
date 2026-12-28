@@ -11,7 +11,7 @@ internal sealed class ParallelLethalSearch
 {
     private readonly LethalJob[] workers = new LethalJob[2];
     private readonly List<string>[] faults = { new List<string>(), new List<string>() };
-    private readonly Action<string> report;
+    private readonly FairBotState state;
     private readonly Action charge;
     private readonly Action<int> beforeWorker;
     private Task[] running;
@@ -24,6 +24,15 @@ internal sealed class ParallelLethalSearch
         do { previous = Interlocked.Read(ref deadline); if (limit >= previous) return; }
         while (Interlocked.CompareExchange(ref deadline, limit, previous) != previous);
     }
+    // Pool-authorized continuation: extends an unfinished search's deadline without touching LimitMilliseconds' tighten-only rule.
+    internal void ExtendMilliseconds(double milliseconds)
+    {
+        if (IsDone || Volatile.Read(ref cancelled) != 0) return;
+        long limit = Stopwatch.GetTimestamp() + (long)(Math.Max(0, milliseconds) * Stopwatch.Frequency / 1000);
+        long previous;
+        do { previous = Interlocked.Read(ref deadline); if (limit <= previous) return; }
+        while (Interlocked.CompareExchange(ref deadline, limit, previous) != previous);
+    }
     internal int Nodes => Volatile.Read(ref nodes);
     internal int Deepest => workers.Max(worker => worker.Deepest);
     internal bool IsDone { get; private set; }
@@ -33,7 +42,8 @@ internal sealed class ParallelLethalSearch
     {
         if (state == null) throw new ArgumentNullException(nameof(state));
         if (cap < 0) throw new ArgumentOutOfRangeException(nameof(cap));
-        this.charge = charge; this.beforeWorker = beforeWorker; report = state.FaultReporter;
+        this.state = state;
+        this.charge = charge; this.beforeWorker = beforeWorker;
         var actions = LethalJob.OrderedActions(state);
         for (int i = 0; i < workers.Length; i++)
         {
@@ -71,6 +81,7 @@ internal sealed class ParallelLethalSearch
         if (running[0].IsCompleted && workers[0].Result.Outcome == LethalOutcome.Found)
         {
             Interlocked.Exchange(ref cancelled, 1);
+            if (!running.All(task => task.IsCompleted)) return;
             Task.WaitAll(running); Collect();
             Finish(LethalOutcome.Found, workers[0].Result.Line);
         }
@@ -97,6 +108,7 @@ internal sealed class ParallelLethalSearch
     private void Collect()
     {
         while (charged < Nodes) { charged++; charge?.Invoke(); }
+        var report = state.FaultReporter;
         for (int i = 0; i < faults.Length; i++)
         {
             foreach (var line in faults[i]) report?.Invoke(line);

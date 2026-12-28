@@ -53,6 +53,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     private long nominalDeadlineBits = BitConverter.DoubleToInt64Bits(double.PositiveInfinity);
     private long workerFinishedAtBits = BitConverter.DoubleToInt64Bits(-1.0);
     private bool runValidationMode;
+    private bool bgDeadlineSet;
 
     // Deferred plan-cap handoff: only written on main thread while paused, read/cleared on worker thread while running.
     private bool hasProvidedCap;
@@ -92,8 +93,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         Action<Action<string>> rebindFaultReporter, Action<string> originalFaultReporter)
     {
         if (!synchronousNpc && backgroundNpc && job != null && !job.IsDone
-            && !(job is INpcOffloadSearch)
-            && !((job is INpcBackgroundSearch bg) && (bg.BackgroundClock || bg.Waiting)))
+            && !(job is INpcOffloadSearch))
             return new BackgroundDecisionJob(job, rebindFaultReporter, originalFaultReporter);
         return job;
     }
@@ -193,6 +193,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                 }
                 else
                 {
+                    var bg = inner as INpcBackgroundSearch;
+                    bool bgClock = bg != null && bg.BackgroundClock;
                     while (!inner.IsDone && Volatile.Read(ref cancelled) == 0)
                     {
                         if ((inner as INpcPassValidation)?.Validating == true)
@@ -209,6 +211,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                         // Separate serial lethal/recheck budget (matches NpcTurnRunner.lethalScheduler).
                         var currentLethal = (inner as INpcLethalSearch)?.LethalSearch;
                         bool lethalPending = currentLethal != null && !currentLethal.IsDone;
+                        bool bgRunning = bgClock && bg.BackgroundRunning;
+                        bool anyLethalPending = lethalPending || bgRunning;
                         bool preparing = (inner as INpcPreparedDecision)?.Preparing == true;
                         if (lethalPending
                             && (!preparing || localOwnerNodes >= ownerBudget)
@@ -222,7 +226,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                             stepsInThisRun++;
                             if (clock() >= nominalDeadlineMs)
                                 Interlocked.Exchange(ref usedLatePool, 1);
-                            bool stillLethal = !currentLethal.IsDone;
+                            bool stillLethal = !currentLethal.IsDone || (bgClock && bg.BackgroundRunning);
                             Volatile.Write(ref publishedLethalActive, stillLethal);
                             if (stepsInThisRun == 1 || (stepsInThisRun & 31) == 0 || !stillLethal)
                                 PublishSnapshots();
@@ -250,9 +254,37 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                             continue;
                         }
 
+                        // Wait on inner parallel lethal workers (Steam Deck path) off the main thread.
+                        if (bgClock && (bg.Waiting || (localOwnerNodes >= ownerBudget && bg.BackgroundRunning)))
+                        {
+                            int prevBgNodes = bg.BackgroundNodes;
+                            double prevTime = clock();
+                            bg.PollBackground();
+                            int curBgNodes = bg.BackgroundNodes;
+                            bool stillRunning = bg.BackgroundRunning;
+                            Volatile.Write(ref publishedBackgroundNodes, curBgNodes);
+                            Volatile.Write(ref publishedLethalActive, stillRunning || lethalPending);
+                            if (stillRunning && clock() >= nominalDeadlineMs)
+                                Interlocked.Exchange(ref usedLatePool, 1);
+                            if (!stillRunning) PublishSnapshots();
+                            if (inner.IsDone) break;
+                            if (inner.LethalResult == "found") continue;
+                            if (bg.Waiting || (localOwnerNodes >= ownerBudget && stillRunning))
+                            {
+                                if (clock() >= deadlineMs)
+                                {
+                                    localPause = PauseDeadlineReached;
+                                    break;
+                                }
+                                if (curBgNodes == prevBgNodes && clock() == prevTime)
+                                    Thread.Sleep(1);
+                                continue;
+                            }
+                        }
+
                         // Once lethal search is finished, ordinary planning must never spend a lethal-only extension
                         // (late-lethal pool or DecisionFloor lethal floor).
-                        if (!lethalPending && stepsInThisRun > 0 && clock() >= Math.Min(deadlineMs, nominalDeadlineMs))
+                        if (!anyLethalPending && stepsInThisRun > 0 && clock() >= Math.Min(deadlineMs, nominalDeadlineMs))
                         {
                             localPause = PauseDeadlineReached;
                             break;
@@ -266,7 +298,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                         }
 
                         // Overflow lethal or preparing steps while lethal is still pending can cross nominalDeadlineMs.
-                        if (lethalPending && clock() >= nominalDeadlineMs)
+                        if (anyLethalPending && clock() >= nominalDeadlineMs)
                             Interlocked.Exchange(ref usedLatePool, 1);
 
                         // Publish workerOwnerNodes monotonically: commit on return (when not deferred) or in catch
@@ -282,7 +314,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                         }
                         localOwnerNodes++;
                         Interlocked.Exchange(ref workerOwnerNodes, localOwnerNodes);
-                        if (lethalPending && clock() >= nominalDeadlineMs)
+                        if (anyLethalPending && clock() >= nominalDeadlineMs)
                             Interlocked.Exchange(ref usedLatePool, 1);
                         stepsInThisRun++;
                         if ((inner as INpcPassValidation)?.Validating == true)
@@ -385,6 +417,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
 
     // INpcOffloadSearch
     public bool OffloadRunning => Volatile.Read(ref workerState) == StateRunning;
+    public bool HasInnerBackground => hasInnerBackground;
     public bool HasInnerLethalSearch => hasInnerLethalSearch;
     public bool LethalActive => Volatile.Read(ref publishedLethalActive);
     public bool NeedsPlanCap => Volatile.Read(ref workerState) == StatePaused
@@ -434,6 +467,16 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         Volatile.Write(ref pauseReason, PauseNone);
         Interlocked.Exchange(ref cancelled, 0);
         Interlocked.Exchange(ref workerFinishedAtBits, BitConverter.DoubleToInt64Bits(-1.0));
+        if (!validationMode && inner is INpcBackgroundSearch bg && bg.BackgroundClock)
+        {
+            if (bgDeadlineSet && windowMilliseconds > nominalWindowMilliseconds && inner is GoldenDecisionJob golden)
+                golden.ExtendBackgroundDeadline(windowMilliseconds);
+            else
+            {
+                bg.LimitBackground(windowMilliseconds);
+                bgDeadlineSet = true;
+            }
+        }
         Volatile.Write(ref workerState, StateRunning);
         worker = Task.Run(RunWorker);
     }
@@ -449,6 +492,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     {
         JoinWorker();
         (inner as INpcBackgroundSearch)?.StopBackground();
+        DrainFaults();
+        PublishSnapshots();
     }
 
     // INpcSearchContinuation
@@ -468,6 +513,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         }
         lastStopCutWork = true;
         var decision = (inner as INpcSearchContinuation)?.StopSearch(stop);
+        DrainFaults();
         PublishSnapshots();
         if (decision != null || inner.IsDone)
         {
@@ -502,6 +548,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         GoldenDecision decision = (inner as INpcPassValidation)?.Validating == true
             ? ((INpcPassValidation)inner).StopValidation()
             : (inner as INpcSearchContinuation)?.StopSearch(SearchStop.Clock);
+        DrainFaults();
         PublishSnapshots();
         if (decision != null || inner.IsDone)
         {

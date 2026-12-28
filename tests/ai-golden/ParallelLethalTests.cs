@@ -175,4 +175,38 @@ public static class ParallelLethalTests
         }
         finally { GoldenPilot.ParallelLethalEnabled = false; }
     }
+
+    public static void TestPollIsNonBlockingOnPartition0EarlyWin()
+    {
+        var game = LethalTests.Fixture("fissure");
+        var state = LethalTests.View(game);
+        using (var p1Entered = new ManualResetEventSlim())
+        using (var p1Release = new ManualResetEventSlim())
+        {
+            var job = new ParallelLethalSearch(state, 4000, beforeWorker: i => {
+                if (i == 1) { p1Entered.Set(); p1Release.Wait(5000); }
+            });
+            job.Poll();
+            Check(p1Entered.Wait(5000), "partition 1 did not enter gate");
+            var tasks = (System.Threading.Tasks.Task[])typeof(ParallelLethalSearch)
+                .GetField("running", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(job);
+            var workers = (LethalJob[])typeof(ParallelLethalSearch)
+                .GetField("workers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(job);
+            var wait = Stopwatch.StartNew();
+            while ((!tasks[0].IsCompleted || workers[0].Result.Outcome != LethalOutcome.Found) && wait.ElapsedMilliseconds < 5000)
+                Thread.Sleep(5);
+            Check(tasks[0].IsCompleted && workers[0].Result.Outcome == LethalOutcome.Found && !tasks[1].IsCompleted,
+                "expected partition 0 lethal while partition 1 is still gated");
+            var pollTimer = Stopwatch.StartNew();
+            job.Poll();
+            pollTimer.Stop();
+            Check(!job.IsDone && pollTimer.ElapsedMilliseconds < 500,
+                "Poll blocked on partition 1 after partition 0 early win (" + pollTimer.ElapsedMilliseconds + " ms)");
+            p1Release.Set();
+            wait.Restart();
+            while (!job.IsDone && wait.ElapsedMilliseconds < 5000) { job.Poll(); Thread.Yield(); }
+            Check(job.IsDone && job.Result.Outcome == LethalOutcome.Found && job.Nodes == job.Result.Nodes,
+                "non-blocking Poll did not complete with Found after partition 1 exited");
+        }
+    }
 }

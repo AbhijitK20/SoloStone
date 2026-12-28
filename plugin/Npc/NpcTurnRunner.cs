@@ -45,6 +45,7 @@ internal interface INpcBackgroundSearch
 internal interface INpcOffloadSearch
 {
     bool OffloadRunning { get; }
+    bool HasInnerBackground { get; }
     bool HasInnerLethalSearch { get; }
     bool LethalActive { get; }
     bool NeedsPlanCap { get; }
@@ -270,11 +271,12 @@ public sealed class NpcTurnRunner
         (job as INpcBackgroundSearch)?.StopBackground();
         if (job is INpcOffloadSearch offload)
         {
+            bool innerWasActive = offload.OffloadRunning || offload.LethalActive;
             offload.StopOffload();
             SyncOffload(offload);
             if (decision == null && offloadBilledUntil >= 0)
             {
-                double activeEnd = offload.WorkerFinishedAt;
+                double activeEnd = innerWasActive ? clock() : offload.WorkerFinishedAt;
                 double extra = activeEnd >= 0 ? Math.Max(0, Math.Min(clock(), activeEnd) - offloadBilledUntil) : 0;
                 SearchMilliseconds += extra; decisionSearch += extra;
             }
@@ -390,7 +392,7 @@ public sealed class NpcTurnRunner
         Func<string, GoldenDecision> chooseFallback = reason => { selectingFallback = true; return fallback(reason); };
         if (job is INpcOffloadSearch offloadGap && offloadBilledUntil >= 0)
         {
-            double activeEnd = offloadGap.OffloadRunning ? start : offloadGap.WorkerFinishedAt;
+            double activeEnd = (offloadGap.OffloadRunning || offloadGap.LethalActive) ? start : offloadGap.WorkerFinishedAt;
             sliceGap = activeEnd >= 0 ? Math.Max(0, Math.Min(start, activeEnd) - offloadBilledUntil) : 0;
         }
         else
@@ -424,7 +426,7 @@ public sealed class NpcTurnRunner
                     if (job is INpcOffloadSearch initialOffload)
                     {
                         initialOffload.ConfigureOffload(clock, scheduler.RemainingNodes, profile.Budget.LethalNodes + GoldenDecisionJob.LethalExtraNodes);
-                        lethalWorkers = (job as INpcBackgroundSearch)?.BackgroundClock == true ? 2
+                        lethalWorkers = initialOffload.HasInnerBackground ? 2
                             : initialOffload.HasInnerLethalSearch ? 1 : 0;
                         (job as INpcPlanNodeCap)?.CapPlanNodes(LivePlanNodes);
                     }
@@ -645,7 +647,7 @@ public sealed class NpcTurnRunner
             if (decision == null && job is INpcOffloadSearch runningOffload)
             {
                 workersSince = -1;
-                bool running = runningOffload.OffloadRunning;
+                bool running = runningOffload.OffloadRunning || runningOffload.LethalActive;
                 double finishedAt = running ? -1 : runningOffload.WorkerFinishedAt;
                 offloadBilledUntil = running || finishedAt > now
                     ? (offloadBilledUntil >= 0 ? Math.Max(offloadBilledUntil, now) : now)

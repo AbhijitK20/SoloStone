@@ -308,6 +308,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     public bool BackgroundClock => parallel != null;
     public bool BackgroundRunning => parallel != null && !parallel.IsDone;
     public void LimitBackground(double milliseconds) { parallel?.LimitMilliseconds(milliseconds); }
+    internal void ExtendBackgroundDeadline(double milliseconds) { parallel?.ExtendMilliseconds(milliseconds); }
     public bool Waiting => parallel != null && !parallel.IsDone
         && (planner != null && planner.IsDone || !Preparing && cap <= (minimum?.Nodes ?? 0));
     public void PollBackground() { parallel?.Poll(); }

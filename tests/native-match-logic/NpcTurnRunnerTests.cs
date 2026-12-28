@@ -2089,12 +2089,77 @@ internal static class NpcTurnRunnerTests
                 "BackgroundNpc=false must not wrap");
             Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(doneJob, synchronousNpc: false, backgroundNpc: true, null, null), doneJob),
                 "already-done job (e.g. ReadyNpcDecision) must not wrap");
-            Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(deckParallel, synchronousNpc: false, backgroundNpc: true, null, null), deckParallel),
-                "Steam Deck parallel lethal job (BackgroundClock/Waiting) must not wrap");
+            var wrappedDeck = BackgroundDecisionJob.WrapIfEligible(deckParallel, synchronousNpc: false, backgroundNpc: true, null, null);
+            Check(wrappedDeck is BackgroundDecisionJob deckBg && deckBg.HasInnerBackground,
+                "Steam Deck parallel lethal job (BackgroundClock) must wrap in BackgroundDecisionJob with HasInnerBackground=true");
             var wrapped = BackgroundDecisionJob.WrapIfEligible(unfinished, synchronousNpc: false, backgroundNpc: true, null, null);
             Check(wrapped is BackgroundDecisionJob, "eligible live serial job should wrap in BackgroundDecisionJob");
             Check(ReferenceEquals(BackgroundDecisionJob.WrapIfEligible(wrapped, synchronousNpc: false, backgroundNpc: true, null, null), wrapped),
                 "already-wrapped BackgroundDecisionJob must not double-wrap");
+        }
+        // 4. Real Steam Deck ParallelLethalEnabled + BackgroundDecisionJob offload parity & Cancel() safety.
+        {
+            bool prevParallel = GoldenPilot.ParallelLethalEnabled;
+            try
+            {
+                GoldenPilot.ParallelLethalEnabled = true;
+                var game = BuildSimpleParityGame(9091);
+                var profile = NpcCatalog.All.First(p => p.Budget.TurnWallSeconds > 0);
+                var pilot = new GoldenPilot(profile);
+                var log = new List<string>();
+                int acted = 0;
+                BackgroundDecisionJob lastBg = null;
+                var runner = new NpcTurnRunner(profile, "deck-offload", () => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                    () => acted == 0,
+                    () => new GoldenContext(game.Turn, 1, 9091, profile),
+                    ctx => {
+                        var view = pilot.Options.FairViewFactory(game, game.CurrentPlayer.PlayerId, ctx.ArtificialSeed, DeckStyle.Tempo);
+                        var inner = pilot.Begin(view, ctx);
+                        var wrapped = BackgroundDecisionJob.WrapIfEligible(inner, synchronousNpc: false, backgroundNpc: true, r => view.FaultReporter = r, null);
+                        lastBg = wrapped as BackgroundDecisionJob;
+                        return wrapped;
+                    },
+                    reason => new GoldenDecision(BotAction.From(EndTurnTask.Any(game.CurrentPlayer)), 0, 0, 1, "Fallback", reason, null),
+                    d => acted++, () => true, line => log.Add(line));
+                runner.Start();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (runner.Active && sw.ElapsedMilliseconds < 15000) { runner.Tick(); System.Threading.Thread.Sleep(2); }
+                Check(acted == 1 && lastBg != null && lastBg.HasInnerBackground && lastBg.WorkerNodes > 0,
+                    $"Steam Deck parallel job should run off-thread inside BackgroundDecisionJob: acted={acted} bg={(lastBg != null)} hasInnerBg={lastBg?.HasInnerBackground} workerNodes={lastBg?.WorkerNodes} innerBgNodes={lastBg?.InnerBackgroundNodes} log={string.Join(" | ", log)}");
+                Check(log.Any(l => l.Contains("lethalWorkers=2")),
+                    "Steam Deck offloaded decision must log lethalWorkers=2: " + string.Join(" | ", log));
+
+                // Cancel mid-search leaves zero running workers or exceptions.
+                acted = 0; lastBg = null;
+                var cancelPilot = new GoldenPilot(profile);
+                var cancelRunner = new NpcTurnRunner(profile, "deck-cancel", () => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                    () => acted == 0,
+                    () => new GoldenContext(game.Turn, 2, 9092, profile),
+                    ctx => {
+                        var view = cancelPilot.Options.FairViewFactory(game, game.CurrentPlayer.PlayerId, ctx.ArtificialSeed, DeckStyle.Tempo);
+                        var inner = cancelPilot.Begin(view, ctx);
+                        var wrapped = BackgroundDecisionJob.WrapIfEligible(inner, synchronousNpc: false, backgroundNpc: true, r => view.FaultReporter = r, null);
+                        lastBg = wrapped as BackgroundDecisionJob;
+                        return wrapped;
+                    },
+                    reason => new GoldenDecision(BotAction.From(EndTurnTask.Any(game.CurrentPlayer)), 0, 0, 1, "Fallback", reason, null),
+                    d => acted++, () => true, line => { });
+                cancelRunner.Start();
+                var cancelWait = System.Diagnostics.Stopwatch.StartNew();
+                while ((lastBg == null || (!lastBg.OffloadRunning && lastBg.WorkerNodes == 0)) && cancelWait.ElapsedMilliseconds < 5000)
+                {
+                    cancelRunner.Tick();
+                    System.Threading.Thread.Sleep(1);
+                }
+                Check(lastBg != null && (lastBg.OffloadRunning || lastBg.WorkerNodes > 0),
+                    "Cancel regression test must launch the Steam Deck worker before cancelling");
+                cancelRunner.Cancel();
+                int nodesAfterCancel = lastBg.WorkerNodes;
+                Check(!lastBg.OffloadRunning && !lastBg.LethalActive, "Cancel must stop offloaded Steam Deck worker and parallel lethal cleanly");
+                System.Threading.Thread.Sleep(25);
+                Check(lastBg.WorkerNodes == nodesAfterCancel, "Cancelled Steam Deck worker must not advance nodes after Cancel");
+            }
+            finally { GoldenPilot.ParallelLethalEnabled = prevParallel; }
         }
         Console.WriteLine("PASS BackgroundDecisionJob pass validation off-thread/wall-guard, idle gap no-false-cut, snapshot ordering, and WrapIfEligible gate");
     }
@@ -2371,6 +2436,7 @@ internal static class NpcTurnRunnerTests
         { this.action = action; this.clock = clock; this.completeAt = completeAt; }
         public bool LethalPlausible => true;
         public bool OffloadRunning => state == 1;
+        public bool HasInnerBackground => false;
         public bool HasInnerLethalSearch => true;
         public bool LethalActive => state == 1;
         public bool NeedsPlanCap => false;
