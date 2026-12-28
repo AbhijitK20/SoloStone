@@ -3232,6 +3232,15 @@ internal static class NativeShop
             }
             catch (Exception error)
             {
+                if (preparedPurchase != null)
+                {
+                    var failedPrepared = preparedPurchase;
+                    var failedOwner = preparedProfile ?? Profile;
+                    preparedPurchase = null;
+                    preparedProfile = null;
+                    purchaseCommitTask = null;
+                    failedOwner?.AbortPreparedPurchase(failedPrepared);
+                }
                 RecoverStep("purchase refresh", () => { RefreshWallet(); RefreshAfterPurchase(null, purchasePreviousLedger); });
                 Call(store, "HandleCommercePurchaseFailure", (error.InnerException ?? error).Message);
                 successSent = true; Refuse("commit failed: " + (error.InnerException ?? error).Message); return;

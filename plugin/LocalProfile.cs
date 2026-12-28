@@ -923,6 +923,8 @@ public sealed partial class LocalProfile : IDisposable
     private readonly bool bornMissing;
     internal static Action<string> CommitFaultHook = null;
     internal static Action BeforePurchaseBackupHook = null;
+    internal static Action<string> BeforeCommitBackupHook = null;
+    internal static Action BeforeStartPurchaseWorkerHook = null;
 
     public LocalMatchRecord Pending => Copy(data.Pending);
     public IReadOnlyList<LocalMatchRecord> History => data.Matches.Select(Copy).ToArray();
@@ -1352,8 +1354,7 @@ public sealed partial class LocalProfile : IDisposable
         next.Pending = null;
         next.Matches.Add(match);
         next.PendingRewardPresentationId = match.Id;
-        Commit(next);
-        Backup("match");
+        Commit(next, "match");
         return Copy(match);
     }
 
@@ -1491,8 +1492,7 @@ public sealed partial class LocalProfile : IDisposable
         ApplyMatchReceipt(next, next.Pending, next.Pending.NpcRating, LocalEconomy.MatchDust);
         next.Matches.Add(next.Pending);
         next.Pending = null;
-        Commit(next);
-        Backup("abandon");
+        Commit(next, "abandon");
     }
 
     // V2 rewards (and every abandoned match) pay LocalEconomy.MatchDust = 0; a V3 win may roll dust. The dust lands in the
@@ -1588,8 +1588,7 @@ public sealed partial class LocalProfile : IDisposable
         next.LastPack = Copy(results[results.Count - 1]);
         next.PackBatch = results.Select(Copy).ToList();
         next.PackRevealPending = true;
-        Commit(next);
-        Backup("pack");
+        Commit(next, "pack");
         return results.Select(Copy).ToArray();
     }
     // Retail picks packs up in chunks of 5, up to 40 per opening (NativeUIProbe publishes the same values to the client).
@@ -1616,8 +1615,7 @@ public sealed partial class LocalProfile : IDisposable
         var result = DrawPack(next, packType);
         next.LastPack = Copy(result);
         next.PackRevealPending = pendingReveal;
-        Commit(next);
-        Backup("pack");
+        Commit(next, "pack");
         return Copy(result);
     }
 
@@ -2720,13 +2718,18 @@ public sealed partial class LocalProfile : IDisposable
         completion?.TrySetResult(true);
     }
 
-    private void Commit(LocalProfileData next, bool allowDuringDispose = false)
+    private void Commit(LocalProfileData next, string backupReason = null, bool allowDuringDispose = false)
     {
         var reservation = ReserveCommit(allowDuringDispose);
         try
         {
             var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
             ApplyCommitted(written, null);
+            if (backupReason != null)
+            {
+                BeforeCommitBackupHook?.Invoke(backupReason);
+                Backup(backupReason);
+            }
         }
         finally
         {
@@ -3958,7 +3961,7 @@ public sealed partial class LocalProfile : IDisposable
         lock (commitGate)
             if ((disposing && !allowDuringDispose) || commitInFlight || commitDiverged) return false;
         var next = Snapshot();
-        Commit(next, allowDuringDispose);
+        Commit(next, null, allowDuringDispose);
         return true;
     }
 

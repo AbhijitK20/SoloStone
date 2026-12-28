@@ -1074,18 +1074,29 @@ public sealed partial class LocalProfile
     {
         if (prepared == null || !ReferenceEquals(prepared.Owner, this))
             throw new InvalidOperationException("Prepared purchase does not belong to this profile.");
+        System.Threading.Tasks.Task<CommitWriteResult> task;
+        Action<CommitWriteResult> apply;
+        Action abort;
+        bool attachDisposeFinalizer;
         lock (commitGate)
         {
             if (prepared.Finalized) throw new InvalidOperationException("Prepared purchase was already finalized.");
             if (activeCommitTask != null) throw new InvalidOperationException("A profile save is already in progress.");
-            var task = System.Threading.Tasks.Task.Run(() => ExecuteCommitOnDisk(prepared.Next, prepared.Previous, allowRecoveredResult: true));
+            BeforeStartPurchaseWorkerHook?.Invoke();
+            task = System.Threading.Tasks.Task.Run(() => ExecuteCommitOnDisk(prepared.Next, prepared.Previous, allowRecoveredResult: true));
             activeCommitTask = task;
             if (activeFinalization == null)
                 activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
-            activeCommitApply = written => CompletePreparedPurchase(prepared, written);
-            activeCommitAbort = () => AbortPreparedPurchase(prepared);
-            return task;
+            apply = written => CompletePreparedPurchase(prepared, written);
+            abort = () => AbortPreparedPurchase(prepared);
+            activeCommitApply = apply;
+            activeCommitAbort = abort;
+            attachDisposeFinalizer = disposing;
         }
+        if (attachDisposeFinalizer)
+            task.ContinueWith(completed => FinalizeCommitTask(completed, apply, abort),
+                System.Threading.Tasks.TaskScheduler.Default);
+        return task;
     }
 
     internal LocalPurchaseReceipt CompletePreparedPurchase(PreparedPurchase prepared, CommitWriteResult written) {

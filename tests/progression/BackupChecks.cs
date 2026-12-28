@@ -110,6 +110,8 @@ internal static class BackupChecks
             Test("dispose timeout keeps profile registered, finalizes once, backs up and releases lease", () => DisposeTimeoutDrain(root));
             Test("quit drain waits through purchase backup enqueue before releasing", () => BackupEnqueueRace(root));
             Test("synchronous purchase holds lease through concurrent Dispose and rejects post-dispose commits", () => SyncDisposeReservation(root));
+            Test("non-purchase commit keeps lock held through backup enqueue on concurrent Dispose", () => NonPurchaseBackupEnqueueRace(root));
+            Test("worker started after Dispose self-finalizes, backs up and releases lease without polling", () => DelayedWorkerRegistration(root));
             Test("deferred quit gate retries exit code 46, blocks on drain errors and expires cleanly", DeferredQuitGateTests);
             Console.WriteLine("PASS backups total: " + passed + " checks");
         }
@@ -118,6 +120,8 @@ internal static class BackupChecks
             LocalProfileBackups.FaultHook = null;
             LocalProfile.CommitFaultHook = null;
             LocalProfile.BeforePurchaseBackupHook = null;
+            LocalProfile.BeforeCommitBackupHook = null;
+            LocalProfile.BeforeStartPurchaseWorkerHook = null;
             LocalProfileBackups.Log = null;
             LocalProfileBackups.BackgroundMatchBackups = false;
             LocalProfileBackups.BackgroundAutomatic = false;
@@ -493,6 +497,99 @@ internal static class BackupChecks
             release.Set();
             LocalProfile.CommitFaultHook = null;
             LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
+        }
+    }
+
+    static void NonPurchaseBackupEnqueueRace(string root)
+    {
+        string path = ProfilePath(root, "non-purchase-enqueue-race"); Seed(path);
+        var entered = new System.Threading.ManualResetEventSlim(false);
+        var release = new System.Threading.ManualResetEventSlim(false);
+        bool previousBg = LocalProfileBackups.BackgroundAutomatic;
+        int previousDrain = LocalProfile.CommitDrainWaitMilliseconds;
+        LocalProfileBackups.BackgroundAutomatic = true;
+        LocalProfile.CommitDrainWaitMilliseconds = 50;
+        try
+        {
+            var profile = new LocalProfile(path);
+            var pending = profile.Begin("mage", "warrior", 1);
+            LocalProfile.BeforeCommitBackupHook = reason =>
+            {
+                if (reason != "match") return;
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            };
+            var settleTask = System.Threading.Tasks.Task.Run(() => profile.Settle(pending.Id, "Won", 12, false));
+            Check(entered.Wait(TimeSpan.FromSeconds(5)), "Match settle never reached BeforeCommitBackupHook");
+            profile.Dispose();
+            System.Threading.Thread.Sleep(50);
+            Check(LocalProfile.HasAnyPendingCommit, "HasAnyPendingCommit dropped before match backup enqueue");
+            Check(!LocalProfile.WaitForAllPendingCommits(50), "Quit drain allowed exit before match backup was enqueued");
+            bool locked = false;
+            try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+            catch (IOException) { locked = true; }
+            Check(locked, "Lock lease released before match backup was enqueued");
+            release.Set();
+            Check(settleTask.Wait(10000), "Match settle did not finish after releasing hook");
+            Check(LocalProfile.WaitForAllPendingCommits(10000), "Quit drain did not complete after match backup enqueue");
+            Check(LocalProfileBackups.WaitForBackground(), "Enqueued match backup did not drain");
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            bool unlocked = false;
+            while (DateTime.UtcNow < deadline)
+            {
+                try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { unlocked = true; break; } }
+                catch (IOException) { System.Threading.Thread.Sleep(10); }
+            }
+            Check(unlocked, "Lock lease not released after match backup completed");
+            Check(LocalProfileBackups.List(path).Any(entry => entry.Reason == "match"), "Match backup missing after enqueue race test");
+        }
+        finally
+        {
+            release.Set();
+            LocalProfile.BeforeCommitBackupHook = null;
+            LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
+            LocalProfileBackups.BackgroundAutomatic = previousBg;
+        }
+    }
+
+    static void DelayedWorkerRegistration(string root)
+    {
+        string path = ProfilePath(root, "delayed-worker-registration"); Seed(path);
+        bool previousBg = LocalProfileBackups.BackgroundAutomatic;
+        int previousDrain = LocalProfile.CommitDrainWaitMilliseconds;
+        LocalProfileBackups.BackgroundAutomatic = true;
+        LocalProfile.CommitDrainWaitMilliseconds = 50;
+        try
+        {
+            var profile = new LocalProfile(path);
+            int goldBefore = profile.Gold;
+            var prepared = profile.PreparePurchase("pack-standard", 1, 100, "delayed-worker-buy");
+            profile.Dispose();
+            Check(LocalProfile.HasAnyPendingCommit, "Dispose dropped prepared reservation before worker started");
+            // Intentionally do NOT call WaitForPendingCommit or Poll after starting the worker.
+            profile.BeginPreparedPurchaseCommit(prepared);
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            bool unlocked = false;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (!LocalProfile.HasAnyPendingCommit)
+                {
+                    try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { unlocked = true; break; } }
+                    catch (IOException) { }
+                }
+                System.Threading.Thread.Sleep(10);
+            }
+            Check(unlocked, "Delayed post-dispose worker did not self-finalize and release lock lease");
+            Check(LocalProfileBackups.List(path).Any(entry => entry.Reason == "purchase"),
+                "Delayed post-dispose worker did not enqueue and write purchase backup");
+            using (var reopened = new LocalProfile(path))
+                Check(reopened.Gold == goldBefore - 100 && reopened.Purchases.Count == 1,
+                    "Delayed post-dispose worker did not persist purchase once");
+        }
+        finally
+        {
+            LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
+            LocalProfileBackups.BackgroundAutomatic = previousBg;
         }
     }
 

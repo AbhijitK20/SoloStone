@@ -1231,6 +1231,37 @@ partial class NativeBundleHarness
                     Shop.Open = true;
                 }
             }
+
+            // Worker startup failure after PreparePurchase must abort reservation and keep profile usable.
+            {
+                Time.realtimeSinceStartup += 1;
+                var startStore = StoreManager.Get();
+                int failBeforeStart = startStore.Failures;
+                int goldBeforeStart = Profile.Gold;
+                LocalProfile.BeforeStartPurchaseWorkerHook = () => throw new InvalidOperationException("simulated worker start failure");
+                try
+                {
+                    Click(pack);
+                    TickPurchase();
+                    check(preparedPurchase == null && preparedProfile == null && purchaseCommitTask == null
+                        && !Profile.HasCommitInFlight && !Profile.HasCommitDiverged
+                        && startStore.Failures == failBeforeStart + 1 && Profile.Gold == goldBeforeStart,
+                        "worker startup failure aborted prepared purchase and cleared pending state");
+                    var startFailTx = transaction;
+                    auth.Response(false, startFailTx);
+                }
+                finally { LocalProfile.BeforeStartPurchaseWorkerHook = null; }
+                // Subsequent purchase succeeds cleanly after aborting failed worker start.
+                Time.realtimeSinceStartup += 1;
+                Click(pack);
+                TickPurchase();
+                check(purchaseCommitTask != null && purchaseCommitTask.Wait(10000), "follow-up async purchase worker finished");
+                TickPurchase();
+                check(committed && Profile.Gold == goldBeforeStart - Profile.PurchasePrice(pack.Id),
+                    "follow-up purchase succeeded after worker startup failure");
+                var okTx = transaction;
+                auth.Response(true, okTx);
+            }
             }
             finally
             {
