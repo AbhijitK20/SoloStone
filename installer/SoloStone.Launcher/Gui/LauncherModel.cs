@@ -70,6 +70,7 @@ namespace SoloStone
         public bool UpgradeChecking { get; private set; }
         public ClientUpgradePlan UpgradePlan { get; private set; }
         public bool UpgradeWarningConfirmed { get; private set; }
+        public bool RestartRequired { get; private set; }
         public int ExitCode { get; private set; }
 
         public LauncherModel(bool warningPreAccepted = false) { WarningConfirmed = warningPreAccepted; }
@@ -79,10 +80,11 @@ namespace SoloStone
         public VerdictKind? Kind => Installed && Report.Verdict != null ? (VerdictKind?)Report.Verdict.Kind : null;
         public bool UpdateBusy => Update == UpdateUi.Checking || Update == UpdateUi.Applying || Update == UpdateUi.Committing;
         public bool Idle => Phase == LauncherPhase.Ready && RestoreRecoveryProblem == null;
+        public bool SwapInProgress => !string.IsNullOrEmpty(Report?.JournalPhase) && Report.JournalPhase != SwapJournal.Swapped;
         public bool HasClientBackup => Installed && !string.IsNullOrEmpty(Report.ClientBackupVersion);
         public string ClientBackupVersion => HasClientBackup ? Report.ClientBackupVersion : null;
         public long ClientBackupBytes => HasClientBackup ? Report.ClientBackupBytes : 0;
-        public bool CanPlay => Idle && Installed && Report.ProtectionProblem == null && Kind != VerdictKind.Block && (Kind != VerdictKind.Warning || WarningConfirmed) && !UpdateBusy && !UpgradeOpen;
+        public bool CanPlay => Idle && Installed && Report.ProtectionProblem == null && Kind != VerdictKind.Block && (Kind != VerdictKind.Warning || WarningConfirmed) && !UpdateBusy && !UpgradeOpen && !RestartRequired && !SwapInProgress;
         public bool ShowWarning => Installed && Kind == VerdictKind.Warning;
         public bool CanConfirmWarning => ShowWarning && Idle;
         public bool CanSkip => Update == UpdateUi.Checking || Update == UpdateUi.Applying;
@@ -250,6 +252,7 @@ namespace SoloStone
         }
         void ClearRollbackBackup() { RollbackBackup = null; RollbackRestoreWarning = null; PendingReturnToStable = false; }
         public void Restored(RestoreResult result) { Say(result.Message, false); ClearRollbackBackup(); Settle(); }
+        public void RequireRestart(string message) { ClearRollbackBackup(); RestartRequired = true; Say(message, true); Settle(); }
         internal void RestoreRecoveryFailed(string problem) { RestoreRecoveryProblem = problem; Say(problem, true); }
         public void SavesBackedUp(BackupResult result) { Say(result.Message, false); Settle(); }
         public void Failure(string message) { Say(message, true); Settle(); }
@@ -456,7 +459,7 @@ namespace SoloStone
         bool ApplyChosen(bool acceptWarning, CancellationToken skip, string offered, Action committing) {
             bool restart = false;
             using (ops.Lease()) {
-                post(model.UpdateApplyingLocal);
+                post(model.UpdateApplying);
                 try {
                     // A pending restore must finish before the client or release files move, or its staged trees are stranded.
                     string problem = RecoverSaves();
@@ -563,24 +566,48 @@ namespace SoloStone
                     if (rec != null) {
                         StatusReport status = null;
                         try { status = ops.Status(); if (status != null) status.RestoreRecoveryProblem = rec; } catch (Exception) { }
-                        post(() => { model.Restored(restored); if (status != null) model.ApplyReport(status); model.Failure(rec); model.RestoreRecoveryFailed(rec); });
+                        post(() => {
+                            model.Restored(restored);
+                            if (status != null) model.ApplyReport(status);
+                            model.RestoreRecoveryFailed(rec);
+                            model.Failure(restored.Message + " Switching versions did not finish: " + rec);
+                        });
                         return;
                     }
                     RollbackResult result;
                     try { result = returnStable ? ops.ReturnToStable() : ops.Rollback(); }
-                    catch (Exception e) when (Messages.Expected(e)) {
+                    catch (Exception e) {
                         string fail = Messages.Friendly(e);
                         StatusReport status = null;
                         try { status = ReadStatus(); } catch (Exception) { }
-                        post(() => { model.Restored(restored); if (status != null) model.ApplyReport(status); model.Failure("Your saves were restored, but switching versions did not finish: " + fail); });
+                        bool needsRestart = status == null || (!string.IsNullOrEmpty(status.JournalPhase) && status.JournalPhase != SwapJournal.Swapped);
+                        if (needsRestart) {
+                            post(() => {
+                                model.Restored(restored);
+                                if (status != null) model.ApplyReport(status);
+                                model.RequireRestart(restored.Message + " Switching versions could not finish. Close and reopen SoloStone to finish recovery. " + fail);
+                            });
+                        } else {
+                            post(() => {
+                                model.Restored(restored);
+                                if (status != null) model.ApplyReport(status);
+                                model.Failure(restored.Message + " Switching versions did not finish: " + fail);
+                            });
+                        }
                         return;
                     }
                     if (result.Outcome == RollbackOutcome.Done) {
                         post(() => { model.Restored(restored); model.RolledBack(result); });
                         restart = true;
                     } else {
-                        var status = ReadStatus();
-                        post(() => { model.Restored(restored); model.RolledBack(result); model.ApplyReport(status); });
+                        StatusReport status = null;
+                        try { status = ReadStatus(); } catch (Exception) { }
+                        post(() => {
+                            model.Restored(restored);
+                            if (status != null) model.ApplyReport(status);
+                            if (result.Outcome == RollbackOutcome.SaveSchemaTooNew) model.RolledBack(result);
+                            else model.Failure(restored.Message + " Switching versions did not finish: " + result.Message);
+                        });
                     }
                 }
             }

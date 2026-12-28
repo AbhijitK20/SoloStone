@@ -49,7 +49,7 @@ namespace SoloStone
         readonly System.Windows.Forms.Timer retryTimer = new System.Windows.Forms.Timer { Interval = 2000 };
         readonly CancellationTokenSource skipUpdate = new CancellationTokenSource();
         CancellationTokenSource applying, upgrading;
-        bool updating, confirmingUninstall, retrying;
+        bool updating, confirmingUninstall, retrying, wasOfferingBackup;
         internal string UninstallerPath;
         internal bool DeleteSavesChosen;
         internal int ExitCode => model.ExitCode;
@@ -362,7 +362,10 @@ namespace SoloStone
                 uninstall.Visible = installed && !showUpgrade; uninstall.Enabled = model.CanUninstall && free;
                 play.Visible = !showUpgrade && model.Phase != LauncherPhase.NotInstalled;
             } finally { updating = false; }
+            bool showRestore = model.OffersBackup;
             stack.PerformLayout();
+            if (showRestore && !wasOfferingBackup) stack.ScrollControlIntoView(restore);
+            wasOfferingBackup = showRestore;
         }
         protected override void Dispose(bool disposing) {
             if (disposing) { skipUpdate.Dispose(); applying?.Dispose(); upgrading?.Dispose(); }

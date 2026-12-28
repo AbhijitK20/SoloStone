@@ -76,7 +76,8 @@ sealed class FakeLauncherOps : ILauncherOps
         if (OpenLeases == 0) throw new Exception("Recovery must hold the lifecycle lease.");
         RecoverRestore?.Invoke();
     }
-    public StatusReport Status() { Calls.Add("Status"); return Report; }
+    public Exception StatusFails;
+    public StatusReport Status() { Calls.Add("Status"); if (StatusFails != null) throw StatusFails; return Report; }
     public UpdateStatus Check(CancellationToken cancel) { Calls.Add("Check"); if (CheckFails != null) throw CheckFails; cancel.ThrowIfCancellationRequested(); return Checked; }
     public UpdateResult Apply(bool acceptWarning, CancellationToken cancel, string offeredVersion, Action committing, string source = null) {
         Calls.Add("Apply"); AppliedAccepting = acceptWarning; AppliedOffered = offeredVersion; AppliedSource = source; cancel.ThrowIfCancellationRequested();
@@ -95,7 +96,8 @@ sealed class FakeLauncherOps : ILauncherOps
         progress("Starting SoloStone…"); progress("SoloStone is running. Quit from the game to close this launcher.");
         return LaunchCode;
     }
-    public RollbackResult Rollback() { Calls.Add("Rollback"); return RolledBack; }
+    public Exception RollbackFails;
+    public RollbackResult Rollback() { Calls.Add("Rollback"); if (RollbackFails != null) throw RollbackFails; return RolledBack; }
     public RollbackResult ReturnedToStable;
     public RollbackResult ReturnToStable() { Calls.Add("ReturnToStable"); return ReturnedToStable ?? RolledBack; }
     public Exception RestoreFails;
@@ -873,10 +875,21 @@ static partial class Program
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.8.1"; ops.Report.ClientBackupRestorable = true;
         m = Started(ops);
         Check(m.RollbackButtonText == Texts.RollBackClientCopy, "client-only rollback button names Hearthstone copy");
-        // Local update applying status says file check, not download.
-        m.UpdateApplyingLocal();
-        Check(m.Update == UpdateUi.Applying && m.UpdateText == "Checking your update file…", "local update applying message says checking your update file");
-        Check(Source("Gui/LauncherModel.cs").Contains("post(model.UpdateApplyingLocal);"), "ApplyLocal reports local applying message");
+        // Behavioral applying messages: local file vs online update.
+        {
+            var seen = new List<string>();
+            var lOps = new FakeLauncherOps(); lOps.Report.UpdatesConfigured = true;
+            var lModel = new LauncherModel();
+            var lRunner = new LauncherRunner(lModel, lOps, a => { a(); seen.Add(lModel.UpdateText); });
+            lRunner.Start(CancellationToken.None);
+            seen.Clear();
+            lOps.Applied = new UpdateResult { Outcome = UpdateOutcome.Nothing, Message = "Done." };
+            lRunner.InstallFromFile(@"C:\dl\playtest.ssupdate", CancellationToken.None);
+            Check(seen.Contains("Checking your update file…") && !seen.Contains("Downloading and checking the update…"), "InstallFromFile shows local checking message");
+            seen.Clear();
+            lRunner.UpdateNow(CancellationToken.None);
+            Check(seen.Contains("Downloading and checking the update…") && !seen.Contains("Checking your update file…"), "UpdateNow shows online download message");
+        }
         // Return to stable button state & flow.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.1"; ops.Report.PreviousVersion = "0.8.1"; ops.Report.StableReturnVersion = "0.8.1";
         m = Started(ops);
@@ -911,6 +924,36 @@ static partial class Program
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
         runner.RestoreBackupAndContinue("b-bad", returnStable: true);
         Check(!ops.Calls.Contains("ReturnToStable") && !ops.Calls.Any(c => c.StartsWith("Restart")) && m.NoticeIsProblem && m.Phase == LauncherPhase.Ready, "RestoreBackupAndContinue stops without switching versions when restore fails");
+        // 1-click restore-and-continue: restore succeeds, ReturnToStable returns NotIdle -> clears offer and reports both.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.ReturnToStable();
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.NotIdle, Version = "0.8.1", IsStableReturn = true, Message = "Hearthstone is running." };
+        runner.RestoreBackupAndContinue("b-v29", returnStable: true);
+        Check(!m.OffersBackup && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("Hearthstone is running."), "RestoreBackupAndContinue clears offer and reports both restored saves and NotIdle");
+        // 1-click restore-and-continue: restore succeeds, ReturnToStable returns NotIdle AND Status throws -> still clears offer and reports both.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.ReturnToStable();
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.NotIdle, Version = "0.8.1", IsStableReturn = true, Message = "Hearthstone is running." };
+        ops.StatusFails = new IOException("status unreadable");
+        runner.RestoreBackupAndContinue("b-v29", returnStable: true);
+        Check(!m.OffersBackup && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("Hearthstone is running."), "RestoreBackupAndContinue clears offer even when post-restore Status throws");
+        // 1-click restore-and-continue: helper launch throws Win32Exception with Undoing journal -> clears offer, blocks Play, sets RestartRequired.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.PreviousVersion = "0.9.0-playtest.1";
+        ops.RolledBack = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.9.0-playtest.1", Backup = new SaveBackupInfo { Id = "b-rb", Utc = "2026-12-01T00:00:00Z", From = "0.9.0-playtest.1" }, Message = "Restore first." };
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.RollBack();
+        ops.RollbackFails = new System.ComponentModel.Win32Exception(5, "Access is denied");
+        ops.Report.JournalPhase = SwapJournal.Undoing;
+        runner.RestoreBackupAndContinue("b-rb", returnStable: false);
+        Check(!m.OffersBackup && !m.CanPlay && m.RestartRequired && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("reopen SoloStone"), "helper launch Win32Exception clears offer, blocks Play, and asks user to reopen");
+        // Health-pending Swapped journal stays playable.
+        ops = new FakeLauncherOps(); ops.Report.JournalPhase = SwapJournal.Swapped;
+        m = Started(ops);
+        Check(!m.SwapInProgress && m.CanPlay, "Swapped health-pending journal keeps Play enabled");
         // Direct RestoreBackup(returnStable: true) still works cleanly.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.3"; ops.Report.PreviousVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
