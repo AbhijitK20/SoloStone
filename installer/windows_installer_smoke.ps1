@@ -7,7 +7,8 @@
 # SoloStone.Launcher.Tests, and a minimal synthetic payload.
 param(
     [string]$Dotnet = 'dotnet',
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [string]$ScreenshotDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -447,6 +448,217 @@ internal static class Program
     }
     Write-Profile 29
 
+    $captureExe = $null
+    if (-not [string]::IsNullOrWhiteSpace($ScreenshotDir)) {
+        New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null
+        $capProj = @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>SmokeCapture</AssemblyName>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+</Project>
+'@
+        $capCs = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+internal static class Program
+{
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    const uint BM_CLICK = 0x00F5;
+    const uint PW_RENDERFULLCONTENT = 2;
+
+    static string GetText(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(1024);
+        GetWindowTextW(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    static IntPtr FindMainWindow(int pid)
+    {
+        var p = Process.GetProcessById(pid);
+        p.Refresh();
+        if (p.MainWindowHandle != IntPtr.Zero && IsWindowVisible(p.MainWindowHandle))
+            return p.MainWindowHandle;
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, _) =>
+        {
+            uint wp;
+            GetWindowThreadProcessId(h, out wp);
+            if (wp == (uint)pid && IsWindowVisible(h) && GetWindowRect(h, out var r) && (r.Right - r.Left) > 200 && (r.Bottom - r.Top) > 200)
+            {
+                found = h;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static List<IntPtr> GetChildren(IntPtr parent)
+    {
+        var list = new List<IntPtr>();
+        EnumChildWindows(parent, (h, _) => { list.Add(h); return true; }, IntPtr.Zero);
+        return list;
+    }
+
+    static IntPtr FindVisibleChild(IntPtr parent, string text, bool requireEnabled, bool substring)
+    {
+        foreach (var h in GetChildren(parent))
+        {
+            if (!IsWindowVisible(h)) continue;
+            if (requireEnabled && !IsWindowEnabled(h)) continue;
+            string t = GetText(h);
+            if (substring ? t.IndexOf(text, StringComparison.Ordinal) >= 0 : string.Equals(t, text, StringComparison.Ordinal))
+                return h;
+        }
+        return IntPtr.Zero;
+    }
+
+    static bool IsBlank(Bitmap bmp)
+    {
+        Color first = bmp.GetPixel(bmp.Width / 2, bmp.Height / 2);
+        int stepX = Math.Max(1, bmp.Width / 20);
+        int stepY = Math.Max(1, bmp.Height / 20);
+        for (int y = 0; y < bmp.Height; y += stepY)
+            for (int x = 0; x < bmp.Width; x += stepX)
+                if (bmp.GetPixel(x, y) != first) return false;
+        return true;
+    }
+
+    static Bitmap Capture(IntPtr hwnd, uint flags)
+    {
+        GetWindowRect(hwnd, out var r);
+        int w = r.Right - r.Left;
+        int h = r.Bottom - r.Top;
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            IntPtr hdc = g.GetHdc();
+            try { PrintWindow(hwnd, hdc, flags); }
+            finally { g.ReleaseHdc(hdc); }
+        }
+        return bmp;
+    }
+
+    static int Main(string[] args)
+    {
+        if (args.Length < 2) { Console.Error.WriteLine("Usage: SmokeCapture <pid> <out.png> [clickButton] [waitButton]"); return 2; }
+        int pid = int.Parse(args[0]);
+        string outPath = args[1];
+        string clickBtn = args.Length >= 3 && !string.IsNullOrEmpty(args[2]) ? args[2] : null;
+        string waitBtn = args.Length >= 4 && !string.IsNullOrEmpty(args[3]) ? args[3] : null;
+
+        IntPtr hwnd = IntPtr.Zero;
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed.TotalSeconds < 25)
+        {
+            hwnd = FindMainWindow(pid);
+            if (hwnd != IntPtr.Zero
+                && FindVisibleChild(hwnd, "Play", false, false) != IntPtr.Zero
+                && FindVisibleChild(hwnd, "SoloStone:", false, true) != IntPtr.Zero)
+                break;
+            hwnd = IntPtr.Zero;
+            Thread.Sleep(250);
+        }
+        if (hwnd == IntPtr.Zero) { Console.Error.WriteLine("Launcher window did not become ready in time."); return 1; }
+        SetForegroundWindow(hwnd);
+        Thread.Sleep(900);
+
+        if (clickBtn != null)
+        {
+            IntPtr btn = FindVisibleChild(hwnd, clickBtn, true, false);
+            if (btn == IntPtr.Zero) { Console.Error.WriteLine("Button not found/enabled: " + clickBtn); return 1; }
+            SendMessageW(btn, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+            if (waitBtn != null)
+            {
+                var waitSw = Stopwatch.StartNew();
+                while (waitSw.Elapsed.TotalSeconds < 20)
+                {
+                    if (FindVisibleChild(hwnd, waitBtn, true, false) != IntPtr.Zero) break;
+                    Thread.Sleep(250);
+                }
+                if (FindVisibleChild(hwnd, waitBtn, true, false) == IntPtr.Zero)
+                {
+                    Console.Error.WriteLine("Expected button did not appear: " + waitBtn);
+                    return 1;
+                }
+            }
+            Thread.Sleep(600);
+        }
+
+        using (var bmp1 = Capture(hwnd, PW_RENDERFULLCONTENT))
+        {
+            if (!IsBlank(bmp1)) { bmp1.Save(outPath, ImageFormat.Png); return 0; }
+        }
+        using (var bmp2 = Capture(hwnd, 0))
+        {
+            if (IsBlank(bmp2)) { Console.Error.WriteLine("Captured image is completely blank."); return 1; }
+            bmp2.Save(outPath, ImageFormat.Png);
+            return 0;
+        }
+    }
+}
+'@
+        Write-Text (Join-Path $stubSrc 'capture\SmokeCapture.csproj') $capProj
+        Write-Text (Join-Path $stubSrc 'capture\Program.cs') $capCs
+        $capOut = Join-Path $work 'cap-out'
+        Invoke-Checked $Dotnet @('build', (Join-Path $stubSrc 'capture\SmokeCapture.csproj'), '-c', 'Release', '-p:NuGetAudit=false', '--output', $capOut) 'Build SmokeCapture.exe'
+        $captureExe = Join-Path $capOut 'SmokeCapture.exe'
+    }
+
+    function Save-LauncherShot([string]$Name, [string]$ClickButton = '', [string]$WaitButton = '') {
+        if (-not $captureExe) { return }
+        Stop-StrayLaunchers $root
+        $exe = Join-Path $root 'app\SoloStone.exe'
+        $p = Start-Process -FilePath $exe -ArgumentList @('launch', '--root', "`"$root`"") -PassThru
+        try {
+            $outPng = Join-Path $ScreenshotDir $Name
+            $capArgs = @([string]$p.Id, $outPng)
+            if ($ClickButton) { $capArgs += $ClickButton }
+            if ($WaitButton) { $capArgs += $WaitButton }
+            Invoke-Checked $captureExe $capArgs "Capture screenshot $Name"
+            Assert-True ((Test-Path -LiteralPath $outPng) -and ((Get-Item -LiteralPath $outPng).Length -gt 0)) "Screenshot $Name missing or empty"
+            Write-Host "Captured screenshot: $Name"
+        } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Stop-StrayLaunchers $root
+        }
+    }
+
+    $launcherExe = Join-Path $root 'app\SoloStone.exe'
+    $cfgOff = Invoke-ProcessWait $launcherExe "settings --updates off --root `"$root`" --quiet"
+    Assert-True ($cfgOff.ExitCode -eq 0) "settings --updates off failed: $($cfgOff.StdErr)"
+    Save-LauncherShot '01-on-0.8.1.png'
+
     Write-Host '=== [5/8] Live-testing real in-place upgrade (0.8.1 -> 0.9.0-playtest.1) ==='
     $setupPt1 = Join-Path $outDir 'SoloStone-Setup-0.9.0-playtest.1.exe'
     $setupPt1Log = Join-Path $work 'setup-0.9.0-playtest.1.log'
@@ -474,6 +686,7 @@ internal static class Program
     Assert-True ($launchPt1.ExitCode -eq 0) "launch 0.9.0-playtest.1 failed ($($launchPt1.ExitCode)): $($launchPt1.StdOut) $($launchPt1.StdErr)"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'updates\journal.json'))) 'journal.json removed after launch confirmed 0.9.0-playtest.1'
     Assert-True (Test-Path -LiteralPath $stableBaselinePath) 'stable baseline preserved after confirming 0.9.0-playtest.1'
+    Save-LauncherShot '02-upgraded-to-playtest1.png'
 
     Write-Profile 34
 
@@ -498,6 +711,8 @@ internal static class Program
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'updates\journal.json'))) 'journal.json removed after launch confirmed 0.9.0-playtest.2'
     $stableAfterPt2 = Read-Json $stableBaselinePath
     Assert-True ($stableAfterPt2.version -eq '0.8.1') "Expected stable baseline still 0.8.1, got $($stableAfterPt2.version)"
+    Save-LauncherShot '03-updated-to-playtest2.png'
+    Save-LauncherShot '04-return-blocked-v34-backup-offered.png' 'Return to 0.8.1' 'Restore backup'
 
     Write-Host '=== [7/8] Live-testing return-to-stable (0.9.0-playtest.2 -> 0.8.1) with save-schema protection ==='
     $statusRes = Invoke-ProcessWait $launcherExe "status --json --root `"$root`""
@@ -532,6 +747,7 @@ internal static class Program
 
     $launch081 = Invoke-ProcessWait $launcherExe "launch --quiet --root `"$root`""
     Assert-True ($launch081.ExitCode -eq 0) "launch 0.8.1 after return-to-stable failed ($($launch081.ExitCode)): $($launch081.StdOut) $($launch081.StdErr)"
+    Save-LauncherShot '05-returned-to-0.8.1.png'
 
     Write-Host '=== [8/8] Live-testing real unins000.exe /SILENT uninstall ==='
     $uninstLog = Join-Path $work 'uninstall.log'
@@ -552,7 +768,7 @@ internal static class Program
 catch {
     Write-Host "::error::$($_.Exception.Message)"
     foreach ($logPath in @(
-        (Join-Path $root 'installer.log'),
+        (Join-Path $root 'reports\installer.log'),
         (Join-Path $work 'setup-0.8.1.log'),
         (Join-Path $work 'setup-0.9.0-playtest.1.log'),
         (Join-Path $work 'uninstall.log')
