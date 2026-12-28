@@ -293,7 +293,7 @@ public sealed class GoldenPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
     }
 }
 
-public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch, INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap, INpcPreparedDecision, INpcBackgroundSearch, INpcLethalBound, INpcSearchDepth
+public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch, INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap, INpcPreparedDecision, INpcBackgroundSearch, INpcBackgroundExtension, INpcLethalBound, INpcSearchDepth
 {
     private readonly GoldenPilot pilot;
     private readonly FairBotState view;
@@ -310,11 +310,17 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     internal const int MinimumFallbackNodes = 16;
     private readonly ParallelLethalSearch parallel;
     private readonly BoundedFallbackJob minimum;
+    private bool externalBackgroundPoll;
     public bool Preparing => minimum != null && !minimum.IsDone && minimum.Nodes < Math.Max(cap, MinimumFallbackNodes);
     public int BackgroundNodes => parallel?.Nodes ?? 0;
     public bool BackgroundClock => parallel != null;
     public bool BackgroundRunning => parallel != null && !parallel.IsDone;
     public void LimitBackground(double milliseconds) { parallel?.LimitMilliseconds(milliseconds); }
+    public bool BackgroundPartitionsActive => parallel?.PartitionsActive == true;
+    public long LastPartitionFinishedTimestamp => parallel?.LastPartitionFinishedTimestamp ?? -1;
+    public void SetHoldExpired(bool hold) { if (parallel != null) parallel.HoldExpiredForExtension = hold; }
+    public void SetExternalPoll(bool external) { externalBackgroundPoll = external; }
+    public void ExtendBackground(double milliseconds) { parallel?.ExtendMilliseconds(milliseconds); }
     public bool Waiting => parallel != null && !parallel.IsDone
         && (planner != null && planner.IsDone || !Preparing && cap <= (minimum?.Nodes ?? 0));
     public void PollBackground() { parallel?.Poll(); }
@@ -420,7 +426,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
         if (Lethal.Outcome == LethalOutcome.Found && Lethal.Line.Count > 0) { FinishWin(Lethal.Line); return; }
         if (Preparing) { minimum.StepNode(); return; }
         if (recheck != null && !recheck.IsDone) { recheck.StepNode(); return; }
-        if (parallel != null) parallel.Poll();
+        if (parallel != null) { if (!externalBackgroundPoll) parallel.Poll(); }
         else if (!serialLethal.IsDone) { serialLethal.StepNode(); return; }
         if (Lethal.Outcome == LethalOutcome.Found && Lethal.Line.Count > 0) { FinishWin(Lethal.Line); return; }
         if (planner != null && planner.IsDone) {
@@ -466,9 +472,18 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
         // A proven win stays one when the search has to stop, with the steps already left out of it.
         if (pilot.WinInHand(view)) { var rest = pilot.Reuse(view); interrupted = pilot.CachedInterrupted; Complete(rest, 1000000, SearchStop.Terminal, null); return Result; }
         if (PlannerWon) { Complete(trim?.Line ?? planner.Result.Line, 1000000, SearchStop.Terminal, null); return Result; }
-        if (planner?.Settled == true) { var done = planner.StopSearch(); Complete(done.Line, done.Value, done.Stop, done.Candidates); return Result; }
         parallel?.Stop();
-        var line = Lethal.Outcome == LethalOutcome.Found ? Lethal.Line : pilot.Reuse(view);
+        if (Lethal.Outcome == LethalOutcome.Found)
+        {
+            var proven = trim?.Line ?? Lethal.Line;
+            if (proven != null && proven.Count > 0)
+            {
+                Complete(proven, 1000000, SearchStop.Terminal, null);
+                return Result;
+            }
+        }
+        if (planner?.Settled == true) { var done = planner.StopSearch(); Complete(done.Line, done.Value, done.Stop, done.Candidates); return Result; }
+        var line = pilot.Reuse(view);
         if (line != null && line.Count > 0) { interrupted |= pilot.CachedInterrupted; Complete(line, view.Evaluate(DecisionEvaluator()), stop, null); }
         else if (planner != null) {
             bool useMinimum = minimum != null && minimum.Nodes > 0 && !planner.HasEvaluatedAction;

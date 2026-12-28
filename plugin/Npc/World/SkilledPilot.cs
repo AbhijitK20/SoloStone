@@ -224,7 +224,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
     }
 
     private sealed class SkilledJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch, INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap,
-        INpcBackgroundSearch, INpcLethalBound
+        INpcBackgroundSearch, INpcBackgroundExtension, INpcLethalBound
     {
         private static readonly INodeJob DoneJob = new FinishedJob();
         private readonly SkilledPilot owner;
@@ -261,12 +261,18 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
         // of stepping a parked search (each step costs a turn node, so one slice could burn the turn's node budget), and
         // gives them its deadline. A lethal-miss replacement job inherits what is left of that deadline.
         private readonly BackgroundDeadline deadline = new BackgroundDeadline();
+        private bool holdExpired, externalPoll;
         private int previousBackgroundNodes;
         public int BackgroundNodes => previousBackgroundNodes + ((current as INpcBackgroundSearch)?.BackgroundNodes ?? 0);
         public bool Waiting => !IsDone && pricing == null && (current as INpcBackgroundSearch)?.Waiting == true;
         public bool BackgroundClock => (current as INpcBackgroundSearch)?.BackgroundClock == true;
         public bool BackgroundRunning => (current as INpcBackgroundSearch)?.BackgroundRunning == true;
         public void LimitBackground(double milliseconds) { deadline.Limit(milliseconds); (current as INpcBackgroundSearch)?.LimitBackground(milliseconds); }
+        public bool BackgroundPartitionsActive => (current as INpcBackgroundExtension)?.BackgroundPartitionsActive == true;
+        public long LastPartitionFinishedTimestamp => (current as INpcBackgroundExtension)?.LastPartitionFinishedTimestamp ?? -1;
+        public void SetHoldExpired(bool hold) { holdExpired = hold; (current as INpcBackgroundExtension)?.SetHoldExpired(hold); }
+        public void SetExternalPoll(bool external) { externalPoll = external; (current as INpcBackgroundExtension)?.SetExternalPoll(external); }
+        public void ExtendBackground(double milliseconds) { deadline.Extend(milliseconds); (current as INpcBackgroundExtension)?.ExtendBackground(milliseconds); }
         public void PollBackground() { (current as INpcBackgroundSearch)?.PollBackground(); }
         public void StopBackground() { (current as INpcBackgroundSearch)?.StopBackground(); }
         public bool LethalPlausible => (current as INpcLethalBound)?.LethalPlausible == true;
@@ -318,6 +324,8 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
                         previousBackgroundNodes += spent;
                         current = next;
                         if (planCap != null) (current as INpcPlanNodeCap)?.CapPlanNodes(planCap);
+                        (current as INpcBackgroundExtension)?.SetHoldExpired(holdExpired);
+                        (current as INpcBackgroundExtension)?.SetExternalPoll(externalPoll);
                         deadline.Apply(current); return;
                     }
                 }
@@ -650,6 +658,12 @@ internal sealed class BackgroundDeadline
     {
         long limit = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(Math.Max(0, milliseconds) * System.Diagnostics.Stopwatch.Frequency / 1000);
         if (limit < at) at = limit;
+    }
+    internal void Extend(double milliseconds)
+    {
+        if (at == long.MaxValue) return;
+        long limit = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(Math.Max(0, milliseconds) * System.Diagnostics.Stopwatch.Frequency / 1000);
+        if (limit > at) at = limit;
     }
     internal void Apply(IGoldenDecisionJob job)
     {
