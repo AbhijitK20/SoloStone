@@ -155,15 +155,24 @@ function Read-Json([string]$Path) {
     Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
 }
 
+function Read-SharedText([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+    try {
+        $sr = [System.IO.StreamReader]::new($fs, $utf8NoBom, $true)
+        try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    } finally { $fs.Dispose() }
+}
+
 function Invoke-ProcessWait([string]$Exe, [string]$Arguments, [int]$TimeoutSeconds = 120) {
-    $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe, $Arguments)
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.CreateNoWindow = $true
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $outTask = $proc.StandardOutput.ReadToEndAsync()
-    $errTask = $proc.StandardError.ReadToEndAsync()
+    # Redirect to files (not pipes): handed-off helpers (finish-swap / finish-return-stable)
+    # and the follow-up launcher inherit std handles when spawned with UseShellExecute=false,
+    # which would hang ReadToEndAsync().Result forever after the parent process exits.
+    $id = [Guid]::NewGuid().ToString('N')
+    $outFile = Join-Path $work "proc-$id.out"
+    $errFile = Join-Path $work "proc-$id.err"
+    $proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -NoNewWindow -PassThru `
+        -RedirectStandardOutput $outFile -RedirectStandardError $errFile
     if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
         try { $proc.Kill() } catch {}
         throw "Timed out running: $Exe $Arguments"
@@ -171,8 +180,8 @@ function Invoke-ProcessWait([string]$Exe, [string]$Arguments, [int]$TimeoutSecon
     $proc.WaitForExit()
     return [pscustomobject]@{
         ExitCode = $proc.ExitCode
-        StdOut = $outTask.Result
-        StdErr = $errTask.Result
+        StdOut = Read-SharedText $outFile
+        StdErr = Read-SharedText $errFile
     }
 }
 
