@@ -583,15 +583,26 @@ internal static class Program
         {
             hwnd = FindMainWindow(pid);
             if (hwnd != IntPtr.Zero
-                && FindVisibleChild(hwnd, "Play", false, false) != IntPtr.Zero
-                && FindVisibleChild(hwnd, "SoloStone:", false, true) != IntPtr.Zero)
+                && FindVisibleChild(hwnd, "Play", true, false) != IntPtr.Zero)
                 break;
             hwnd = IntPtr.Zero;
             Thread.Sleep(250);
         }
-        if (hwnd == IntPtr.Zero) { Console.Error.WriteLine("Launcher window did not become ready in time."); return 1; }
+        if (hwnd == IntPtr.Zero)
+        {
+            Console.Error.WriteLine("Launcher window did not become ready in time.");
+            var seen = FindMainWindow(pid);
+            if (seen != IntPtr.Zero)
+            {
+                Console.Error.WriteLine("MainWindow title='" + GetText(seen) + "' children:");
+                foreach (var c in GetChildren(seen))
+                    if (IsWindowVisible(c))
+                        Console.Error.WriteLine("  enabled=" + IsWindowEnabled(c) + " text='" + GetText(c) + "'");
+            }
+            return 1;
+        }
         SetForegroundWindow(hwnd);
-        Thread.Sleep(900);
+        Thread.Sleep(1200);
 
         if (clickBtn != null)
         {
