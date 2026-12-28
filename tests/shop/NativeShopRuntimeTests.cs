@@ -1292,15 +1292,21 @@ partial class NativeBundleHarness
                     Buy(premStore, new BuyProductEventArgs(premPmt, CurrencyType.GOLD, 1, true));
                     TickPurchase();
                     check(entered.Wait(TimeSpan.FromSeconds(5)), "premature-ack worker reached replace hook (fail=" + failWorker + ")");
+                    float beforePremAck = Time.realtimeSinceStartup;
                     auth.Response(false, transaction);
                     check(transaction == null && auth == null && pendingAckTransaction != null
                         && ReferenceEquals(pendingAckCollection, premPreview) && premPreview.Active
+                        && purchaseWindowAt >= beforePremAck
                         && premStore.SuccessAcks == succBeforePrem && premStore.Acks == failBeforePrem,
-                        "premature Acknowledge deferred cleanly while commit worker was blocked (fail=" + failWorker + ")");
+                        "premature Acknowledge deferred cleanly and armed cooldown while commit worker was blocked (fail=" + failWorker + ")");
                     release.Set();
                     check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
                         "premature-ack worker finished (fail=" + failWorker + ")");
+                    Time.realtimeSinceStartup += 1;
+                    float beforeDeferredAck = Time.realtimeSinceStartup;
                     PollPendingCommit();
+                    check(purchaseWindowAt >= beforeDeferredAck,
+                        "deferred completion renewed pack cooldown (fail=" + failWorker + ")");
                     if (!failWorker)
                     {
                         check(premStore.SuccessAcks == succBeforePrem + 1 && premStore.Acks == failBeforePrem

@@ -2838,8 +2838,11 @@ public sealed partial class LocalProfile : IDisposable
         finally { if (!preserveTemporary && File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    internal bool HasSourceLedgerReference => data?.SourceLedger != null;
+
     internal void ApplyCommitted(CommitWriteResult result, string[] foldedSeen)
     {
+        result.Next.SourceLedger = null;
         data = result.Next;
         lastCommittedBytes = result.Bytes;
         LogDeckRepairs(result.Reprints);
@@ -4663,6 +4666,7 @@ internal sealed class DeferredQuitGate
     {
         lock (gate)
         {
+            if (active && exitCode == code) return;
             active = true;
             exitCode = code;
             deadline = now + Math.Max(0.0, timeoutSeconds);

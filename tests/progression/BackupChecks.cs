@@ -625,6 +625,7 @@ internal static class BackupChecks
                 Check(staleWriter.Wait(10000) && staleWriter.Result, "Stale snapshot commit was not rejected after purchase committed");
                 Check(profile.Gold == goldBefore - 100 && profile.UnopenedPacks == packsBefore + 1 && profile.Purchases.Any(p => p.Sequence == receipt.Sequence),
                     "Stale snapshot overwrote purchase receipt, gold, or pack inventory");
+                Check(!profile.HasSourceLedgerReference, "Synchronous commit retained SourceLedger reference chain");
 
                 // (b) CommitChange called while async purchase is in flight is rejected before invoking change callback.
                 var prepared = profile.PreparePurchase("pack-standard", 1, 100, "interleave-buy-2");
@@ -635,6 +636,7 @@ internal static class BackupChecks
                 Check(rejected && !callbackRan, "CommitChange ran callback while async purchase reservation was active");
                 Check(commitTask.Wait(10000), "Async purchase worker did not complete");
                 profile.CompletePreparedPurchase(prepared, commitTask.Result);
+                Check(!profile.HasSourceLedgerReference, "Asynchronous commit retained SourceLedger reference chain");
             }
             using (var reopened = new LocalProfile(path))
                 Check(reopened.Gold == goldBefore - 200 && reopened.UnopenedPacks == packsBefore + 2 && reopened.Purchases.Count == purchasesBefore + 2,
@@ -676,6 +678,7 @@ internal static class BackupChecks
         Check(!allowed, "Backup drain exception allowed exit");
 
         // Deadline expiry while busy calls failure callback once and stops retrying.
+        gate = new DeferredQuitGate();
         int failures = 0;
         gate.Request(46, 30.0, 2.0, reason => { failures++; failure = reason; }, quits.Add);
         quits.Clear();
@@ -694,6 +697,16 @@ internal static class BackupChecks
             Check(quits.Count == 2 && quits[0] == code && quits[1] == code, "Deferred retry lost exit code " + code);
             Check(gate.EvaluateWantsToQuit(40.3, 5.0, () => true, () => { }, () => true, _ => { }), "Idle drain did not allow exit " + code);
         }
+
+        // Repeated Request calls for the same active exit code must not reset the deadline or re-dispatch quit.
+        quits.Clear();
+        failures = 0;
+        gate.Request(44, 50.0, 2.0, _ => failures++, quits.Add);
+        Check(!gate.EvaluateWantsToQuit(50.0, 2.0, () => true, () => { }, () => false, _ => { }), "Blocked backup allowed exit 44");
+        gate.Request(44, 51.0, 2.0, _ => failures++, quits.Add);
+        Check(quits.Count == 1, "Repeated Request(44) re-dispatched quit while already active");
+        gate.Tick(52.0, () => true, quits.Add);
+        Check(failures == 1, "Repeated Request(44) reset the original deferred-quit deadline");
     }
 
     static void CommitReplaceFault(string root)

@@ -452,7 +452,7 @@ internal static partial class NativeUIProbe
             if (!active || !ready || Profile == null) throw new InvalidOperationException("Local cosmetics are not ready.");
             NativeUIProjection.SelectCardBack(Profile, __0, __1);
             saved = true;
-            RefreshCosmetics();
+            RefreshCardBacks();
         } catch (Exception error) { CosmeticSelectionFailed(error, saved); }
         return false;
     }
@@ -492,7 +492,7 @@ internal static partial class NativeUIProbe
             if (equip) NativeUIProjection.SelectHeroVersion(Profile, heroClass, hero.Name, favorite, (int)hero.Premium);
             else NativeUIProjection.SetHeroVersionFavorite(Profile, heroClass, hero.Name, favorite, (int)hero.Premium);
             saved = true;
-            RefreshCosmetics();
+            RefreshHeroSkins();
         } catch (Exception error) { CosmeticSelectionFailed(error, saved); }
     }
 

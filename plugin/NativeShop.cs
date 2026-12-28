@@ -3309,6 +3309,7 @@ internal static class NativeShop
             { Refuse("foreign or duplicate acknowledgement"); return false; }
             if (purchaseCommitTask != null)
             {
+                purchaseWindowAt = Time.realtimeSinceStartup;
                 Refuse("premature acknowledgement while commit is pending");
                 RecoverUI();
                 return false;
@@ -3337,6 +3338,7 @@ internal static class NativeShop
     }
     private static void DispatchDeferredAck(bool success, Transaction tx, object collection)
     {
+        if (tx != null) purchaseWindowAt = Time.realtimeSinceStartup;
         var store = StoreManager.Get();
         if (store != null && tx != null)
         {
