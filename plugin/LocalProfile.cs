@@ -1081,7 +1081,13 @@ public sealed partial class LocalProfile : IDisposable
                     LogDeckRepairs(classicMigration);
                 }
                 if (lastCommittedBytes == null) lastCommittedBytes = File.ReadAllBytes(this.path);
-                if (this.backups) LocalProfileBackups.Automatic(this.path, lastCommittedBytes, "startup", loaded.Version);
+                if (this.backups)
+                {
+                    if (LocalProfileBackups.BackgroundAutomatic)
+                        LocalProfileBackups.AutomaticInBackground(this.path, lastCommittedBytes, "startup", loaded.Version);
+                    else
+                        LocalProfileBackups.Automatic(this.path, lastCommittedBytes, "startup", loaded.Version);
+                }
                 var successor = GrindTiers.Successor(loaded.GrindTier);
                 bool paceChanged = successor.Id != loaded.GrindTier;
                 if (paceChanged && !snapshot) loaded.GrindTier = successor.Id;
@@ -4732,11 +4738,16 @@ internal sealed class DeferredQuitGate
             if (!active) return;
             if (now >= deadline)
             {
-                failCallback = onFailure;
-                failReason = lastError ?? "timed out waiting for profile save or backup";
-                active = false;
-                onFailure = null;
-                lastError = null;
+                if (onFailure != null)
+                {
+                    failCallback = onFailure;
+                    failReason = lastError ?? "timed out waiting for profile save or backup";
+                    active = false;
+                    onFailure = null;
+                    lastError = null;
+                }
+                else if (now < nextRetryAt) return;
+                else codeToQuit = exitCode;
             }
             else if (now < nextRetryAt) return;
             else codeToQuit = exitCode;

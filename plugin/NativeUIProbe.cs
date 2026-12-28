@@ -1275,8 +1275,8 @@ internal static partial class NativeUIProbe
     private static void Publish(object dto)
     {
         if (dto == null || !NativeUIProjection.AllowedCache(dto.GetType().Name)) throw new InvalidOperationException("Unknown native cache projection");
-        cache[dto.GetType()] = dto;
         publisher.MakeGenericMethod(dto.GetType()).Invoke(NetCache.Get(), new[] { dto });
+        cache[dto.GetType()] = dto;
         log.LogInfo("NATIVE_CACHE " + dto.GetType().Name);
     }
     private static void PublishBoosters()

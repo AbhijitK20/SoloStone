@@ -164,6 +164,22 @@ internal static class PluginSourcePins
             failures.Add("deck tracker panel must size through TrackerSizing, save its size when a drag ends, and take input only while its panel is shown");
         if (File.ReadAllText(Path.Combine(root, "plugin/OfflineProbe.cs")).Contains("NativeMatchTracker.Draw") == false)
             failures.Add("OfflineProbe.OnGUI must still call NativeMatchTracker.Draw (it carries the tracker's mouse and wheel events)");
+        string Body(string source, string opening)
+        {
+            int start = source.IndexOf(opening, StringComparison.Ordinal);
+            int end = start < 0 ? -1 : source.IndexOf("\n    }", start, StringComparison.Ordinal);
+            return start < 0 || end < 0 ? "" : source.Substring(start, end - start);
+        }
+        string bridgeSource = File.ReadAllText(Path.Combine(root, "plugin/ClientBridge.cs"));
+        if (!Body(bridgeSource, "private static bool GetGameState()").Contains("if (stageTimeoutQuitRequested) return false;", StringComparison.Ordinal))
+            failures.Add("ClientBridge.GetGameState must reject late gameplay requests after stage timeout quit is latched");
+        string cosmeticsSource = File.ReadAllText(Path.Combine(root, "plugin/NativeCosmetics.cs"));
+        if (!Body(cosmeticsSource, "private static bool SelectLocalCardBack(int __0, bool __1)").Contains("RefreshCardBacks();", StringComparison.Ordinal)
+            || Body(cosmeticsSource, "private static bool SelectLocalCardBack(int __0, bool __1)").Contains("RefreshCosmetics();", StringComparison.Ordinal)
+            || !Body(cosmeticsSource, "private static void ApplyLocalHeroFavorite(TAG_CLASS tag, NetCache.CardDefinition hero, bool favorite, bool equip)").Contains("RefreshHeroSkins();", StringComparison.Ordinal)
+            || Body(cosmeticsSource, "private static void ApplyLocalHeroFavorite(TAG_CLASS tag, NetCache.CardDefinition hero, bool favorite, bool equip)").Contains("RefreshCosmetics();", StringComparison.Ordinal)
+            || !Body(cosmeticsSource, "internal static void RefreshCardBacks()").Contains("ReferenceEquals(cardBacksPublishedProfile, Profile)", StringComparison.Ordinal))
+            failures.Add("Cosmetic favorite toggles must use scoped RefreshCardBacks/RefreshHeroSkins and gate card-back cache shortcut on clean publication");
         if (failures.Count != 0) throw new Exception(string.Join("\n", failures));
         Console.WriteLine("PASS plugin source-text pins (achievement toast, reward UI, format lock, shop open, creation portrait, deck-code import, Dungeon Run, collection reprints, Arena v0.2, Feats drawer, favourite heroes)");
     }

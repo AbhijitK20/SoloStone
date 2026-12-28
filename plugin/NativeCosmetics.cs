@@ -406,11 +406,13 @@ internal static partial class NativeUIProbe
             manager.UpdateFavoriteHero(favorite.Item1, favorite.Item2.Name, favorite.Item2.Premium, true);
     }
 
+    private static LocalProfile cardBacksPublishedProfile;
+
     internal static void RefreshCardBacks()
     {
         var previous = cache.TryGetValue(typeof(NetCache.NetCacheCardBacks), out object previousBacks)
             ? (NetCache.NetCacheCardBacks)previousBacks : null;
-        if (previous != null)
+        if (previous != null && ReferenceEquals(cardBacksPublishedProfile, Profile))
         {
             var owned = Profile.OwnedCardBacks;
             var favs = Profile.FavoriteCardBacks;
@@ -418,6 +420,7 @@ internal static partial class NativeUIProbe
                 && previous.CardBacks.SetEquals(owned) && previous.FavoriteCardBacks.SetEquals(favs))
                 return;
         }
+        cardBacksPublishedProfile = null;
         var oldBacks = previous != null ? previous.FavoriteCardBacks.ToArray() : new int[0];
         if (previous != null)
         {
@@ -440,6 +443,7 @@ internal static partial class NativeUIProbe
         foreach (int back in oldBacks.Where(id => !Profile.FavoriteCardBacks.Contains(id)))
             NetCache.Get().ProcessNewFavoriteCardBack(back, false);
         foreach (int back in Profile.FavoriteCardBacks) NetCache.Get().ProcessNewFavoriteCardBack(back, true);
+        cardBacksPublishedProfile = Profile;
     }
 
     private static bool ToggleLocalCardBack(int __0) => SelectLocalCardBack(__0, Profile == null || !Profile.FavoriteCardBacks.Contains(__0));

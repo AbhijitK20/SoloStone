@@ -113,6 +113,7 @@ internal static class BackupChecks
             Test("non-purchase commit keeps lock held through backup enqueue on concurrent Dispose", () => NonPurchaseBackupEnqueueRace(root));
             Test("worker started after Dispose self-finalizes, backs up and releases lease without polling", () => DelayedWorkerRegistration(root));
             Test("stale snapshot and concurrent CommitChange cannot overwrite an async purchase", () => StaleSnapshotInterleaving(root));
+            Test("startup backup runs off main thread when BackgroundAutomatic is enabled", () => BackgroundStartupBackup(root));
             Test("deferred quit gate retries exit code 46, blocks on drain errors and expires cleanly", DeferredQuitGateTests);
             Console.WriteLine("PASS backups total: " + passed + " checks");
         }
@@ -649,6 +650,42 @@ internal static class BackupChecks
         }
     }
 
+    static void BackgroundStartupBackup(string root)
+    {
+        string path = ProfilePath(root, "bg-startup-backup"); Seed(path);
+        var saved = Read(path);
+        saved.CoreScheduleVersion = 0;
+        Write(path, saved);
+        byte[] preGrantBytes = File.ReadAllBytes(path);
+        var entered = new System.Threading.ManualResetEventSlim(false);
+        var release = new System.Threading.ManualResetEventSlim(false);
+        bool previousBg = LocalProfileBackups.BackgroundAutomatic;
+        LocalProfileBackups.BackgroundAutomatic = true;
+        LocalProfileBackups.FaultHook = stage =>
+        {
+            if (stage != "data-written") return;
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        };
+        try
+        {
+            using (var profile = new LocalProfile(path))
+            {
+                Check(entered.Wait(TimeSpan.FromSeconds(5)), "Startup backup did not run on background worker");
+                release.Set();
+            }
+            Check(LocalProfileBackups.WaitForBackground(), "Startup background backup did not drain");
+            var entry = LocalProfileBackups.List(path).Single(e => e.Reason == "startup");
+            Exact(path, entry, preGrantBytes);
+        }
+        finally
+        {
+            release.Set();
+            LocalProfileBackups.FaultHook = null;
+            LocalProfileBackups.BackgroundAutomatic = previousBg;
+        }
+    }
+
     static void DeferredQuitGateTests()
     {
         var gate = new DeferredQuitGate();
@@ -707,6 +744,16 @@ internal static class BackupChecks
         Check(quits.Count == 1, "Repeated Request(44) re-dispatched quit while already active");
         gate.Tick(52.0, () => true, quits.Add);
         Check(failures == 1, "Repeated Request(44) reset the original deferred-quit deadline");
+
+        // Fatal exit without failure callback (44/45) stays active past deadline and retries once idle.
+        gate = new DeferredQuitGate();
+        quits.Clear();
+        gate.Request(44, 60.0, 2.0, null, quits.Add);
+        Check(!gate.EvaluateWantsToQuit(60.0, 2.0, () => true, () => { }, () => false, _ => { }), "Busy backup allowed fatal exit 44");
+        gate.Tick(65.0, () => true, quits.Add);
+        Check(quits.Count == 1, "Fatal exit 44 retried while backup was still busy");
+        gate.Tick(66.1, () => false, quits.Add);
+        Check(quits.Count == 2 && quits[1] == 44, "Fatal exit 44 was abandoned after deadline instead of retrying when idle");
     }
 
     static void CommitReplaceFault(string root)

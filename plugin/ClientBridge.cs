@@ -1629,6 +1629,7 @@ internal static partial class ClientBridge
 
     private static bool GetGameState()
     {
+        if (stageTimeoutQuitRequested) return false;
         if (!staged) return true;
         if (!requested)
         {
