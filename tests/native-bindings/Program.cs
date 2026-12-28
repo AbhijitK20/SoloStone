@@ -488,6 +488,11 @@ var hooks = new[] {
     ("DeckRule_IsClassCardOrNeutral", "IsDeckValid", "NativeTouristDeckRules", "LocalClassRuleDeckValid"),
     ("DeckRule_TouristLimit", "CanAddToDeck", "NativeTouristDeckRules", "LocalTouristLimitCanAdd"),
     ("DeckRule_TouristLimit", "IsDeckValid", "NativeTouristDeckRules", "LocalTouristLimitDeckValid"),
+    ("DeckRuleset", "Filter", "NativeTouristDeckRules", "LocalRulesetFilter"),
+    ("DeckRuleset", "CanAddToDeck", "NativeTouristDeckRules", "LocalRulesetCanAddSingle"),
+    ("DeckRuleset", "CanAddToDeck", "NativeTouristDeckRules", "LocalRulesetCanAddList"),
+    ("DeckRuleset", "IsDeckValid", "NativeTouristDeckRules", "LocalRulesetDeckValid"),
+    ("CollectionDeck", "CanAddCard", "NativeUIProbe", "EnforcePersonalCopyLimit"),
     ("CollectionManager", "StartEditingDeck", "NativeTouristDeckRules", "LogEditingDeckRuleset"),
     ("BnetBarMenuButton", "UpdateHighlight", "NativeUIProbe", "HiddenMenuHighlight"),
     ("Options", "GetBoolImpl", "NativeUIProbe", "OnboardingOption"),
@@ -789,6 +794,16 @@ foreach (var (typeName, methodName, patchType, patchName) in hooks)
             Variant(2, "EntityDef", "TAG_PREMIUM"), "CanCraftCardResult", signatures),
         ("CraftingUI", "IsCraftingEventForCardActive") => MethodSignature(gameMetadata, typeName, methodName,
             Variant(2, "String", "TAG_PREMIUM", "Boolean&"), "Boolean", signatures),
+        ("DeckRuleset", "Filter") => MethodSignature(gameMetadata, typeName, methodName,
+            new[] { "EntityDef", "CollectionDeck", "DeckRule&", "RuleType[]" }, "Boolean", signatures),
+        ("DeckRuleset", "CanAddToDeck") when patchName == "LocalRulesetCanAddSingle" => MethodSignature(gameMetadata, typeName, methodName,
+            Variant(2, "EntityDef", "TAG_PREMIUM", "CollectionDeck", "RuleInvalidReason&", "DeckRule&", "RuleType[]"), "Boolean", signatures),
+        ("DeckRuleset", "CanAddToDeck") when patchName == "LocalRulesetCanAddList" => MethodSignature(gameMetadata, typeName, methodName,
+            Variant(2, "EntityDef", "TAG_PREMIUM", "CollectionDeck", "List`1<RuleInvalidReason>&", "List`1<DeckRule>&", "RuleType[]"), "Boolean", signatures),
+        ("DeckRuleset", "IsDeckValid") => MethodSignature(gameMetadata, typeName, methodName,
+            new[] { "CollectionDeck", "IList`1<DeckRuleViolation>&", "RuleType[]" }, "Boolean", signatures),
+        ("CollectionDeck", "CanAddCard") => MethodSignature(gameMetadata, typeName, methodName,
+            Variant(2, "EntityDef", "TAG_PREMIUM", "RuleType[]"), "Boolean", signatures),
         // #185: the idle-kick patch selects the parameterless overload with Type.EmptyTypes, so the pinned client
         // must keep exactly instance void CheckInactivity() — a new overload or a signature change is a drift this
         // check names, not a silent patch onto whatever still matches the bare name.

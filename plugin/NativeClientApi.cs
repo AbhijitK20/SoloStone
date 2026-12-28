@@ -61,6 +61,16 @@ internal static class NativeClientApi
     private static readonly Lazy<MethodInfo> canAddCard = new Lazy<MethodInfo>(() =>
         ResolveVariant(typeof(CollectionDeck), "CanAddCard", Flag, 2, typeof(EntityDef), Premium, typeof(DeckRule.RuleType[])));
     internal static MethodInfo CanAddCardMethod => canAddCard.Value;
+    private static readonly Lazy<MethodInfo> rulesetCanAddSingle = new Lazy<MethodInfo>(() =>
+        ResolveVariant(typeof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck), Flag, 2,
+            typeof(EntityDef), Premium, typeof(CollectionDeck),
+            typeof(RuleInvalidReason).MakeByRefType(), typeof(DeckRule).MakeByRefType(), typeof(DeckRule.RuleType[])));
+    internal static MethodInfo RulesetCanAddSingleMethod => rulesetCanAddSingle.Value;
+    private static readonly Lazy<MethodInfo> rulesetCanAddList = new Lazy<MethodInfo>(() =>
+        ResolveVariant(typeof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck), Flag, 2,
+            typeof(EntityDef), Premium, typeof(CollectionDeck),
+            typeof(List<RuleInvalidReason>).MakeByRefType(), typeof(List<DeckRule>).MakeByRefType(), typeof(DeckRule.RuleType[])));
+    internal static MethodInfo RulesetCanAddListMethod => rulesetCanAddList.Value;
     private static readonly Lazy<MethodInfo> copies = new Lazy<MethodInfo>(() =>
         ResolveVariant(typeof(CollectionManager), "GetNumCopiesInCollection", Number, 2, Text, Premium));
     private static readonly Lazy<MethodInfo> trials = new Lazy<MethodInfo>(() =>

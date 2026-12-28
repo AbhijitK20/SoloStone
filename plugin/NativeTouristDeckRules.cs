@@ -54,15 +54,9 @@ internal static class NativeTouristDeckRules
                 new[] { typeof(EntityDef), typeof(CollectionDeck), typeof(DeckRule).MakeByRefType(), typeof(DeckRule.RuleType[]) })
             ?? throw new MissingMethodException(nameof(DeckRuleset), nameof(DeckRuleset.Filter)),
             postfix: new HarmonyMethod(typeof(NativeTouristDeckRules), nameof(LocalRulesetFilter)));
-        harmony.Patch(AccessTools.Method(typeof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck),
-                new[] { typeof(EntityDef), typeof(TAG_PREMIUM), typeof(CollectionDeck),
-                    typeof(RuleInvalidReason).MakeByRefType(), typeof(DeckRule).MakeByRefType(), typeof(DeckRule.RuleType[]) })
-            ?? throw new MissingMethodException(nameof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck)),
+        harmony.Patch(NativeClientApi.RulesetCanAddSingleMethod,
             postfix: new HarmonyMethod(typeof(NativeTouristDeckRules), nameof(LocalRulesetCanAddSingle)));
-        harmony.Patch(AccessTools.Method(typeof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck),
-                new[] { typeof(EntityDef), typeof(TAG_PREMIUM), typeof(CollectionDeck),
-                    typeof(List<RuleInvalidReason>).MakeByRefType(), typeof(List<DeckRule>).MakeByRefType(), typeof(DeckRule.RuleType[]) })
-            ?? throw new MissingMethodException(nameof(DeckRuleset), nameof(DeckRuleset.CanAddToDeck)),
+        harmony.Patch(NativeClientApi.RulesetCanAddListMethod,
             postfix: new HarmonyMethod(typeof(NativeTouristDeckRules), nameof(LocalRulesetCanAddList)));
         if (patchFullClientBodies)
         {
