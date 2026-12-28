@@ -669,11 +669,14 @@ internal static class BackupChecks
         };
         try
         {
-            using (var profile = new LocalProfile(path))
-            {
-                Check(entered.Wait(TimeSpan.FromSeconds(5)), "Startup backup did not run on background worker");
-                release.Set();
-            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var profile = new LocalProfile(path);
+            sw.Stop();
+            Check(entered.Wait(TimeSpan.FromSeconds(5)), "Startup backup did not run on background worker");
+            Check(sw.ElapsedMilliseconds < 2000 && !release.IsSet,
+                "Startup constructor blocked waiting for background backup (" + sw.ElapsedMilliseconds + " ms)");
+            release.Set();
+            profile.Dispose();
             Check(LocalProfileBackups.WaitForBackground(), "Startup background backup did not drain");
             var entry = LocalProfileBackups.List(path).Single(e => e.Reason == "startup");
             Exact(path, entry, preGrantBytes);

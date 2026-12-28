@@ -407,6 +407,7 @@ internal static partial class NativeUIProbe
     }
 
     private static LocalProfile cardBacksPublishedProfile;
+    private static int[] lastNotifiedCardBackFavorites;
 
     internal static void RefreshCardBacks()
     {
@@ -420,8 +421,9 @@ internal static partial class NativeUIProbe
                 && previous.CardBacks.SetEquals(owned) && previous.FavoriteCardBacks.SetEquals(favs))
                 return;
         }
+        var oldBacks = lastNotifiedCardBackFavorites ?? (previous != null ? previous.FavoriteCardBacks.ToArray() : new int[0]);
         cardBacksPublishedProfile = null;
-        var oldBacks = previous != null ? previous.FavoriteCardBacks.ToArray() : new int[0];
+        lastNotifiedCardBackFavorites = oldBacks;
         if (previous != null)
         {
             var added = Profile.OwnedCardBacks.Except(previous.CardBacks).ToArray();
@@ -443,6 +445,7 @@ internal static partial class NativeUIProbe
         foreach (int back in oldBacks.Where(id => !Profile.FavoriteCardBacks.Contains(id)))
             NetCache.Get().ProcessNewFavoriteCardBack(back, false);
         foreach (int back in Profile.FavoriteCardBacks) NetCache.Get().ProcessNewFavoriteCardBack(back, true);
+        lastNotifiedCardBackFavorites = Profile.FavoriteCardBacks.ToArray();
         cardBacksPublishedProfile = Profile;
     }
 

@@ -174,12 +174,23 @@ internal static class PluginSourcePins
         if (!Body(bridgeSource, "private static bool GetGameState()").Contains("if (stageTimeoutQuitRequested) return false;", StringComparison.Ordinal))
             failures.Add("ClientBridge.GetGameState must reject late gameplay requests after stage timeout quit is latched");
         string cosmeticsSource = File.ReadAllText(Path.Combine(root, "plugin/NativeCosmetics.cs"));
+        string refreshBacks = Body(cosmeticsSource, "internal static void RefreshCardBacks()");
+        string publishBody = Body(File.ReadAllText(Path.Combine(root, "plugin/NativeUIProbe.cs")), "private static void Publish(object dto)");
+        string fatalBody = Body(File.ReadAllText(Path.Combine(root, "plugin/OfflineProbe.cs")), "private void Fatal(Exception error)");
         if (!Body(cosmeticsSource, "private static bool SelectLocalCardBack(int __0, bool __1)").Contains("RefreshCardBacks();", StringComparison.Ordinal)
             || Body(cosmeticsSource, "private static bool SelectLocalCardBack(int __0, bool __1)").Contains("RefreshCosmetics();", StringComparison.Ordinal)
             || !Body(cosmeticsSource, "private static void ApplyLocalHeroFavorite(TAG_CLASS tag, NetCache.CardDefinition hero, bool favorite, bool equip)").Contains("RefreshHeroSkins();", StringComparison.Ordinal)
             || Body(cosmeticsSource, "private static void ApplyLocalHeroFavorite(TAG_CLASS tag, NetCache.CardDefinition hero, bool favorite, bool equip)").Contains("RefreshCosmetics();", StringComparison.Ordinal)
-            || !Body(cosmeticsSource, "internal static void RefreshCardBacks()").Contains("ReferenceEquals(cardBacksPublishedProfile, Profile)", StringComparison.Ordinal))
-            failures.Add("Cosmetic favorite toggles must use scoped RefreshCardBacks/RefreshHeroSkins and gate card-back cache shortcut on clean publication");
+            || !refreshBacks.Contains("ReferenceEquals(cardBacksPublishedProfile, Profile)", StringComparison.Ordinal)
+            || refreshBacks.IndexOf("ProcessNewFavoriteCardBack(back, true);", StringComparison.Ordinal) < 0
+            || refreshBacks.IndexOf("cardBacksPublishedProfile = Profile;", StringComparison.Ordinal) <= refreshBacks.IndexOf("ProcessNewFavoriteCardBack(back, true);", StringComparison.Ordinal)
+            || refreshBacks.IndexOf("lastNotifiedCardBackFavorites = Profile.FavoriteCardBacks.ToArray();", StringComparison.Ordinal) <= refreshBacks.IndexOf("ProcessNewFavoriteCardBack(back, true);", StringComparison.Ordinal)
+            || publishBody.IndexOf("publisher.MakeGenericMethod", StringComparison.Ordinal) < 0
+            || publishBody.IndexOf("cache[dto.GetType()] = dto;", StringComparison.Ordinal) <= publishBody.IndexOf("publisher.MakeGenericMethod", StringComparison.Ordinal)
+            || fatalBody.Contains("Application.Quit", StringComparison.Ordinal)
+            || !fatalBody.Contains("RequestQuit(", StringComparison.Ordinal)
+            || fatalBody.Contains("enabled = false;", StringComparison.Ordinal))
+            failures.Add("Cosmetic favorite refresh scoping/ordering, Publish cache ordering, and OfflineProbe fatal quit handling drifted");
         if (failures.Count != 0) throw new Exception(string.Join("\n", failures));
         Console.WriteLine("PASS plugin source-text pins (achievement toast, reward UI, format lock, shop open, creation portrait, deck-code import, Dungeon Run, collection reprints, Arena v0.2, Feats drawer, favourite heroes)");
     }
