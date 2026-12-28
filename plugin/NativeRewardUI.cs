@@ -129,8 +129,8 @@ internal static class NativeRewardUI
             return;
         }
         if (!PresentContext) return;
-        LocalMatchRecord pending = NativeUIProbe.RewardProfile?.PendingRewardPresentation;
-        if (phase != LocalRewardPhase.Idle && LocalRewardSafety.ResetToIdle(phase, NativeUIProbe.RewardContextReady, pending != null, BlocksHome))
+        bool hasPending = NativeUIProbe.RewardProfile?.HasPendingRewardPresentation == true;
+        if (phase != LocalRewardPhase.Idle && LocalRewardSafety.ResetToIdle(phase, NativeUIProbe.RewardContextReady, hasPending, BlocksHome))
         {
             log?.LogInfo("NATIVE_REWARD_IDLE_RESET phase=" + phase + ";match=" + matchId);
             ResetFlow();
@@ -155,9 +155,12 @@ internal static class NativeRewardUI
         if (phase == LocalRewardPhase.NativeFallback && !fallbackPopup) { ShowFallbackPopup(); return; }
         if (phase == LocalRewardPhase.SaveError && !savePopup && ackRetryReason.Length != 0)
         { ShowAckRetry(matchId, ackRetryReason); return; }
-        if (pending == null) return;
+        if (!hasPending) return;
         if (phase == LocalRewardPhase.Idle && NativeResultsUI.BoxesReady && !fallbackPopup && !savePopup)
-            BeginRewards(pending);
+        {
+            LocalMatchRecord pending = NativeUIProbe.RewardProfile?.PendingRewardPresentation;
+            if (pending != null) BeginRewards(pending);
+        }
     }
 
     // HarmonyX runs every prefix: a key an earlier one took is not handled again.

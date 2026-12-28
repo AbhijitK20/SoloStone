@@ -507,13 +507,17 @@ internal static class NativeAchievements
         internal List<string> Subcategories = new List<string>();
     }
 
+    private static Dictionary<string, RetailIcon> cachedRetailIcons;
+
     // Borrow the retail medallion/subcategory art by the non-localized ACHIEVEMENT_CATEGORY Icon code (general, gameplay, ...).
     private static Dictionary<string, RetailIcon> RetailIcons()
     {
+        if (cachedRetailIcons != null) return cachedRetailIcons;
         var icons = new Dictionary<string, RetailIcon>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (AchievementCategoryDbfRecord record in GameDbf.AchievementCategory?.GetRecords() ?? new List<AchievementCategoryDbfRecord>())
+            var records = GameDbf.AchievementCategory?.GetRecords();
+            foreach (AchievementCategoryDbfRecord record in records ?? new List<AchievementCategoryDbfRecord>())
             {
                 string name = record?.Icon;
                 if (string.IsNullOrEmpty(name) || icons.ContainsKey(name)) continue;
@@ -521,6 +525,7 @@ internal static class NativeAchievements
                     Subcategories = (record.Subcategories ?? new List<AchievementSubcategoryDbfRecord>()).Where(sub => sub != null)
                         .OrderBy(sub => sub.SortOrder).Select(sub => sub.Icon).Where(icon => !string.IsNullOrEmpty(icon)).ToList() };
             }
+            if (icons.Count > 0) cachedRetailIcons = icons;
             if (!diagnosed)
                 log?.LogInfo("NATIVE_FEATS retail categories " + string.Join("; ", icons.Select(pair => pair.Key + "=" + pair.Value.Icon
                     + "[" + string.Join(",", pair.Value.Subcategories) + "]")));

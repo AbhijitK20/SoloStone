@@ -658,16 +658,18 @@ internal static partial class ClientBridge
         prepared.PlainCards = NativePlainCardsOption.Enabled;
         var defs = DefLoader.Get().GetAllEntityDefs();
         log.LogInfo("LOCAL_HERO_DEFS Fireblast=" + defs.ContainsKey("HERO_08bp"));
-        foreach (string id in RequiredPaladinDefinitions)
-            if (!defs.ContainsKey(id)) throw new InvalidOperationException("Required Paladin definition missing: " + id);
-        var decks = LocalDecks.All.Concat(LocalDecks.TestLoaners).Concat(LocalDecks.TestOpponents)
-            .Concat(LocalDecks.PlayerStarterDecks).Concat(LocalDecks.NpcDecks);
-        foreach (var checkedDeck in player != null ? decks.Concat(new[] { player }) : arena ? decks.Concat(new[] { LocalDecks.ArenaDeck }) : decks)
+        if (!ReferenceEquals(cachedStaticDefs, defs) || cachedStaticDefsCount != defs.Count)
         {
-            foreach (var card in checkedDeck.Build())
-                if (!defs.ContainsKey(NativeMatch.TransportCardId(card.Id))) throw new InvalidOperationException("Current card definition missing: " + card.Id);
-            if (!defs.ContainsKey(checkedDeck.Hero + "bp")) throw new InvalidOperationException("Current hero power definition missing: " + checkedDeck.Hero);
+            foreach (string id in RequiredPaladinDefinitions)
+                if (!defs.ContainsKey(id)) throw new InvalidOperationException("Required Paladin definition missing: " + id);
+            var decks = LocalDecks.All.Concat(LocalDecks.TestLoaners).Concat(LocalDecks.TestOpponents)
+                .Concat(LocalDecks.PlayerStarterDecks).Concat(LocalDecks.NpcDecks);
+            foreach (var checkedDeck in decks) ValidateDeckDefinitions(checkedDeck, defs);
+            cachedStaticDefs = defs;
+            cachedStaticDefsCount = defs.Count;
         }
+        if (player != null) ValidateDeckDefinitions(player, defs);
+        else if (arena) ValidateDeckDefinitions(LocalDecks.ArenaDeck, defs);
         return new PreparedLocalMatch(deck, opponent, seed, player, prepared);
     }
 
@@ -677,6 +679,18 @@ internal static partial class ClientBridge
         if (string.IsNullOrEmpty(cardId)) return false;
         try { return DefLoader.Get()?.GetAllEntityDefs()?.ContainsKey(NativeMatch.TransportCardId(cardId)) == true; }
         catch (Exception) { return false; }
+    }
+
+    private static object cachedStaticDefs;
+    private static int cachedStaticDefsCount = -1;
+    private static int[] cachedPresentBoards;
+    private static int cachedBoardRecordsCount = -1;
+
+    private static void ValidateDeckDefinitions(LocalDeck deck, Dictionary<string, EntityDef> defs)
+    {
+        foreach (var card in deck.Build())
+            if (!defs.ContainsKey(NativeMatch.TransportCardId(card.Id))) throw new InvalidOperationException("Current card definition missing: " + card.Id);
+        if (!defs.ContainsKey(deck.Hero + "bp")) throw new InvalidOperationException("Current hero power definition missing: " + deck.Hero);
     }
 
     private static void EnsureCanStart()
@@ -1431,23 +1445,29 @@ internal static partial class ClientBridge
         {
             if (!GameDbf.IsLoaded || GameDbf.Board == null)
                 throw new InvalidOperationException("BOARD table unavailable");
-            var records = GameDbf.Board.GetRecords().ToArray();
-            // These asset types live outside the plugin's referenced assemblies.
-            var available = typeof(AssetLoader).GetMethod("IsRuntimeAssetVariantAvailable");
-            var parameters = available.GetParameters();
-            var options = Enum.ToObject(parameters[1].ParameterType, 0);
-            var loader = typeof(AssetLoader).GetMethod("Get").Invoke(null, null);
-            var present = records.Where(record => !string.IsNullOrEmpty(record.Prefab)
-                && (bool)available.Invoke(loader, new[] {
-                    Activator.CreateInstance(parameters[0].ParameterType, record.Prefab), options
-                })).Select(record => record.ID).ToArray();
-            if (!boardsLogged)
+            var records = GameDbf.Board.GetRecords();
+            int[] present = cachedPresentBoards;
+            if (present == null || cachedBoardRecordsCount != records.Count)
             {
-                boardsLogged = true;
-                log.LogInfo("boards: count=" + records.Length);
-                foreach (var record in records.OrderBy(record => record.ID))
-                    log.LogInfo("boards: id=" + record.ID + " NoteDesc=" + record.NoteDesc + " Prefab=" + record.Prefab
-                        + " available=" + (present.Contains(record.ID) ? "true" : "false"));
+                // These asset types live outside the plugin's referenced assemblies.
+                var available = typeof(AssetLoader).GetMethod("IsRuntimeAssetVariantAvailable");
+                var parameters = available.GetParameters();
+                var options = Enum.ToObject(parameters[1].ParameterType, 0);
+                var loader = typeof(AssetLoader).GetMethod("Get").Invoke(null, null);
+                present = records.Where(record => !string.IsNullOrEmpty(record.Prefab)
+                    && (bool)available.Invoke(loader, new[] {
+                        Activator.CreateInstance(parameters[0].ParameterType, record.Prefab), options
+                    })).Select(record => record.ID).ToArray();
+                cachedPresentBoards = present;
+                cachedBoardRecordsCount = records.Count;
+                if (!boardsLogged)
+                {
+                    boardsLogged = true;
+                    log.LogInfo("boards: count=" + records.Count);
+                    foreach (var record in records.OrderBy(record => record.ID))
+                        log.LogInfo("boards: id=" + record.ID + " NoteDesc=" + record.NoteDesc + " Prefab=" + record.Prefab
+                            + " available=" + (present.Contains(record.ID) ? "true" : "false"));
+                }
             }
             OfflineProbe.RefreshForceBoard();
             forced = Math.Max(0, OfflineProbe.ForceBoardId.Value);

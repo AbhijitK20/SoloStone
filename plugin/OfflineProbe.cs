@@ -231,26 +231,59 @@ public sealed class OfflineProbe : BaseUnityPlugin
 #if SOLOSTONE_INSTALLER
         ReportStage(launch, SoloStone.StartupStage.Network);
 #endif
-        foreach (string address in new[] { "1.1.1.1", "192.168.1.1" })
+        string[] canaryAddresses = { "1.1.1.1", "192.168.1.1" };
+        var canarySockets = new TcpClient[canaryAddresses.Length];
+        var canaryAttempts = new IAsyncResult[canaryAddresses.Length];
+        var canaryResults = new SocketError[canaryAddresses.Length];
+        var canaryConnected = new bool[canaryAddresses.Length];
+        try
         {
-            SocketError result = SocketError.TimedOut;
-            bool connected = false;
-            try {
-                using (var socket = new TcpClient()) {
-                    try {
-                        var attempt = socket.BeginConnect(address, 443, null, null);
-                        if (attempt.AsyncWaitHandle.WaitOne(1500)) {
-                            socket.EndConnect(attempt);
-                            result = SocketError.Success;
-                        }
-                    } catch (SocketException e) { result = e.SocketErrorCode; }
-                    connected = socket.Connected || result == SocketError.Success;
+            for (int i = 0; i < canaryAddresses.Length; i++)
+            {
+                canaryResults[i] = SocketError.TimedOut;
+                try
+                {
+                    canarySockets[i] = new TcpClient();
+                    canaryAttempts[i] = canarySockets[i].BeginConnect(canaryAddresses[i], 443, null, null);
                 }
-            } catch (SocketException) {
-                Logger.LogFatal("NETWORK CANARY could not create a test socket.");
-                Application.Quit(41);
-                return;
+                catch (SocketException e)
+                {
+                    if (canarySockets[i] == null)
+                    {
+                        Logger.LogFatal("NETWORK CANARY could not create a test socket.");
+                        Application.Quit(41);
+                        return;
+                    }
+                    canaryResults[i] = e.SocketErrorCode;
+                }
             }
+            var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+            for (int i = 0; i < canaryAddresses.Length; i++)
+            {
+                var attempt = canaryAttempts[i];
+                if (attempt == null) continue;
+                int remainingMs = (int)Math.Max(0, (deadline - DateTime.UtcNow).TotalMilliseconds);
+                try
+                {
+                    if (attempt.AsyncWaitHandle.WaitOne(remainingMs))
+                    {
+                        canarySockets[i].EndConnect(attempt);
+                        canaryResults[i] = SocketError.Success;
+                    }
+                }
+                catch (SocketException e) { canaryResults[i] = e.SocketErrorCode; }
+                canaryConnected[i] = canarySockets[i].Connected || canaryResults[i] == SocketError.Success;
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < canarySockets.Length; i++)
+                try { canarySockets[i]?.Close(); } catch { }
+        }
+        for (int i = 0; i < canaryAddresses.Length; i++)
+        {
+            SocketError result = canaryResults[i];
+            bool connected = canaryConnected[i];
             // Wine's isolated network has no route. The Windows preview requires an explicit denial.
             bool unexpected = wine && result != SocketError.NetworkUnreachable;
 #if SOLOSTONE_INSTALLER
@@ -258,7 +291,7 @@ public sealed class OfflineProbe : BaseUnityPlugin
 #endif
             if (connected || unexpected)
             {
-                Logger.LogFatal("NETWORK CANARY " + (connected ? "CONNECTED " : "UNEXPECTED RESULT (" + result + ") ") + address);
+                Logger.LogFatal("NETWORK CANARY " + (connected ? "CONNECTED " : "UNEXPECTED RESULT (" + result + ") ") + canaryAddresses[i]);
                 Application.Quit(41);
                 return;
             }
