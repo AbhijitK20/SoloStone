@@ -2577,16 +2577,132 @@ internal static class NpcTurnRunnerTests
             var runner = new NpcTurnRunner(profile, "bg-fault-getter", () => clock.Now, () => acted < 1,
                 () => new GoldenContext(2, 1, 71, profile),
                 c => new BackgroundDecisionJob(new ThrowingGetterAfterFaultJob(), null, null),
-                reason => new GoldenDecision(end, 0, 0, 0, "Fallback", reason, null),
+                reason => new GoldenDecision(end, 0, 0, 0, "Fallback", reason, null, "fallback"),
                 d => { chosen = d; acted++; }, () => true);
             runner.Start();
             for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
             var spin = System.Diagnostics.Stopwatch.StartNew();
             while (runner.Active && spin.ElapsedMilliseconds < 5000) { clock.Advance(16); runner.Tick(); System.Threading.Thread.Sleep(1); }
-            Check(acted == 1 && chosen != null && chosen.DriverKind == "Fallback",
-                "StopOffload repeating throwing getter escaped NpcTurnRunner fallback handling");
+            Check(acted == 1 && chosen != null && chosen.DriverKind == "fallback"
+                && chosen.FallbackReason != null && chosen.FallbackReason.Contains("step-boom"),
+                "StopOffload repeating throwing getter escaped NpcTurnRunner fallback handling: kind=" + chosen?.DriverKind + " reason=" + chosen?.FallbackReason);
         }
-        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, and fault-getter cleanup");
+
+        // 13. Proven lethal mid-trim during extension stops when extension expires (or hard deadline expires), keeping Terminal without ClockCut.
+        {
+            foreach (bool hardExpired in new[] { false, true })
+            {
+                var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1); // 1000 ms wall
+                var clock = new FakeClock();
+                int acted = 0;
+                double turnEndAt = 100000;
+                GoldenDecision chosen = null;
+                var stub = new EndlessTrimLethalStub(end, clock);
+                var runner = new NpcTurnRunner(profile, "bg-trim-cap-" + hardExpired, () => clock.Now, () => acted < 1,
+                    () => new GoldenContext(2, 1, 71, profile),
+                    c => stub,
+                    reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
+                    d => { chosen = d; acted++; }, () => true,
+                    turnDeadlineLeft: () => turnEndAt - clock.Now);
+                runner.Start();
+                for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+                double pastWall = Math.Max(clock.Now, 1500);
+                clock.Set(pastWall);
+                runner.Tick(); // starts decision with pool available
+                clock.Set(pastWall + 300); // past nominal, inside pool -> sets decisionExtended = true
+                runner.Tick();
+                if (hardExpired)
+                    turnEndAt = clock.Now + NpcTurnRunner.DeadlineReserveMilliseconds - 1;
+                else
+                    clock.Set(pastWall + 2500); // past nominal + pool
+                runner.Tick();
+                Check(acted == 1 || runner.State == NpcTurnState.WaitForIdle || runner.State == NpcTurnState.Act,
+                    "endless lethal trim did not finalize when extension expired (hardExpired=" + hardExpired + ")");
+                while (runner.Active) { clock.Advance(16); runner.Tick(); }
+                Check(acted == 1 && chosen != null && chosen.Stop == "Terminal" && !runner.ClockCut && runner.ClockCuts == 0,
+                    "expired lethal trim did not preserve Terminal without ClockCut (hardExpired=" + hardExpired + "): stop=" + chosen?.Stop + " cut=" + runner.ClockCut);
+            }
+        }
+
+        // 14. Completed offload job whose final poll crosses nominal deadline with pool authorized still debits pool.
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1); // 1000 ms wall
+            var clock = new FakeClock();
+            int acted = 0;
+            var stub = new FinalPollCompleteStub(end);
+            var runner = new NpcTurnRunner(profile, "bg-final-poll-pool", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c => stub,
+                reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
+                d => acted++, () => true);
+            runner.Start();
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            double pastWall = Math.Max(clock.Now, 1500);
+            clock.Set(pastWall);
+            runner.Tick(); // authorizes pool while NeedsPlanCap
+            clock.Set(pastWall + 400); // final poll crosses nominal (~200 ms) and finishes
+            stub.CompleteWithoutLatePoolFlag(pastWall + 400);
+            while (runner.Active) { clock.Advance(16); runner.Tick(); }
+            Check(acted == 1 && runner.LatePoolSpentMilliseconds > 0 && runner.LateExtendedDecisions == 1,
+                "final parallel poll crossing nominal missed late-lethal pool debit: spent=" + runner.LatePoolSpentMilliseconds + " count=" + runner.LateExtendedDecisions);
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, and final-poll pool debit");
+    }
+
+    private sealed class EndlessTrimLethalStub : IGoldenDecisionJob, INpcSearchContinuation, INpcLethalBound, INpcBackgroundSearch
+    {
+        private readonly BotAction action;
+        private readonly FakeClock clock;
+        private bool done;
+        internal EndlessTrimLethalStub(BotAction action, FakeClock clock) { this.action = action; this.clock = clock; }
+        public bool LethalPlausible => true;
+        public int BackgroundNodes => 0;
+        public bool Waiting => false;
+        public bool BackgroundClock => true;
+        public bool BackgroundRunning => !done;
+        public void LimitBackground(double milliseconds) { }
+        public void PollBackground() { }
+        public void StopBackground() { done = true; }
+        public bool IsDone => done;
+        public GoldenDecision Result => done ? new GoldenDecision(action, 1000000, 1, 1, "Terminal", null, null) : null;
+        public string LethalResult => "found";
+        public bool PlanReused => false;
+        public void StepNode() { clock.Advance(10); }
+        public GoldenDecision StopSearch(SearchStop stop) { done = true; return new GoldenDecision(action, 1000000, 1, 1, "Terminal", null, null); }
+    }
+
+    private sealed class FinalPollCompleteStub : IGoldenDecisionJob, INpcOffloadSearch, INpcLethalBound
+    {
+        private readonly BotAction action;
+        private bool done;
+        private double finishedAt = -1;
+        internal FinalPollCompleteStub(BotAction action) { this.action = action; }
+        internal void CompleteWithoutLatePoolFlag(double at) { done = true; finishedAt = at; }
+        public bool LethalPlausible => true;
+        public bool OffloadRunning => false;
+        public bool HasInnerBackground => true;
+        public bool InnerBackgroundActive => !done;
+        public bool HasInnerLethalSearch => false;
+        public bool LethalActive => !done;
+        public bool NeedsPlanCap => !done;
+        public bool OwnerBudgetExhausted => false;
+        public bool UsedLatePool => false;
+        public bool LastStopCutWork => false;
+        public int WorkerOwnerNodes => 0;
+        public int WorkerLethalNodes => 0;
+        public int WorkerValidationNodes => 0;
+        public int InnerBackgroundNodes => 10;
+        public double WorkerFinishedAt => finishedAt;
+        public void ConfigureOffload(Func<double> c, int ob, int lb) { }
+        public void ProvidePlanCap(int cap) { }
+        public void StartOffload(double windowMs, bool validationMode, double nominalWindowMs) { }
+        public void PollOffload() { }
+        public void StopOffload() { done = true; }
+        public bool IsDone => done;
+        public GoldenDecision Result => done ? new GoldenDecision(action, 0, 10, 1, "Nodes", null, null) : null;
+        public string LethalResult => "none";
+        public bool PlanReused => false;
+        public void StepNode() { }
     }
 
     private sealed class ThrowingGetterAfterFaultJob : IGoldenDecisionJob, INpcBackgroundSearch

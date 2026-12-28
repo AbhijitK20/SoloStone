@@ -447,6 +447,15 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
         if (PlannerWon) { Complete(trim?.Line ?? planner.Result.Line, 1000000, SearchStop.Terminal, null); return Result; }
         if (planner?.Settled == true) { var done = planner.StopSearch(); Complete(done.Line, done.Value, done.Stop, done.Candidates); return Result; }
         parallel?.Stop();
+        if (Lethal.Outcome == LethalOutcome.Found)
+        {
+            var proven = trim?.Line ?? Lethal.Line;
+            if (proven != null && proven.Count > 0)
+            {
+                Complete(proven, 1000000, SearchStop.Terminal, null);
+                return Result;
+            }
+        }
         var line = Lethal.Outcome == LethalOutcome.Found ? Lethal.Line : pilot.Reuse(view);
         if (line != null && line.Count > 0) { interrupted |= pilot.CachedInterrupted; Complete(line, view.Evaluate(new DeckPlanEvaluator(pilot.Plan, pilot.Profile.Budget.Brain) { DeathFixes = pilot.Profile.Fixes }), stop, null); }
         else if (planner != null) {

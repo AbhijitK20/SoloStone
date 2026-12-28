@@ -259,13 +259,14 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                         if (bgClock && (bg.Waiting || (localOwnerNodes >= ownerBudget && bg.BackgroundRunning)))
                         {
                             int prevBgNodes = bg.BackgroundNodes;
+                            bool wasRunning = bg.BackgroundRunning;
                             double prevTime = clock();
                             bg.PollBackground();
                             int curBgNodes = bg.BackgroundNodes;
                             bool stillRunning = bg.BackgroundRunning;
                             Volatile.Write(ref publishedBackgroundNodes, curBgNodes);
                             Volatile.Write(ref publishedLethalActive, stillRunning || lethalPending);
-                            if (stillRunning && clock() >= nominalDeadlineMs)
+                            if ((wasRunning || stillRunning) && clock() >= nominalDeadlineMs)
                                 Interlocked.Exchange(ref usedLatePool, 1);
                             if (!stillRunning) PublishSnapshots();
                             if (inner.IsDone) break;

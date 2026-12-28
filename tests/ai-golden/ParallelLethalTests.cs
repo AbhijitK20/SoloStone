@@ -225,8 +225,9 @@ public static class ParallelLethalTests
         Check(!job.PartitionsActive && job.LastPartitionFinishedTimestamp >= 0,
             "exited partitions did not clear PartitionsActive or record LastPartitionFinishedTimestamp");
         int nodesBeforeExtend = job.Nodes;
-        // Poll sees both exited incomplete (never finishes because ResumeUnfinishedLocked only runs if deadline is in the future).
-        job.Poll();
+        // Poll until completed incomplete (activePartitions decrements inside finally before Task.IsCompleted flips).
+        wait.Restart();
+        while (!job.IsDone && wait.ElapsedMilliseconds < 5000) { job.Poll(); Thread.Yield(); }
         Check(job.IsDone && job.Result.Outcome == LethalOutcome.Incomplete,
             "expected incomplete finish when Poll runs after expired deadline without extension");
 

@@ -480,6 +480,11 @@ public sealed class NpcTurnRunner
                     if (job.IsDone)
                     {
                         SyncOffload(offload);
+                        if (!decisionExtended && decisionPoolAuthorized && decisionSearch + Charged(start) > NominalWindow(true))
+                        {
+                            decisionExtended = true;
+                            decisionPoolNominal = NominalWindow(true);
+                        }
                         decision = job.Result;
                         if (offload.WorkerLethalNodes > 0)
                             decision = new GoldenDecision(decision.Action, decision.Value, decision.Nodes + offload.WorkerLethalNodes,
@@ -869,18 +874,22 @@ public sealed class NpcTurnRunner
         double window = SearchWindow(reserveFallback);
         return WallLeft(clock()) <= 0 ? Math.Min(LateDecisionMilliseconds, window) : window;
     }
+    private bool HardDeadlineAllowsExtension()
+    {
+        double deadline = turnDeadlineLeft?.Invoke() ?? double.PositiveInfinity;
+        if (!double.IsNaN(deadline) && !double.IsInfinity(deadline))
+        {
+            double hard = deadline - DeadlineReserveMilliseconds;
+            if (hard <= 0 || hard < TurnWallBudgetMilliseconds - Math.Max(0, clock() - turnStarted - pausedMilliseconds)) return false;
+        }
+        return true;
+    }
     // Extension this decision may still add from the turn's late-lethal pool; 0 unless a plausible lethal search is
     // unfinished past the wall guard, with the hard deadline's reserve still ahead and not the binding guard.
     private double LatePoolLeft()
     {
         if (decisionPoolStart <= 0 || !decisionPlausible || !LethalRunning || WallLeft(clock()) > 0) return 0;
-        double deadline = turnDeadlineLeft?.Invoke() ?? double.PositiveInfinity;
-        if (!double.IsNaN(deadline) && !double.IsInfinity(deadline))
-        {
-            double hard = deadline - DeadlineReserveMilliseconds;
-            if (hard <= 0 || hard < TurnWallBudgetMilliseconds - Math.Max(0, clock() - turnStarted - pausedMilliseconds)) return 0;
-        }
-        return decisionPoolStart;
+        return HardDeadlineAllowsExtension() ? decisionPoolStart : 0;
     }
     private double BackgroundWindow()
     {
@@ -911,8 +920,10 @@ public sealed class NpcTurnRunner
         }
         double nominal = NominalWindow(reserveFallback);
         if (spent < nominal) return false;
-        // A lethal proven during an extension completes as a lethal (bookkeeping, one step), not as a clock cut.
-        if (decisionExtended && job != null && !job.IsDone && job.LethalResult == "found") return false;
+        // A lethal proven during an extension completes as a lethal (bookkeeping, one step), not as a clock cut,
+        // while the extension budget and hard deadline still have headroom.
+        if (decisionExtended && job != null && !job.IsDone && job.LethalResult == "found"
+            && spent < nominal + decisionPoolStart && HardDeadlineAllowsExtension()) return false;
         // A running lethal search cannot create its own extension; only the turn's late-lethal pool can.
         double pool = LatePoolLeft();
         if (pool <= 0)
@@ -949,7 +960,9 @@ public sealed class NpcTurnRunner
         decision = alreadyDone ? job.Result : continuation?.StopSearch(SearchStop.Clock);
         if (job is INpcOffloadSearch cutOffload) SyncOffload(cutOffload);
         else if (job is INpcBackgroundSearch background && background.BackgroundClock) lethalNodes = background.BackgroundNodes + (lethalScheduler?.Nodes ?? 0);
-        bool cutWork = !alreadyDone && (continuation == null || !(job is INpcOffloadSearch cutCheck) || cutCheck.LastStopCutWork);
+        bool finalizedProvenLethal = decision != null && decision.Stop == nameof(SearchStop.Terminal) && job?.LethalResult == "found";
+        bool cutWork = !alreadyDone && !finalizedProvenLethal
+            && (continuation == null || !(job is INpcOffloadSearch cutCheck) || cutCheck.LastStopCutWork);
         if (cutWork)
         {
             log?.Invoke(string.Format(CultureInfo.InvariantCulture, "npc={0} clock-cut=1 turn={1} decisionMs={2:F0} limit={3:F0} turnSearchMs={4:F0}",
