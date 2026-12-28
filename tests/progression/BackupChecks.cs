@@ -108,6 +108,7 @@ internal static class BackupChecks
             Test("request explicit/latest success, refusal consumption, IO failure and no throws", () => Requests(root));
             Test("corrupted pre-restore backup fails closed and leaves live profile untouched", () => RestoreCorruptPreRestore(root));
             Test("dispose timeout keeps profile registered, finalizes once, backs up and releases lease", () => DisposeTimeoutDrain(root));
+            Test("quit drain waits through purchase backup enqueue before releasing", () => BackupEnqueueRace(root));
             Test("deferred quit gate retries exit code 46, blocks on drain errors and expires cleanly", DeferredQuitGateTests);
             Console.WriteLine("PASS backups total: " + passed + " checks");
         }
@@ -115,6 +116,7 @@ internal static class BackupChecks
         {
             LocalProfileBackups.FaultHook = null;
             LocalProfile.CommitFaultHook = null;
+            LocalProfile.BeforePurchaseBackupHook = null;
             LocalProfileBackups.Log = null;
             LocalProfileBackups.BackgroundMatchBackups = false;
             LocalProfileBackups.BackgroundAutomatic = false;
@@ -366,6 +368,42 @@ internal static class BackupChecks
         }
     }
 
+    static void BackupEnqueueRace(string root)
+    {
+        string path = ProfilePath(root, "backup-enqueue-race"); Seed(path);
+        var entered = new System.Threading.ManualResetEventSlim(false);
+        var release = new System.Threading.ManualResetEventSlim(false);
+        bool previousBg = LocalProfileBackups.BackgroundAutomatic;
+        LocalProfileBackups.BackgroundAutomatic = true;
+        try
+        {
+            using var profile = new LocalProfile(path);
+            var prepared = profile.PreparePurchase("pack-standard", 1, 100, "enqueue-race-buy");
+            var commitTask = profile.BeginPreparedPurchaseCommit(prepared);
+            Check(commitTask.Wait(10000), "Commit worker did not complete before enqueue race test");
+            LocalProfile.BeforePurchaseBackupHook = () =>
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            };
+            var finalizer = System.Threading.Tasks.Task.Run(() => profile.CompletePreparedPurchase(prepared, commitTask.Result));
+            Check(entered.Wait(TimeSpan.FromSeconds(5)), "Finalizer never reached BeforePurchaseBackupHook");
+            Check(LocalProfile.HasAnyPendingCommit, "HasAnyPendingCommit dropped before purchase backup enqueue");
+            Check(!LocalProfile.WaitForAllPendingCommits(50), "Quit drain allowed exit before purchase backup was enqueued");
+            release.Set();
+            Check(finalizer.Wait(10000), "Finalizer did not finish after releasing backup hook");
+            Check(LocalProfile.WaitForAllPendingCommits(10000), "Quit drain did not complete after backup enqueue");
+            Check(LocalProfileBackups.WaitForBackground(), "Enqueued purchase backup did not drain");
+            Check(LocalProfileBackups.List(path).Any(entry => entry.Reason == "purchase"), "Purchase backup missing after enqueue race test");
+        }
+        finally
+        {
+            release.Set();
+            LocalProfile.BeforePurchaseBackupHook = null;
+            LocalProfileBackups.BackgroundAutomatic = previousBg;
+        }
+    }
+
     static void DeferredQuitGateTests()
     {
         var gate = new DeferredQuitGate();
@@ -402,6 +440,17 @@ internal static class BackupChecks
         gate.Tick(32.0, () => true, quits.Add);
         gate.Tick(33.0, () => false, quits.Add);
         Check(failures == 1 && failure != null && quits.Count == 0, "Expired deferred quit did not invoke failure callback once and stop");
+
+        // Runtime exit codes 44 and 45 must survive deferred shutdown retries unchanged.
+        foreach (int code in new[] { 44, 45 })
+        {
+            quits.Clear();
+            gate.Request(code, 40.0, 5.0, null, quits.Add);
+            Check(!gate.EvaluateWantsToQuit(40.1, 5.0, () => false, () => { }, () => true, _ => { }), "Busy commit allowed exit " + code);
+            gate.Tick(40.2, () => false, quits.Add);
+            Check(quits.Count == 2 && quits[0] == code && quits[1] == code, "Deferred retry lost exit code " + code);
+            Check(gate.EvaluateWantsToQuit(40.3, 5.0, () => true, () => { }, () => true, _ => { }), "Idle drain did not allow exit " + code);
+        }
     }
 
     static void CommitReplaceFault(string root)

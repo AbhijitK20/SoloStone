@@ -1085,6 +1085,7 @@ public sealed partial class LocalProfile
             if (activeCommitTask != null) throw new InvalidOperationException("A profile save is already in progress.");
             var task = System.Threading.Tasks.Task.Run(() => ExecuteCommitOnDisk(prepared.Next, prepared.Previous, allowRecoveredResult: true));
             activeCommitTask = task;
+            activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             activeCommitApply = written => CompletePreparedPurchase(prepared, written);
             activeCommitAbort = () => AbortPreparedPurchase(prepared);
             return task;
@@ -1095,25 +1096,43 @@ public sealed partial class LocalProfile
         if (prepared == null || !ReferenceEquals(prepared.Owner, this))
             throw new InvalidOperationException("Prepared purchase does not belong to this profile.");
         bool applied = false;
+        System.Threading.Tasks.TaskCompletionSource<bool> completion = null;
         lock (commitGate)
         {
             if (!prepared.Finalized)
             {
                 prepared.Finalized = true;
                 ApplyCommitted(written, prepared.FoldedSeen ?? Array.Empty<string>());
-                commitInFlight = false;
-                activeCommitTask = null;
-                activeCommitApply = null;
-                activeCommitAbort = null;
+                completion = activeFinalization;
                 applied = true;
             }
         }
-        if (applied) Backup("purchase");
+        if (applied)
+        {
+            try
+            {
+                BeforePurchaseBackupHook?.Invoke();
+                Backup("purchase");
+            }
+            finally
+            {
+                lock (commitGate)
+                {
+                    commitInFlight = false;
+                    activeCommitTask = null;
+                    activeCommitApply = null;
+                    activeCommitAbort = null;
+                    activeFinalization = null;
+                }
+                completion?.TrySetResult(true);
+            }
+        }
         return Copy(prepared.Receipt);
     }
 
     internal void AbortPreparedPurchase(PreparedPurchase prepared) {
         if (prepared == null || !ReferenceEquals(prepared.Owner, this)) return;
+        System.Threading.Tasks.TaskCompletionSource<bool> completion;
         lock (commitGate)
         {
             if (prepared.Finalized) return;
@@ -1122,7 +1141,10 @@ public sealed partial class LocalProfile
             activeCommitTask = null;
             activeCommitApply = null;
             activeCommitAbort = null;
+            completion = activeFinalization;
+            activeFinalization = null;
         }
+        completion?.TrySetResult(true);
     }
 
     // Ready-made decks and starter claims use the same ownership rules. Core unlocks are

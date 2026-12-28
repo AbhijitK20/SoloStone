@@ -2708,6 +2708,15 @@ internal static class NativeShop
     {
         if (receipt == null)
         {
+            bool shopOpen = Shop.Get() != null && Shop.Get().IsOpen();
+            bool ledgerUnchanged = previousLedger != null && ReferenceEquals(Profile.LedgerIdentity, previousLedger);
+            if (!shopOpen)
+            {
+                if (!ledgerUnchanged) priceRefresh.Invalidate();
+                return;
+            }
+            if (ledgerUnchanged && priceRefresh.IsFresh(Profile, previousLedger, LocalShop.Default, products, NativeShopPurchase.CatalogueVersion) && ModelPricesMatch())
+                return;
             RefreshPrices();
             products.UpdateProductStatus();
             return;
@@ -3039,7 +3048,8 @@ internal static class NativeShop
             if (!shopOpen) {
                 var cardBack = ActiveCollectionController(() => CardBackInfoManager.Get(), ref collectionLookupFailed);
                 var heroSkin = ActiveCollectionController(() => HeroSkinInfoManager.Get(), ref collectionLookupFailed);
-                collection = ReferenceEquals(cardBack, collectionPurchase) ? heroSkin ?? cardBack : cardBack ?? heroSkin;
+                var activeCollection = collectionPurchase ?? pendingAckCollection;
+                collection = ReferenceEquals(cardBack, activeCollection) ? heroSkin ?? cardBack : cardBack ?? heroSkin;
             }
             if (transaction != null || purchaseCommitTask != null || pendingAckTransaction != null || (__0 != null && !requests.Add(__0)))
             { Refuse("buy busy or duplicate request"); return false; }
@@ -3093,14 +3103,14 @@ internal static class NativeShop
         }
         catch (Exception error) {
             Refuse("buy: " + (error.InnerException ?? error).Message);
-            RecoverStep("purchase refresh", () => { RefreshWallet(); RefreshPrices(); products.UpdateProductStatus(); });
+            RecoverStep("purchase refresh", () => { RefreshWallet(); RefreshAfterPurchase(null, Profile?.LedgerIdentity); });
             // Native failure queues ShowAuthDialog(null) without an active transaction.
             if (transaction == null) RecoverUI();
             else purchaseFailure = (error.InnerException ?? error).Message;
         }
         finally
         {
-            if (collection != null && !ReferenceEquals(collection, collectionPurchase))
+            if (collection != null && !ReferenceEquals(collection, collectionPurchase) && !ReferenceEquals(collection, pendingAckCollection))
             {
                 RecoverStep("collection refusal", () => RefuseCollectionPurchase(__instance, collection));
                 if (refusalPopup != null) RecoverStep("collection refusal popup", refusalPopup);
@@ -3114,8 +3124,17 @@ internal static class NativeShop
         if (!Enabled) { RecoverUI(); return; }
         if (purchaseCommitTask != null)
         {
-            if (!purchaseCommitTask.IsCompleted) return;
-            if (!committed && !successSent) TickPurchase();
+            if (purchaseCommitTask.IsCompleted)
+            {
+                if (!committed && !successSent) TickPurchase();
+            }
+            else if (Time.realtimeSinceStartup - purchaseBegan >= Timeout)
+            {
+                Fail("purchase timeout", new InvalidOperationException("purchase save timed out; recovery will finalize when disk completes"));
+                RecoverUI();
+                return;
+            }
+            else return;
         }
         if (transaction == null) return;
         if (Time.realtimeSinceStartup - purchaseBegan >= Timeout)

@@ -1096,6 +1096,21 @@ partial class NativeBundleHarness
                         check(transaction == null && pendingAckTransaction != null && ReferenceEquals(pendingAckCollection, preview)
                             && recStore.SuccessAcks == succBefore && recStore.Acks == failBefore,
                             "RecoverUI deferred ack while worker was blocked (fail=" + failWorker + ")");
+                        if (!failWorker)
+                        {
+                            // Duplicate Buy for the same card back must not detach or fail the pending collection controller.
+                            Buy(recStore, new BuyProductEventArgs(cbPmt, CurrencyType.GOLD, 1, true));
+                            check(preview.Active && preview.Failures == 0 && recStore.Acks == failBefore,
+                                "duplicate Buy during blocked recovery left pending card-back controller untouched");
+                            // Cross-kind HeroSkin Buy must refuse ONLY the competing hero-skin controller, never the pending card back.
+                            var competingSkin = NativeShopPurchase.Products.First(p => p.Kind == "HeroSkin" && !Profile.OwnsHeroSkin(p.HeroSkin));
+                            var heroPreview = new HeroSkinInfoManager { Entity = new EntityDef { CardId = competingSkin.HeroSkin }, Active = true };
+                            HeroSkinInfoManager.Instance = heroPreview;
+                            Buy(recStore, new BuyProductEventArgs(NativeShopPurchase.PmtId(competingSkin), CurrencyType.GOLD, 1, true));
+                            HeroSkinInfoManager.Instance = null;
+                            check(!heroPreview.Active && heroPreview.Failures == 1 && preview.Active && preview.Failures == 0,
+                                "cross-kind Buy during blocked recovery refused competing hero skin without touching pending card back");
+                        }
                         release.Set();
                         check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
                             "blocked collection worker finished (fail=" + failWorker + ")");
@@ -1131,6 +1146,88 @@ partial class NativeBundleHarness
                         pendingAckCollection = null;
                     }
                 }
+
+                // Finding #3: production TickPurchaseWait enforces 30s timeout on an incomplete async worker.
+            {
+                Time.realtimeSinceStartup += 1;
+                var timeoutStore = StoreManager.Get();
+                int succBeforeTo = timeoutStore.SuccessAcks, failBeforeTo = timeoutStore.Acks;
+                var timeoutCb = NativeShopPurchase.Products.First(p => p.Kind == "CardBack" && !Profile.OwnsCardBack(p.CardBack.Value));
+                var timeoutPmt = NativeShopPurchase.PmtId(timeoutCb);
+                int goldBeforeTo = Profile.Gold, cbPriceTo = Profile.PurchasePrice(timeoutCb.Id);
+                var entered = new System.Threading.ManualResetEventSlim(false);
+                var release = new System.Threading.ManualResetEventSlim(false);
+                LocalProfile.CommitFaultHook = at =>
+                {
+                    if (at != "replace") return;
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                };
+                try
+                {
+                    Buy(timeoutStore, new BuyProductEventArgs(timeoutPmt, CurrencyType.GOLD, 1, true));
+                    TickPurchaseWait();
+                    check(entered.Wait(TimeSpan.FromSeconds(5)), "timeout test worker reached replace hook");
+                    Time.realtimeSinceStartup += 10f;
+                    TickPurchaseWait();
+                    check(transaction != null && auth != null && timeoutStore.Blocked,
+                        "TickPurchaseWait kept incomplete worker pending before timeout");
+                    Time.realtimeSinceStartup += Timeout + 1f;
+                    TickPurchaseWait();
+                    check(transaction == null && auth == null && !timeoutStore.Blocked
+                        && pendingAckTransaction != null && timeoutStore.SuccessAcks == succBeforeTo && timeoutStore.Acks == failBeforeTo,
+                        "TickPurchaseWait timed out incomplete worker through RecoverUI and kept deferred ack ownership");
+                    release.Set();
+                    check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
+                        "timed-out worker finished after release");
+                    PollPendingCommit();
+                    check(timeoutStore.SuccessAcks == succBeforeTo + 1 && timeoutStore.Acks == failBeforeTo
+                        && pendingAckTransaction == null && Profile.Gold == goldBeforeTo - cbPriceTo
+                        && Profile.OwnsCardBack(timeoutCb.CardBack.Value),
+                        "timed-out worker finalized cleanly with one success ack after completion");
+                }
+                finally
+                {
+                    release.Set();
+                    LocalProfile.CommitFaultHook = null;
+                    pendingAckTransaction = null;
+                    pendingAckCollection = null;
+                }
+            }
+
+            // Finding #5: cold-cache closed-shop async worker failure skips full catalogue rebuild and leaves priceRefresh stale.
+            {
+                Time.realtimeSinceStartup += 1;
+                priceRefresh.Invalidate();
+                Shop.Open = false;
+                var failStore = StoreManager.Get();
+                var failCb = NativeShopPurchase.Products.First(p => p.Kind == "CardBack" && !Profile.OwnsCardBack(p.CardBack.Value));
+                var failPreview = new CardBackInfoManager { CardBack = failCb.CardBack.Value, Active = true };
+                CardBackInfoManager.Instance = failPreview;
+                HeroSkinInfoManager.Instance = null;
+                LocalProfile.CommitFaultHook = at => { if (at == "replace") throw new IOException("cold-cache closed-shop fail"); };
+                try
+                {
+                    Buy(failStore, new BuyProductEventArgs(NativeShopPurchase.PmtId(failCb), CurrencyType.GOLD, 1, true));
+                    TickPurchase();
+                    check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
+                        "cold-cache failing worker finished");
+                    products.ModelLookups = 0;
+                    products.StatusCalls = 0;
+                    TickPurchase();
+                    check(products.ModelLookups == 0 && products.StatusCalls == 0 && RefreshNeeded(),
+                        "cold-cache closed-shop worker failure skipped catalogue rebuild and kept priceRefresh stale");
+                    var failTx = transaction;
+                    auth.Response(false, failTx);
+                }
+                finally
+                {
+                    LocalProfile.CommitFaultHook = null;
+                    CardBackInfoManager.Instance = null;
+                    HeroSkinInfoManager.Instance = null;
+                    Shop.Open = true;
+                }
+            }
             }
             finally
             {

@@ -912,13 +912,16 @@ public sealed partial class LocalProfile : IDisposable
     private readonly object commitGate = new object();
     private bool commitInFlight, commitDiverged;
     private System.Threading.Tasks.Task<CommitWriteResult> activeCommitTask;
+    private System.Threading.Tasks.TaskCompletionSource<bool> activeFinalization;
     private Action<CommitWriteResult> activeCommitApply;
     private Action activeCommitAbort;
     internal bool HasCommitInFlight { get { lock (commitGate) return commitInFlight; } }
     internal bool HasCommitDiverged { get { lock (commitGate) return commitDiverged; } }
+    internal bool HasPendingFinalization { get { lock (commitGate) return activeFinalization != null || System.Threading.Volatile.Read(ref pendingFinalizations) > 0; } }
     // True only when this instance started from a missing profile.xml (NewProfile in memory, nothing written yet).
     private readonly bool bornMissing;
     internal static Action<string> CommitFaultHook = null;
+    internal static Action BeforePurchaseBackupHook = null;
 
     public LocalMatchRecord Pending => Copy(data.Pending);
     public IReadOnlyList<LocalMatchRecord> History => data.Matches.Select(Copy).ToArray();
@@ -3957,21 +3960,39 @@ public sealed partial class LocalProfile : IDisposable
 
     internal bool WaitForPendingCommit(int timeoutMilliseconds = 15000)
     {
-        System.Threading.Tasks.Task<CommitWriteResult> task;
-        Action<CommitWriteResult> apply;
-        Action abort;
-        lock (commitGate)
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
-            task = activeCommitTask;
-            apply = activeCommitApply;
-            abort = activeCommitAbort;
+            System.Threading.Tasks.Task<CommitWriteResult> task;
+            System.Threading.Tasks.TaskCompletionSource<bool> finalization;
+            Action<CommitWriteResult> apply;
+            Action abort;
+            lock (commitGate)
+            {
+                task = activeCommitTask;
+                finalization = activeFinalization;
+                apply = activeCommitApply;
+                abort = activeCommitAbort;
+            }
+            if (task == null && finalization == null) return true;
+            int remaining = timeoutMilliseconds - (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds);
+            if (remaining <= 0) return false;
+            if (task != null && !task.IsCompleted)
+            {
+                bool finished;
+                try { finished = task.Wait(remaining); } catch { finished = task.IsCompleted; }
+                if (!finished) return false;
+            }
+            if (task != null) FinalizeCommitTask(task, apply, abort);
+            if (finalization != null && !finalization.Task.IsCompleted)
+            {
+                remaining = timeoutMilliseconds - (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds);
+                if (remaining <= 0) return false;
+                bool done;
+                try { done = finalization.Task.Wait(remaining); } catch { done = finalization.Task.IsCompleted; }
+                if (!done) return false;
+            }
         }
-        if (task == null) return true;
-        bool finished;
-        try { finished = task.Wait(timeoutMilliseconds); } catch { finished = task.IsCompleted; }
-        if (!finished) return false;
-        FinalizeCommitTask(task, apply, abort);
-        return true;
     }
 
     internal static int CommitDrainWaitMilliseconds = 15000;
@@ -3985,7 +4006,7 @@ public sealed partial class LocalProfile : IDisposable
             LocalProfile[] snapshot;
             lock (OpenProfilesGate) snapshot = OpenProfiles.ToArray();
             foreach (var profile in snapshot)
-                if (profile.HasCommitInFlight || System.Threading.Volatile.Read(ref profile.pendingFinalizations) > 0)
+                if (profile.HasCommitInFlight || profile.HasPendingFinalization)
                     return true;
             return false;
         }
