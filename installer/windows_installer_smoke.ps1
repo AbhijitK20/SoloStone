@@ -176,6 +176,16 @@ function Invoke-ProcessWait([string]$Exe, [string]$Arguments, [int]$TimeoutSecon
     }
 }
 
+function Invoke-InnoWait([string]$Exe, [string[]]$Arguments, [string]$Label, [int]$TimeoutSeconds = 180) {
+    $proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
+    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $proc.Kill() } catch {}
+        throw "$Label timed out after ${TimeoutSeconds}s"
+    }
+    $proc.WaitForExit()
+    return $proc.ExitCode
+}
+
 $originalFirewallProfiles = @{}
 $hadExistingRoot = Test-Path -LiteralPath $root
 
@@ -276,8 +286,26 @@ internal static class Program
     Invoke-Checked $Dotnet @('build', (Join-Path $stubSrc 'game\Hearthstone.csproj'), '-c', 'Release', '-p:NuGetAudit=false', '--output', $gameOut) 'Build synthetic Hearthstone.exe'
     Copy-Item -LiteralPath (Join-Path $gameOut 'Hearthstone.exe') -Destination (Join-Path $clientDir 'Hearthstone.exe')
 
+    $bgsProj = @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>blizzard.bgsclient</AssemblyName>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
+'@
+    $bgsCs = 'public static class SyntheticBgs {}'
+    Write-Text (Join-Path $stubSrc 'bgs\blizzard.bgsclient.csproj') $bgsProj
+    Write-Text (Join-Path $stubSrc 'bgs\Stubs.cs') $bgsCs
+    $bgsOut = Join-Path $work 'bgs-out'
+    Invoke-Checked $Dotnet @('build', (Join-Path $stubSrc 'bgs\blizzard.bgsclient.csproj'), '-c', 'Release', '-p:NuGetAudit=false', '--output', $bgsOut) 'Build synthetic blizzard.bgsclient.dll'
+    Copy-Item -LiteralPath (Join-Path $bgsOut 'blizzard.bgsclient.dll') -Destination (Join-Path $managedDir 'blizzard.bgsclient.dll')
+
     Write-AsciiBytes (Join-Path $clientDir 'UnityPlayer.dll') 'synthetic-unityplayer'
-    Write-AsciiBytes (Join-Path $managedDir 'blizzard.bgsclient.dll') 'synthetic-bgsclient'
     $company = 'Blizzard ' + 'Entertainment'
     Write-AsciiBytes (Join-Path $clientDir 'Hearthstone_Data\globalgamemanagers') "header-$company-footer"
     Write-AsciiBytes (Join-Path $clientDir 'Hearthstone_Data\app.info') "$company`nHearthstone"
@@ -327,6 +355,11 @@ internal static class Program
         "-p:ClientBindingsFile=$bindingsPath"
     ) 'Build SoloStone.Launcher'
 
+    $preflightClient = Invoke-ProcessWait (Join-Path $launcherOut 'SoloStone.exe') "check-client --source `"$clientDir`" --json"
+    Assert-True ($preflightClient.ExitCode -eq 0) "check-client failed ($($preflightClient.ExitCode)): $($preflightClient.StdOut) $($preflightClient.StdErr)"
+    Assert-True (($preflightClient.StdOut -match '"verdict"\s*:\s*"Allow"') -and ($preflightClient.StdOut -match '"exact"\s*:\s*true')) "Unexpected check-client verdict: $($preflightClient.StdOut) $($preflightClient.StdErr)"
+    Write-Host "Pre-flight check-client passed: $($preflightClient.StdOut.Trim())"
+
     $packagesDir = Join-Path $work 'packages'
     Invoke-Checked $Dotnet @('restore', (Join-Path $repoRoot 'installer\InnoSetup.proj'), '--packages', $packagesDir, '-p:NuGetAudit=false') 'Restore Tools.InnoSetup 6.4.3'
     $isccMatches = @(Get-ChildItem -LiteralPath (Join-Path $packagesDir 'tools.innosetup\6.4.3') -Filter 'ISCC.exe' -Recurse)
@@ -369,8 +402,8 @@ internal static class Program
 
     $setup081 = Join-Path $outDir 'SoloStone-Setup-0.8.1.exe'
     $setup081Log = Join-Path $work 'setup-0.8.1.log'
-    $p081 = Start-Process -FilePath $setup081 -ArgumentList @('/SILENT', "/SOURCE=$clientDir", "/LOG=$setup081Log") -Wait -PassThru
-    Assert-True ($p081.ExitCode -eq 0) "SoloStone-Setup-0.8.1.exe exited $($p081.ExitCode)"
+    $setup081Exit = Invoke-InnoWait $setup081 @('/SILENT', '/SUPPRESSMSGBOXES', "/SOURCE=$clientDir", "/LOG=$setup081Log") 'SoloStone-Setup-0.8.1.exe'
+    Assert-True ($setup081Exit -eq 0) "SoloStone-Setup-0.8.1.exe exited $setup081Exit"
 
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'install.json')) 'install.json exists after 0.8.1 install'
     Assert-True (Test-Path -LiteralPath (Join-Path $root 'app\SoloStone.exe')) 'app\SoloStone.exe exists'
@@ -393,8 +426,8 @@ internal static class Program
     Write-Host '=== [5/8] Live-testing real in-place upgrade (0.8.1 -> 0.9.0-playtest.1) ==='
     $setupPt1 = Join-Path $outDir 'SoloStone-Setup-0.9.0-playtest.1.exe'
     $setupPt1Log = Join-Path $work 'setup-0.9.0-playtest.1.log'
-    $pPt1 = Start-Process -FilePath $setupPt1 -ArgumentList @('/SILENT', "/LOG=$setupPt1Log") -Wait -PassThru
-    Assert-True ($pPt1.ExitCode -eq 0) "SoloStone-Setup-0.9.0-playtest.1.exe exited $($pPt1.ExitCode)"
+    $setupPt1Exit = Invoke-InnoWait $setupPt1 @('/SILENT', '/SUPPRESSMSGBOXES', "/LOG=$setupPt1Log") 'SoloStone-Setup-0.9.0-playtest.1.exe'
+    Assert-True ($setupPt1Exit -eq 0) "SoloStone-Setup-0.9.0-playtest.1.exe exited $setupPt1Exit"
 
     $recPt1 = Read-Json (Join-Path $root 'install.json')
     Assert-True ($recPt1.releaseVersion -eq '0.9.0-playtest.1') "Expected releaseVersion 0.9.0-playtest.1, got $($recPt1.releaseVersion)"
@@ -475,8 +508,8 @@ internal static class Program
 
     Write-Host '=== [8/8] Live-testing real unins000.exe /SILENT uninstall ==='
     $uninstLog = Join-Path $work 'uninstall.log'
-    $pUninst = Start-Process -FilePath (Join-Path $root 'app\unins000.exe') -ArgumentList @('/SILENT', "/LOG=$uninstLog") -Wait -PassThru
-    Assert-True ($pUninst.ExitCode -eq 0) "unins000.exe exited $($pUninst.ExitCode)"
+    $uninstExit = Invoke-InnoWait (Join-Path $root 'app\unins000.exe') @('/SILENT', '/SUPPRESSMSGBOXES', "/LOG=$uninstLog") 'unins000.exe'
+    Assert-True ($uninstExit -eq 0) "unins000.exe exited $uninstExit"
 
     Wait-Until {
         (-not (Test-Path -LiteralPath (Join-Path $root 'app'))) -and
