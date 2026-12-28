@@ -279,6 +279,7 @@ public sealed class NpcTurnRunner
         if (job is INpcOffloadSearch offload)
         {
             double cancelPool = decision == null ? LatePoolLeft() : 0;
+            bool lethalWasRunning = LethalRunning;
             bool innerWasActive = offload.OffloadRunning || offload.InnerBackgroundActive;
             offload.StopOffload();
             SyncOffload(offload);
@@ -288,7 +289,7 @@ public sealed class NpcTurnRunner
                 double extra = activeEnd >= 0 ? Math.Max(0, Math.Min(clock(), activeEnd) - offloadBilledUntil) : 0;
                 SearchMilliseconds += extra; decisionSearch += extra;
             }
-            if (decision == null && !decisionExtended && (cancelPool > 0 || decisionPoolAuthorized) && decisionSearch > NominalWindow(true))
+            if (decision == null && !decisionExtended && (cancelPool > 0 || (decisionPoolAuthorized && lethalWasRunning)) && decisionSearch > NominalWindow(true))
             {
                 decisionExtended = true;
                 decisionPoolNominal = NominalWindow(true);
@@ -480,11 +481,6 @@ public sealed class NpcTurnRunner
                     if (job.IsDone)
                     {
                         SyncOffload(offload);
-                        if (!decisionExtended && decisionPoolAuthorized && decisionSearch + Charged(start) > NominalWindow(true))
-                        {
-                            decisionExtended = true;
-                            decisionPoolNominal = NominalWindow(true);
-                        }
                         decision = job.Result;
                         if (offload.WorkerLethalNodes > 0)
                             decision = new GoldenDecision(decision.Action, decision.Value, decision.Nodes + offload.WorkerLethalNodes,
@@ -928,7 +924,7 @@ public sealed class NpcTurnRunner
         double pool = LatePoolLeft();
         if (pool <= 0)
         {
-            if (!decisionExtended && decisionPoolAuthorized && spent > NominalWindow(true))
+            if (!decisionExtended && decisionPoolAuthorized && LethalRunning && spent > NominalWindow(true))
             {
                 decisionExtended = true;
                 decisionPoolNominal = NominalWindow(true);

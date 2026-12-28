@@ -264,6 +264,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                             bg.PollBackground();
                             int curBgNodes = bg.BackgroundNodes;
                             bool stillRunning = bg.BackgroundRunning;
+                            bgRunning = stillRunning;
+                            anyLethalPending = lethalPending || bgRunning;
                             Volatile.Write(ref publishedBackgroundNodes, curBgNodes);
                             Volatile.Write(ref publishedLethalActive, stillRunning || lethalPending);
                             if ((wasRunning || stillRunning) && clock() >= nominalDeadlineMs)
@@ -504,6 +506,11 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     {
         DrainFaults();
         if (OffloadRunning) return;
+        if (hasInnerBackground && Volatile.Read(ref workerState) != StateFaulted && Volatile.Read(ref workerError) == null
+            && inner is INpcBackgroundSearch bg)
+        {
+            Volatile.Write(ref publishedBackgroundNodes, bg.BackgroundNodes);
+        }
         RethrowIfFaulted();
     }
 
