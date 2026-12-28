@@ -109,10 +109,49 @@ internal static partial class PoweredUpGlowTests
             var priestWithVoljin = B18Deck(priestDraft, new[] { "VAC_957" });
             priestWithVoljin.FormatType = PegasusShared.FormatType.FT_WILD;
 
-            // Prove the unpatched empty-subset bug reproduces on real 37.0 DeckRule_IsClassCardOrNeutral:
+            // Adapters for DeckRule.CanAddToDeck and DeckRuleset.CanAddToDeck (37.2 inserts int premiumVariantId at index 2).
+            bool RuleCanAdd(DeckRule rule, EntityDef def, TAG_PREMIUM premium, CollectionDeck deck, List<DeckRule.RuleType> ignore, out RuleInvalidReason reason)
+            {
+                var method = AccessTools.Method(rule.GetType(), nameof(DeckRule.CanAddToDeck));
+                bool hasVariant = method.GetParameters().Length == 6;
+                var args = hasVariant
+                    ? new object[] { def, premium, 0, deck, ignore, null }
+                    : new object[] { def, premium, deck, ignore, null };
+                bool allowed = (bool)method.Invoke(rule, args);
+                reason = (RuleInvalidReason)args[hasVariant ? 5 : 4];
+                return allowed;
+            }
+            bool RulesetCanAddSingle(DeckRuleset rs, EntityDef def, TAG_PREMIUM premium, CollectionDeck deck,
+                out RuleInvalidReason reason, out DeckRule broken, DeckRule.RuleType[] ignore)
+            {
+                var method = NativeClientApi.RulesetCanAddSingleMethod;
+                bool hasVariant = method.GetParameters().Length == 7;
+                var args = hasVariant
+                    ? new object[] { def, premium, 0, deck, null, null, ignore }
+                    : new object[] { def, premium, deck, null, null, ignore };
+                bool allowed = (bool)method.Invoke(rs, args);
+                reason = (RuleInvalidReason)args[hasVariant ? 4 : 3];
+                broken = (DeckRule)args[hasVariant ? 5 : 4];
+                return allowed;
+            }
+            bool RulesetCanAddList(DeckRuleset rs, EntityDef def, TAG_PREMIUM premium, CollectionDeck deck,
+                out List<RuleInvalidReason> reasons, out List<DeckRule> broken, DeckRule.RuleType[] ignore)
+            {
+                var method = NativeClientApi.RulesetCanAddListMethod;
+                bool hasVariant = method.GetParameters().Length == 7;
+                var args = hasVariant
+                    ? new object[] { def, premium, 0, deck, null, null, ignore }
+                    : new object[] { def, premium, deck, null, null, ignore };
+                bool allowed = (bool)method.Invoke(rs, args);
+                reasons = (List<RuleInvalidReason>)args[hasVariant ? 4 : 3];
+                broken = (List<DeckRule>)args[hasVariant ? 5 : 4];
+                return allowed;
+            }
+
+            // Prove the unpatched empty-subset bug reproduces on real DeckRule_IsClassCardOrNeutral:
             NativeUIProbe.active = false;
             Check(classRule.Filter(defArcaneShot, priestWithVoljin, null), "unpatched empty AppliesToSubset leaks CORE_DS1_185 in Filter");
-            Check(classRule.CanAddToDeck(defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "unpatched empty AppliesToSubset leaks CORE_DS1_185 in CanAddToDeck");
+            Check(RuleCanAdd(classRule, defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "unpatched empty AppliesToSubset leaks CORE_DS1_185 in CanAddToDeck");
 
             // Install our Tourist class + limit + ruleset fallbacks using allocation-free HasDraft.
             NativeTouristDeckRules.Initialize(harmony, () => NativeUIProbe.active, id => NativeUIProbe.Profile?.HasDraft(id) == true,
@@ -121,14 +160,14 @@ internal static partial class PoweredUpGlowTests
 
             // 1. DeckRule_IsClassCardOrNeutral: Priest + VAC_957 (Hunter Tourist)
             Check(!classRule.Filter(defArcaneShot, priestWithVoljin, null), "Filter hides non-1905 Hunter card CORE_DS1_185");
-            Check(!classRule.CanAddToDeck(defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out var invalidReason) && invalidReason != null,
+            Check(!RuleCanAdd(classRule, defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out var invalidReason) && invalidReason != null,
                 "CanAddToDeck blocks non-1905 Hunter card CORE_DS1_185 with reason");
             Check(classRule.Filter(defVacationHunter, priestWithVoljin, null), "Filter shows 1905 Hunter card on unlocked Hunter tab");
-            Check(classRule.CanAddToDeck(defVacationHunter, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "CanAddToDeck allows 1905 Hunter card");
+            Check(RuleCanAdd(classRule, defVacationHunter, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "CanAddToDeck allows 1905 Hunter card");
             Check(classRule.Filter(defRangerGilly, priestWithVoljin, null), "Filter keeps 1905 Hunter Tourist visible so native UI can ghost it");
-            Check(!classRule.CanAddToDeck(defRangerGilly, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "CanAddToDeck blocks off-class Tourist VAC_413");
-            Check(classRule.Filter(defPriest, priestWithVoljin, null) && classRule.CanAddToDeck(defPriest, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "Priest hero card remains allowed");
-            Check(classRule.Filter(defNeutral, priestWithVoljin, null) && classRule.CanAddToDeck(defNeutral, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "Neutral card remains allowed");
+            Check(!RuleCanAdd(classRule, defRangerGilly, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "CanAddToDeck blocks off-class Tourist VAC_413");
+            Check(classRule.Filter(defPriest, priestWithVoljin, null) && RuleCanAdd(classRule, defPriest, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "Priest hero card remains allowed");
+            Check(classRule.Filter(defNeutral, priestWithVoljin, null) && RuleCanAdd(classRule, defNeutral, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _), "Neutral card remains allowed");
 
             // 2. DeckRule_IsClassCardOrNeutral.IsDeckValid: valid Tourist combo, non-1905 Hunter invalid, orphaned Hunter invalid after Tourist removal
             var validCombo = B18Deck(priestDraft, new[] { "VAC_957", vacationHunterCard.Id, "CS1_112", "CS2_189" });
@@ -154,11 +193,11 @@ internal static partial class PoweredUpGlowTests
                 "dual-class card obeys hero class matching");
 
             // 4. DeckRule_TouristLimit + combined sideboard counting (main-deck class unlocking stays main-deck-only!)
-            Check(!touristLimit.CanAddToDeck(defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, null, out var limitReason) && limitReason != null,
+            Check(!RuleCanAdd(touristLimit, defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, null, out var limitReason) && limitReason != null,
                 "TouristLimit.CanAddToDeck blocks 2nd same-class Tourist WORK_063 in Mage with VAC_424");
-            Check(!touristLimit.CanAddToDeck(defRangerGilly, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _),
+            Check(!RuleCanAdd(touristLimit, defRangerGilly, TAG_PREMIUM.NORMAL, priestWithVoljin, null, out _),
                 "TouristLimit.CanAddToDeck blocks 2nd Tourist VAC_413 in Priest with VAC_957");
-            Check(touristLimit.CanAddToDeck(defVoljin, TAG_PREMIUM.NORMAL, orphanedHunter, null, out _),
+            Check(RuleCanAdd(touristLimit, defVoljin, TAG_PREMIUM.NORMAL, orphanedHunter, null, out _),
                 "TouristLimit.CanAddToDeck allows 1st Tourist when deck has none");
             var twoTourists = B18Deck(mageDraft, new[] { "VAC_424", "WORK_063" });
             twoTourists.FormatType = PegasusShared.FormatType.FT_WILD;
@@ -172,10 +211,10 @@ internal static partial class PoweredUpGlowTests
             Check(NativeTouristDeckRules.CountDeckTourists(priestWithSideboardTourist) == 1,
                 "CountDeckTourists counts sideboard Tourist");
             Check(NativeTouristDeckRules.ExceedsTouristLimit(defVoljin, priestWithSideboardTourist)
-                && !touristLimit.CanAddToDeck(defVoljin, TAG_PREMIUM.NORMAL, priestWithSideboardTourist, null, out _),
+                && !RuleCanAdd(touristLimit, defVoljin, TAG_PREMIUM.NORMAL, priestWithSideboardTourist, null, out _),
                 "sideboard Tourist blocks adding a second main-deck Tourist before Done");
             Check(!classRule.Filter(defVacationHunter, priestWithSideboardTourist, null)
-                && !classRule.CanAddToDeck(defVacationHunter, TAG_PREMIUM.NORMAL, priestWithSideboardTourist, null, out _),
+                && !RuleCanAdd(classRule, defVacationHunter, TAG_PREMIUM.NORMAL, priestWithSideboardTourist, null, out _),
                 "sideboard Tourist does NOT unlock off-class 1905 cards");
 
             // 5. Missing-rule DeckRuleset fallbacks: Filter, CanAddToDeck (single & list), and IsDeckValid + ignoreRules!
@@ -192,36 +231,36 @@ internal static partial class PoweredUpGlowTests
                 "DeckRuleset.Filter respects explicit IS_CLASS_CARD_OR_NEUTRAL ignoreRules");
 
             // 5b. DeckRuleset.CanAddToDeck (single-reason) fallback + ignoreRules
-            Check(!emptyRuleset.CanAddToDeck(defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out RuleInvalidReason rsSingleReason, out DeckRule rsSingleBroken, null)
+            Check(!RulesetCanAddSingle(emptyRuleset, defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out RuleInvalidReason rsSingleReason, out DeckRule rsSingleBroken, null)
                 && rsSingleReason != null && rsSingleBroken != null && rsSingleBroken.Type == DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL,
                 "DeckRuleset.CanAddToDeck(single) rejects CORE_DS1_185 with typed non-null brokenRule");
-            Check(emptyRuleset.CanAddToDeck(defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out _, out DeckRule _, new[] { DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL }),
+            Check(RulesetCanAddSingle(emptyRuleset, defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out _, out DeckRule _, new[] { DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL }),
                 "DeckRuleset.CanAddToDeck(single) respects IS_CLASS_CARD_OR_NEUTRAL ignoreRules");
-            Check(!emptyRuleset.CanAddToDeck(defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out RuleInvalidReason rsTouristReason, out DeckRule rsTouristBroken, null)
+            Check(!RulesetCanAddSingle(emptyRuleset, defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out RuleInvalidReason rsTouristReason, out DeckRule rsTouristBroken, null)
                 && rsTouristReason != null && rsTouristBroken != null && rsTouristBroken.Type == DeckRule.RuleType.TOURIST_LIMIT,
                 "DeckRuleset.CanAddToDeck(single) rejects 2nd Tourist with typed non-null brokenRule");
-            Check(emptyRuleset.CanAddToDeck(defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out _, out DeckRule _, new[] { DeckRule.RuleType.TOURIST_LIMIT }),
+            Check(RulesetCanAddSingle(emptyRuleset, defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out _, out DeckRule _, new[] { DeckRule.RuleType.TOURIST_LIMIT }),
                 "DeckRuleset.CanAddToDeck(single) respects TOURIST_LIMIT ignoreRules");
-            Check(!emptyRuleset.CanAddToDeck(defVoljin, TAG_PREMIUM.NORMAL, priestWithSideboardTourist, out _, out DeckRule rsSideBroken, null)
+            Check(!RulesetCanAddSingle(emptyRuleset, defVoljin, TAG_PREMIUM.NORMAL, priestWithSideboardTourist, out _, out DeckRule rsSideBroken, null)
                 && rsSideBroken != null && rsSideBroken.Type == DeckRule.RuleType.TOURIST_LIMIT,
                 "DeckRuleset.CanAddToDeck(single) counts sideboard Tourists with typed non-null brokenRule");
 
             // 5c. DeckRuleset.CanAddToDeck (list-reason, UpdateCurrentPageCardLocks path) fallback + simultaneous failures + ignoreRules
-            Check(!emptyRuleset.CanAddToDeck(defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out List<RuleInvalidReason> listReasons, out List<DeckRule> listBroken, null)
+            Check(!RulesetCanAddList(emptyRuleset, defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out List<RuleInvalidReason> listReasons, out List<DeckRule> listBroken, null)
                 && listReasons.Count == 1 && listBroken.Count == 1
                 && listBroken[0] != null && listBroken[0].Type == DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL,
                 "DeckRuleset.CanAddToDeck(list) rejects CORE_DS1_185 with typed non-null brokenRule");
-            Check(emptyRuleset.CanAddToDeck(defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out _, out List<DeckRule> _, new[] { DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL }),
+            Check(RulesetCanAddList(emptyRuleset, defArcaneShot, TAG_PREMIUM.NORMAL, priestWithVoljin, out _, out List<DeckRule> _, new[] { DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL }),
                 "DeckRuleset.CanAddToDeck(list) respects IS_CLASS_CARD_OR_NEUTRAL ignoreRules");
-            Check(!emptyRuleset.CanAddToDeck(defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out List<RuleInvalidReason> touristListReasons, out List<DeckRule> touristListBroken, null)
+            Check(!RulesetCanAddList(emptyRuleset, defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out List<RuleInvalidReason> touristListReasons, out List<DeckRule> touristListBroken, null)
                 && touristListReasons.Count == 1 && touristListBroken.Count == 1
                 && touristListBroken[0] != null && touristListBroken[0].Type == DeckRule.RuleType.TOURIST_LIMIT,
                 "DeckRuleset.CanAddToDeck(list) rejects 2nd Tourist with typed non-null brokenRule");
-            Check(emptyRuleset.CanAddToDeck(defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out _, out List<DeckRule> _, new[] { DeckRule.RuleType.TOURIST_LIMIT }),
+            Check(RulesetCanAddList(emptyRuleset, defSkyla, TAG_PREMIUM.NORMAL, mageWithRaylla, out _, out List<DeckRule> _, new[] { DeckRule.RuleType.TOURIST_LIMIT }),
                 "DeckRuleset.CanAddToDeck(list) respects TOURIST_LIMIT ignoreRules");
             // Simultaneous failure (off-class Tourist VAC_413 into Priest with VAC_957): BOTH IS_CLASS_CARD_OR_NEUTRAL and TOURIST_LIMIT fail;
             // dereferencing rule.Type across brokenRules (as UpdateCurrentPageCardLocks does) must not throw NRE.
-            Check(!emptyRuleset.CanAddToDeck(defRangerGilly, TAG_PREMIUM.NORMAL, priestWithVoljin, out List<RuleInvalidReason> bothReasons, out List<DeckRule> bothBroken, null)
+            Check(!RulesetCanAddList(emptyRuleset, defRangerGilly, TAG_PREMIUM.NORMAL, priestWithVoljin, out List<RuleInvalidReason> bothReasons, out List<DeckRule> bothBroken, null)
                 && bothReasons.Count == 2 && bothBroken.Count == 2
                 && bothBroken.All(r => r != null)
                 && bothBroken.Select(r => r.Type).SequenceEqual(new[] { DeckRule.RuleType.IS_CLASS_CARD_OR_NEUTRAL, DeckRule.RuleType.TOURIST_LIMIT }),
