@@ -601,7 +601,7 @@ internal static class NativeShop
     private static ManualLogSource log;
     private static ConfigEntry<bool> option;
     private static ConfigEntry<string> tabIcons, tileArt, cradleMode, deckRowStyle, deckHeaders, recipeTilePrice;
-    private static bool installed, failed, building, ready, opening, successSent, resultShown, committed, seeded;
+    private static bool installed, failed, building, ready, opening, successSent, resultShown, committed, seeded, purchaseRefreshed;
     private static float began, openBegan, purchaseBegan, purchaseWindowAt = float.NegativeInfinity;
     private static long sequence;
     private static string purchaseFailure;
@@ -3095,7 +3095,7 @@ internal static class NativeShop
             sequence = NativeShopPurchase.NextTransactionId(Profile, sequence, DateTime.UtcNow.Ticks);
             transaction = new Transaction(sequence, __0.PmtProductId, PegasusShared.BattlePayProvider.BP_PROVIDER_BLIZZARD);
             collectionPurchase = collection;
-            committed = successSent = resultShown = false; purchaseBegan = Time.realtimeSinceStartup;
+            committed = successSent = resultShown = purchaseRefreshed = false; purchaseBegan = Time.realtimeSinceStartup;
             Write(__instance, "m_pendingProductPurchaseArgs", new BuyProductEventArgs(__0.PmtProductId, CurrencyType.GOLD, quantity, true));
             Write(__instance, "m_activeTransaction", transaction); EnumValue(__instance, "Status", "WAIT_BLIZZARD_CHECKOUT");
             Call(__instance, "SetCanTapOutConfirmationUI", true); __instance.BlockStoreInterface();
@@ -3239,8 +3239,13 @@ internal static class NativeShop
         }
         try
         {
-            NativeUIProbe.RefreshShopPurchase(purchaseReceipt);
-            RefreshWallet(); RefreshAfterPurchase(purchaseReceipt, purchasePreviousLedger);
+            if (!purchaseRefreshed || !ReferenceEquals(purchasePreviousLedger, Profile.LedgerIdentity))
+            {
+                NativeUIProbe.RefreshShopPurchase(purchaseReceipt);
+                RefreshWallet(); RefreshAfterPurchase(purchaseReceipt, purchasePreviousLedger);
+                purchaseRefreshed = true;
+                purchasePreviousLedger = Profile.LedgerIdentity;
+            }
             var success = Method(typeof(StoreManager), "HandlePurchaseSuccess");
             var constructor = (ConstructorInfo)bindings["Blizzard.Commerce.TransactionData..ctor"].Value;
             object productId = Method("Blizzard.Commerce.ProductId", "CreateFrom").Invoke(null, new object[] { transaction.PMTProductID.GetValueOrDefault() });
@@ -3300,7 +3305,7 @@ internal static class NativeShop
             Write(__instance, "m_activeTransaction", null); Write(__instance, "m_pendingProductPurchaseArgs", null);
             EnumValue(__instance, "Status", "READY");
             var completedAuth = auth;
-            transaction = null; auth = null; collectionPurchase = null;
+            transaction = null; auth = null; collectionPurchase = null; purchaseRefreshed = false;
             try { callback?.DynamicInvoke(bundle, PaymentMethod.VIRTUAL_CURRENCY); }
             finally
             {
@@ -3389,6 +3394,7 @@ internal static class NativeShop
         var pendingAuth = auth; auth = null;
         var pendingTransaction = transaction; transaction = null;
         var pendingCollection = collectionPurchase; collectionPurchase = null;
+        purchaseRefreshed = false;
         var pendingPopup = localConfirmation; localConfirmation = null;
         var pendingKit = kitQuestion; kitQuestion = null; kitHooked = null; kitProduct = null; kitRelease.Reset(); kits.Cancel(); purchaseKit = null;
         bool wasOpening = opening; opening = false;

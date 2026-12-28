@@ -374,10 +374,12 @@ internal static class BackupChecks
         var entered = new System.Threading.ManualResetEventSlim(false);
         var release = new System.Threading.ManualResetEventSlim(false);
         bool previousBg = LocalProfileBackups.BackgroundAutomatic;
+        int previousDrain = LocalProfile.CommitDrainWaitMilliseconds;
         LocalProfileBackups.BackgroundAutomatic = true;
+        LocalProfile.CommitDrainWaitMilliseconds = 50;
         try
         {
-            using var profile = new LocalProfile(path);
+            var profile = new LocalProfile(path);
             var prepared = profile.PreparePurchase("pack-standard", 1, 100, "enqueue-race-buy");
             var commitTask = profile.BeginPreparedPurchaseCommit(prepared);
             Check(commitTask.Wait(10000), "Commit worker did not complete before enqueue race test");
@@ -388,18 +390,37 @@ internal static class BackupChecks
             };
             var finalizer = System.Threading.Tasks.Task.Run(() => profile.CompletePreparedPurchase(prepared, commitTask.Result));
             Check(entered.Wait(TimeSpan.FromSeconds(5)), "Finalizer never reached BeforePurchaseBackupHook");
+            // Concurrent timed-out Dispose must lose the prepared.Finalized race without unregistering or releasing the lease.
+            profile.Dispose();
+            System.Threading.Thread.Sleep(50);
             Check(LocalProfile.HasAnyPendingCommit, "HasAnyPendingCommit dropped before purchase backup enqueue");
             Check(!LocalProfile.WaitForAllPendingCommits(50), "Quit drain allowed exit before purchase backup was enqueued");
+            bool locked = false;
+            try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+            catch (IOException) { locked = true; }
+            Check(locked, "Dispose timeout continuation released lock lease before winning finalizer enqueued backup");
             release.Set();
             Check(finalizer.Wait(10000), "Finalizer did not finish after releasing backup hook");
             Check(LocalProfile.WaitForAllPendingCommits(10000), "Quit drain did not complete after backup enqueue");
             Check(LocalProfileBackups.WaitForBackground(), "Enqueued purchase backup did not drain");
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (LocalProfile.HasAnyPendingCommit && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
+            Check(!LocalProfile.HasAnyPendingCommit, "Profile remained registered after backup enqueue race completed");
+            deadline = DateTime.UtcNow.AddSeconds(5);
+            bool unlocked = false;
+            while (DateTime.UtcNow < deadline)
+            {
+                try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { unlocked = true; break; } }
+                catch (IOException) { System.Threading.Thread.Sleep(10); }
+            }
+            Check(unlocked, "Profile lock lease was not released after backup enqueue race completed");
             Check(LocalProfileBackups.List(path).Any(entry => entry.Reason == "purchase"), "Purchase backup missing after enqueue race test");
         }
         finally
         {
             release.Set();
             LocalProfile.BeforePurchaseBackupHook = null;
+            LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
             LocalProfileBackups.BackgroundAutomatic = previousBg;
         }
     }

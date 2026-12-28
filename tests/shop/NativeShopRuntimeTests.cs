@@ -272,7 +272,7 @@ partial class NativeBundleHarness
     private static void Trace(string reason) { }
     private static void RecoverStep(string name, Action action) { try { action(); } catch (Exception e) { Fail(name, e); } }
     private static void RefreshWallet() { }
-    private static bool ready = true, seeded = true, committed, successSent, resultShown;
+    private static bool ready = true, seeded = true, committed, successSent, resultShown, purchaseRefreshed;
     private static long sequence, purchasePrice;
     private static int purchaseQuantity = 1;
     // Production RefreshPackStepperAfterPurchase asks the open page's native stepper again; the double counts the asks.
@@ -1007,7 +1007,10 @@ partial class NativeBundleHarness
                     && Profile.UnopenedPacks == packsBeforeAsync + 1
                     && Profile.PurchaseSequence == seqBeforeAsync + 1,
                     "async two-phase purchase commits atomically and matches sync invariants");
-                TickPurchase(); // Retry after commit must never double-debit.
+                int statusBeforeRetry = products.StatusCalls, lookupsBeforeRetry = products.ModelLookups;
+                TickPurchase(); // Retry after commit must never double-debit or repeat full refresh.
+                check(products.StatusCalls == statusBeforeRetry && products.ModelLookups == lookupsBeforeRetry,
+                    "pre-dispatch retry skipped repeated projection/catalogue refresh for current ledger");
                 check(Profile.Gold == goldAfterExpected
                     && Profile.UnopenedPacks == packsBeforeAsync + 1
                     && Profile.PurchaseSequence == seqBeforeAsync + 1,

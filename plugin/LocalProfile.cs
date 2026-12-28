@@ -4053,27 +4053,42 @@ public sealed partial class LocalProfile : IDisposable
         if (!drained)
         {
             System.Threading.Tasks.Task<CommitWriteResult> pending;
+            System.Threading.Tasks.TaskCompletionSource<bool> finalization;
             Action<CommitWriteResult> apply;
             Action abort;
             lock (commitGate)
             {
                 pending = activeCommitTask;
+                finalization = activeFinalization;
                 apply = activeCommitApply;
                 abort = activeCommitAbort;
             }
-            if (pending != null)
+            if (pending != null || finalization != null)
             {
                 System.Threading.Interlocked.Increment(ref pendingFinalizations);
-                pending.ContinueWith(completed =>
+                void ScheduleRelease()
                 {
-                    try { FinalizeCommitTask(completed, apply, abort); }
-                    finally { System.Threading.Interlocked.Decrement(ref pendingFinalizations); }
+                    System.Threading.Interlocked.Decrement(ref pendingFinalizations);
                     LocalProfileBackups.AfterBackground(() =>
                     {
                         lock (OpenProfilesGate) OpenProfiles.Remove(this);
                         ReleaseLeaseOnce();
                     });
-                }, System.Threading.Tasks.TaskScheduler.Default);
+                }
+                if (pending != null)
+                {
+                    pending.ContinueWith(completed =>
+                    {
+                        FinalizeCommitTask(completed, apply, abort);
+                        if (finalization != null && !finalization.Task.IsCompleted)
+                            finalization.Task.ContinueWith(_ => ScheduleRelease(), System.Threading.Tasks.TaskScheduler.Default);
+                        else ScheduleRelease();
+                    }, System.Threading.Tasks.TaskScheduler.Default);
+                }
+                else
+                {
+                    finalization.Task.ContinueWith(_ => ScheduleRelease(), System.Threading.Tasks.TaskScheduler.Default);
+                }
                 return;
             }
         }
