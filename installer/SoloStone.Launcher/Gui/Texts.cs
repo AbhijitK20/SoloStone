@@ -50,7 +50,7 @@ namespace SoloStone
         public const string Later = "Later";
         public const string SkipVersion = "Skip this version";
         public const string InstallUpdate = "Install this update";
-        public const string InstallFromFile = "Install .ssupdate…";
+        public const string InstallFromFile = "Install update from file…";
         public const string InstallFileFilter = "SoloStone update (*.ssupdate)|*.ssupdate";
         public const string InstallFileTitle = "Choose a SoloStone update file";
         public const string RollBack = "Roll back";
