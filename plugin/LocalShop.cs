@@ -1005,12 +1005,7 @@ public sealed partial class LocalProfile
     }
 
     internal PreparedPurchase PreparePurchase(string productId, int quantity, int expectedPrice, string requestId, string kitId = null) {
-        lock (commitGate)
-        {
-            if (commitInFlight) throw new InvalidOperationException("A profile save is already in progress.");
-            if (commitDiverged) throw new InvalidOperationException("Profile disk state requires reload after an interrupted save.");
-            commitInFlight = true;
-        }
+        var reservation = ReserveCommit();
         bool handedOff = false;
         try
         {
@@ -1068,7 +1063,7 @@ public sealed partial class LocalProfile
         }
         finally
         {
-            if (!handedOff) lock (commitGate) commitInFlight = false;
+            if (!handedOff) ReleaseCommit(reservation);
         }
     }
 
@@ -1085,7 +1080,8 @@ public sealed partial class LocalProfile
             if (activeCommitTask != null) throw new InvalidOperationException("A profile save is already in progress.");
             var task = System.Threading.Tasks.Task.Run(() => ExecuteCommitOnDisk(prepared.Next, prepared.Previous, allowRecoveredResult: true));
             activeCommitTask = task;
-            activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            if (activeFinalization == null)
+                activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             activeCommitApply = written => CompletePreparedPurchase(prepared, written);
             activeCommitAbort = () => AbortPreparedPurchase(prepared);
             return task;
@@ -1116,15 +1112,7 @@ public sealed partial class LocalProfile
             }
             finally
             {
-                lock (commitGate)
-                {
-                    commitInFlight = false;
-                    activeCommitTask = null;
-                    activeCommitApply = null;
-                    activeCommitAbort = null;
-                    activeFinalization = null;
-                }
-                completion?.TrySetResult(true);
+                ReleaseCommit(completion);
             }
         }
         return Copy(prepared.Receipt);

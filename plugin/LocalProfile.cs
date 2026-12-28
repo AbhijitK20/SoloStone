@@ -910,7 +910,8 @@ public sealed partial class LocalProfile : IDisposable
     private static readonly object OpenProfilesGate = new object();
     private static readonly HashSet<LocalProfile> OpenProfiles = new HashSet<LocalProfile>();
     private readonly object commitGate = new object();
-    private bool commitInFlight, commitDiverged;
+    private bool commitInFlight, commitDiverged, disposing;
+    private int disposeStarted;
     private System.Threading.Tasks.Task<CommitWriteResult> activeCommitTask;
     private System.Threading.Tasks.TaskCompletionSource<bool> activeFinalization;
     private Action<CommitWriteResult> activeCommitApply;
@@ -2692,14 +2693,36 @@ public sealed partial class LocalProfile : IDisposable
 
     private string[] SnapshotPendingSeen() => pendingSeen.Count == 0 ? Array.Empty<string>() : pendingSeen.ToArray();
 
-    private void Commit(LocalProfileData next)
+    private System.Threading.Tasks.TaskCompletionSource<bool> ReserveCommit(bool allowDuringDispose = false)
     {
         lock (commitGate)
         {
+            if (disposing && !allowDuringDispose) throw new ObjectDisposedException(nameof(LocalProfile));
             if (commitInFlight) throw new InvalidOperationException("A profile save is already in progress.");
             if (commitDiverged) throw new InvalidOperationException("Profile disk state requires reload after an interrupted save.");
             commitInFlight = true;
+            return activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
         }
+    }
+
+    private void ReleaseCommit(System.Threading.Tasks.TaskCompletionSource<bool> reservation)
+    {
+        System.Threading.Tasks.TaskCompletionSource<bool> completion;
+        lock (commitGate)
+        {
+            commitInFlight = false;
+            activeCommitTask = null;
+            activeCommitApply = null;
+            activeCommitAbort = null;
+            completion = activeFinalization ?? reservation;
+            activeFinalization = null;
+        }
+        completion?.TrySetResult(true);
+    }
+
+    private void Commit(LocalProfileData next, bool allowDuringDispose = false)
+    {
+        var reservation = ReserveCommit(allowDuringDispose);
         try
         {
             var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
@@ -2707,7 +2730,7 @@ public sealed partial class LocalProfile : IDisposable
         }
         finally
         {
-            lock (commitGate) commitInFlight = false;
+            ReleaseCommit(reservation);
         }
     }
 
@@ -3927,10 +3950,16 @@ public sealed partial class LocalProfile : IDisposable
     }
 
     /// <summary>Writes the queued viewed versions in one commit; false when none were pending.</summary>
-    public bool FlushSeen()
+    public bool FlushSeen() => FlushSeen(false);
+
+    private bool FlushSeen(bool allowDuringDispose)
     {
-        if (pendingSeen.Count == 0 || HasCommitInFlight || HasCommitDiverged) return false;
-        return CommitChange(next => true);
+        if (pendingSeen.Count == 0) return false;
+        lock (commitGate)
+            if ((disposing && !allowDuringDispose) || commitInFlight || commitDiverged) return false;
+        var next = Snapshot();
+        Commit(next, allowDuringDispose);
+        return true;
     }
 
     internal static LocalProfileData ReadFile(string path)
@@ -4045,10 +4074,12 @@ public sealed partial class LocalProfile : IDisposable
 
     public void Dispose()
     {
+        lock (commitGate) disposing = true;
+        if (System.Threading.Interlocked.Exchange(ref disposeStarted, 1) != 0) return;
         bool drained = WaitForPendingCommit(CommitDrainWaitMilliseconds);
         if (drained && !HasCommitDiverged)
         {
-            try { FlushSeen(); } catch { } // Best effort: a lost write only brings NEW markers back.
+            try { FlushSeen(true); } catch { } // Best effort: a lost write only brings NEW markers back.
         }
         if (!drained)
         {

@@ -109,6 +109,7 @@ internal static class BackupChecks
             Test("corrupted pre-restore backup fails closed and leaves live profile untouched", () => RestoreCorruptPreRestore(root));
             Test("dispose timeout keeps profile registered, finalizes once, backs up and releases lease", () => DisposeTimeoutDrain(root));
             Test("quit drain waits through purchase backup enqueue before releasing", () => BackupEnqueueRace(root));
+            Test("synchronous purchase holds lease through concurrent Dispose and rejects post-dispose commits", () => SyncDisposeReservation(root));
             Test("deferred quit gate retries exit code 46, blocks on drain errors and expires cleanly", DeferredQuitGateTests);
             Console.WriteLine("PASS backups total: " + passed + " checks");
         }
@@ -373,6 +374,8 @@ internal static class BackupChecks
         string path = ProfilePath(root, "backup-enqueue-race"); Seed(path);
         var entered = new System.Threading.ManualResetEventSlim(false);
         var release = new System.Threading.ManualResetEventSlim(false);
+        var backupEntered = new System.Threading.ManualResetEventSlim(false);
+        var backupRelease = new System.Threading.ManualResetEventSlim(false);
         bool previousBg = LocalProfileBackups.BackgroundAutomatic;
         int previousDrain = LocalProfile.CommitDrainWaitMilliseconds;
         LocalProfileBackups.BackgroundAutomatic = true;
@@ -388,6 +391,12 @@ internal static class BackupChecks
                 entered.Set();
                 release.Wait(TimeSpan.FromSeconds(10));
             };
+            LocalProfileBackups.FaultHook = stage =>
+            {
+                if (stage != "data-written") return;
+                backupEntered.Set();
+                backupRelease.Wait(TimeSpan.FromSeconds(10));
+            };
             var finalizer = System.Threading.Tasks.Task.Run(() => profile.CompletePreparedPurchase(prepared, commitTask.Result));
             Check(entered.Wait(TimeSpan.FromSeconds(5)), "Finalizer never reached BeforePurchaseBackupHook");
             // Concurrent timed-out Dispose must lose the prepared.Finalized race without unregistering or releasing the lease.
@@ -402,6 +411,12 @@ internal static class BackupChecks
             release.Set();
             Check(finalizer.Wait(10000), "Finalizer did not finish after releasing backup hook");
             Check(LocalProfile.WaitForAllPendingCommits(10000), "Quit drain did not complete after backup enqueue");
+            Check(backupEntered.Wait(TimeSpan.FromSeconds(5)), "Background backup worker never reached data-written");
+            bool lockedDuringBackup = false;
+            try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+            catch (IOException) { lockedDuringBackup = true; }
+            Check(lockedDuringBackup, "Lock lease released while background backup write was still active");
+            backupRelease.Set();
             Check(LocalProfileBackups.WaitForBackground(), "Enqueued purchase backup did not drain");
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (LocalProfile.HasAnyPendingCommit && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
@@ -419,9 +434,65 @@ internal static class BackupChecks
         finally
         {
             release.Set();
+            backupRelease.Set();
+            LocalProfileBackups.FaultHook = null;
             LocalProfile.BeforePurchaseBackupHook = null;
             LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
             LocalProfileBackups.BackgroundAutomatic = previousBg;
+        }
+    }
+
+    static void SyncDisposeReservation(string root)
+    {
+        string path = ProfilePath(root, "sync-dispose-reservation"); Seed(path);
+        var entered = new System.Threading.ManualResetEventSlim(false);
+        var release = new System.Threading.ManualResetEventSlim(false);
+        int previousDrain = LocalProfile.CommitDrainWaitMilliseconds;
+        LocalProfile.CommitDrainWaitMilliseconds = 50;
+        try
+        {
+            var profile = new LocalProfile(path);
+            LocalProfile.CommitFaultHook = phase =>
+            {
+                if (phase != "replace") return;
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            };
+            var syncPurchase = System.Threading.Tasks.Task.Run(() => profile.Purchase("pack-standard", 1, 100, "sync-dispose-buy"));
+            Check(entered.Wait(TimeSpan.FromSeconds(5)), "Synchronous purchase never reached replace hook");
+            profile.Dispose();
+            System.Threading.Thread.Sleep(50);
+            Check(LocalProfile.HasAnyPendingCommit, "Dispose dropped reservation while synchronous purchase was active");
+            bool locked = false;
+            try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+            catch (IOException) { locked = true; }
+            Check(locked, "Dispose released lock lease while synchronous purchase was writing");
+            bool rejectedPrepare = false, rejectedCommit = false;
+            try { profile.PreparePurchase("pack-standard", 1, 100, "after-dispose-buy"); }
+            catch (ObjectDisposedException) { rejectedPrepare = true; }
+            try { profile.CommitChange(next => true); }
+            catch (ObjectDisposedException) { rejectedCommit = true; }
+            Check(rejectedPrepare && rejectedCommit, "New commit reservations were allowed after Dispose started");
+            release.Set();
+            Check(syncPurchase.Wait(10000), "Blocked synchronous purchase did not finish");
+            Check(LocalProfile.WaitForAllPendingCommits(10000), "Sync purchase reservation did not drain");
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (LocalProfile.HasAnyPendingCommit && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
+            Check(!LocalProfile.HasAnyPendingCommit, "Profile remained registered after sync purchase completed");
+            deadline = DateTime.UtcNow.AddSeconds(5);
+            bool unlocked = false;
+            while (DateTime.UtcNow < deadline)
+            {
+                try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { unlocked = true; break; } }
+                catch (IOException) { System.Threading.Thread.Sleep(10); }
+            }
+            Check(unlocked, "Lock lease was not released after sync purchase completed");
+        }
+        finally
+        {
+            release.Set();
+            LocalProfile.CommitFaultHook = null;
+            LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
         }
     }
 
