@@ -25,21 +25,8 @@ internal static class NativePackFlip
     private static PackOpeningCard[] cards = Array.Empty<PackOpeningCard>();
     private static bool disabled, placed, phoneFailureLogged;
     private static int placedWidth, placedHeight;
-    private static int layoutWidth, layoutHeight, layoutCardCount, layoutRevealedCount;
-    private static PackOpeningDirector layoutDirector;
-    private static Vector3 layoutButtonPos, layoutBackPos, layoutAnchorPos;
-    private static Quaternion layoutBackRot;
-    private static Vector3 layoutBackScale;
-    private static PackOpeningCard[] layoutCards = Array.Empty<PackOpeningCard>();
-    private static Vector3[] layoutCardPos = Array.Empty<Vector3>();
-    private static Quaternion[] layoutCardRot = Array.Empty<Quaternion>();
-    private static Vector3[] layoutCardScale = Array.Empty<Vector3>();
-    private static bool layoutBackActive, layoutReady;
     private static string logged = "", clearanceWarning = "";
     private static readonly Dictionary<int, Camera> frameCameras = new Dictionary<int, Camera>();
-    private static readonly List<object> layoutTargetsBuffer = new List<object>();
-    private static readonly List<GameObject> screenBoundsTargets = new List<GameObject>();
-    private static readonly PackFlipLayoutCache layoutCache = new PackFlipLayoutCache();
 
     internal static UIBButton Button => button != null && button.gameObject.activeInHierarchy ? button : null;
 
@@ -77,128 +64,26 @@ internal static class NativePackFlip
         else if (step == PackFlipStep.Idle) Log(director == null ? "" : PackFlipSequence.Landed(states) ? "ready" : "waiting");
         bool show = sequence.ButtonVisible(director, states, paused);
         if (!show) { if (button != null && button.gameObject.activeSelf) button.gameObject.SetActive(false); return; }
-        if (button == null || host != pack) { Retire(); button = Create(pack.m_BackButton); host = pack; placed = false; layoutReady = false; }
-        int revealedCount = 0;
-        for (int i = 0; i < states.Count; i++) if (states[i].Revealed) revealedCount++;
-        Vector3 buttonPos = button.transform.position;
-        Vector3 backPos = pack.m_BackButton != null ? pack.m_BackButton.transform.position : Vector3.zero;
-        Quaternion backRot = pack.m_BackButton != null ? pack.m_BackButton.transform.rotation : Quaternion.identity;
-        Vector3 backScale = pack.m_BackButton != null ? pack.m_BackButton.transform.lossyScale : Vector3.one;
-        Transform anchor = pack.m_Bones?.m_DoneButton != null ? pack.m_Bones.m_DoneButton : pack.m_BackButton?.transform;
-        Vector3 anchorPos = anchor != null ? anchor.position : Vector3.zero;
-        bool backActive = pack.m_BackButton != null && pack.m_BackButton.gameObject.activeInHierarchy;
-        bool layoutChanged = !layoutReady
-            || !ReferenceEquals(layoutDirector, director)
-            || layoutWidth != Screen.width || layoutHeight != Screen.height
-            || layoutCardCount != cards.Length || layoutRevealedCount != revealedCount
-            || layoutCards.Length != cards.Length
-            || layoutBackActive != backActive
-            || layoutButtonPos != buttonPos || layoutBackPos != backPos || layoutAnchorPos != anchorPos
-            || layoutBackRot != backRot || layoutBackScale != backScale
-            || !layoutCache.MatchesProjections(t => ReadProjection((GameObject)t));
-        if (!layoutChanged)
-        {
-            for (int i = 0; i < cards.Length; i++)
-            {
-                Transform t = cards[i].transform;
-                if (!ReferenceEquals(layoutCards[i], cards[i]) || layoutCardPos[i] != t.position || layoutCardRot[i] != t.rotation || layoutCardScale[i] != t.lossyScale)
-                {
-                    layoutChanged = true;
-                    break;
-                }
-            }
-        }
+        if (button == null || host != pack) { Retire(); button = Create(pack.m_BackButton); host = pack; placed = false; }
         if (UniversalInputManager.UsePhoneUI)
         {
-            if (!button.gameObject.activeSelf) { button.gameObject.SetActive(true); button.SetText(PackFlipText.ButtonLabel); layoutChanged = true; }
-            if (!layoutChanged) return;
-            screenBoundsTargets.Clear();
+            if (!button.gameObject.activeSelf) { button.gameObject.SetActive(true); button.SetText(PackFlipText.ButtonLabel); }
             if (!PlacePhone(pack, out string reason))
             {
                 button.gameObject.SetActive(false);
-                layoutReady = false;
-                layoutCache.Clear();
                 if (!phoneFailureLogged)
                 {
                     phoneFailureLogged = true;
                     log?.LogWarning("PACK_FLIP phone place failed: " + reason);
                 }
             }
-            else RecordLayout(pack, director, revealedCount, backActive, button.transform.position, backPos, anchorPos,
-                backRot, backScale);
             return;
         }
         // Collider and camera bounds can lag a frame behind a fresh clone: stay hidden until the spot is on screen.
-        if (placedWidth != Screen.width || placedHeight != Screen.height) { placed = false; layoutChanged = true; }
-        if (!placed && !(placed = Place(pack))) { button.gameObject.SetActive(false); layoutReady = false; layoutCache.Clear(); return; }
-        if (!button.gameObject.activeSelf) { button.gameObject.SetActive(true); button.SetText(PackFlipText.ButtonLabel); layoutChanged = true; }
-        if (layoutChanged)
-        {
-            screenBoundsTargets.Clear();
-            CheckClearance(pack);
-            RecordLayout(pack, director, revealedCount, backActive, button.transform.position, backPos, anchorPos,
-                backRot, backScale);
-        }
-    }
-
-    private static void RecordLayout(PackOpening pack, PackOpeningDirector reveal, int revealedCount, bool backActive,
-        Vector3 buttonPos, Vector3 backPos, Vector3 anchorPos, Quaternion backRot, Vector3 backScale)
-    {
-        layoutDirector = reveal;
-        layoutWidth = Screen.width;
-        layoutHeight = Screen.height;
-        layoutCardCount = cards.Length;
-        layoutRevealedCount = revealedCount;
-        layoutBackActive = backActive;
-        layoutButtonPos = buttonPos;
-        layoutBackPos = backPos;
-        layoutAnchorPos = anchorPos;
-        layoutBackRot = backRot;
-        layoutBackScale = backScale;
-        if (layoutCards.Length != cards.Length)
-        {
-            layoutCards = new PackOpeningCard[cards.Length];
-            layoutCardPos = new Vector3[cards.Length];
-            layoutCardRot = new Quaternion[cards.Length];
-            layoutCardScale = new Vector3[cards.Length];
-        }
-        layoutTargetsBuffer.Clear();
-        if (button != null) layoutTargetsBuffer.Add(button.gameObject);
-        if (pack.m_BackButton != null) layoutTargetsBuffer.Add(pack.m_BackButton.gameObject);
-        for (int i = 0; i < cards.Length; i++)
-        {
-            Transform t = cards[i].transform;
-            layoutCards[i] = cards[i];
-            layoutCardPos[i] = t.position;
-            layoutCardRot[i] = t.rotation;
-            layoutCardScale[i] = t.lossyScale;
-            layoutTargetsBuffer.Add(cards[i].gameObject);
-        }
-        for (int i = 0; i < screenBoundsTargets.Count; i++)
-            layoutTargetsBuffer.Add(screenBoundsTargets[i]);
-        layoutCache.RecordProjections(layoutTargetsBuffer, t => ReadProjection((GameObject)t));
-        layoutReady = true;
-    }
-
-    private static PackFlipMatrix ToMatrix(Matrix4x4 m) => new PackFlipMatrix(
-        m.m00, m.m01, m.m02, m.m03,
-        m.m10, m.m11, m.m12, m.m13,
-        m.m20, m.m21, m.m22, m.m23,
-        m.m30, m.m31, m.m32, m.m33);
-
-    private static PackFlipProjection ReadProjection(GameObject target)
-    {
-        if (target == null) return default;
-        Camera cam = NativeUiTree.ProjectionCamera(target, frameCameras);
-        if (cam == null) return default;
-        var pass = NativeUiTree.PhoneRenderPassOf(target);
-        if (!NativeUiTree.PopupMatrices(cam, pass, out var view, out var proj))
-        {
-            view = cam.worldToCameraMatrix;
-            proj = cam.projectionMatrix;
-        }
-        Rect vp = cam.pixelRect;
-        return new PackFlipProjection(cam, ToMatrix(view), ToMatrix(proj), new PackFlipRect(vp.x, vp.y, vp.width, vp.height));
+        if (placedWidth != Screen.width || placedHeight != Screen.height) placed = false;
+        if (!placed && !(placed = Place(pack))) { button.gameObject.SetActive(false); return; }
+        if (!button.gameObject.activeSelf) { button.gameObject.SetActive(true); button.SetText(PackFlipText.ButtonLabel); }
+        CheckClearance(pack);
     }
 
     private static void Read(PackOpeningDirector reveal)
@@ -288,7 +173,7 @@ internal static class NativePackFlip
             return false;
         }
         // ScreenBounds and the slot use Unity's bottom-left origin, including for cards drawn by the scene camera.
-        var obstacles = cards.Select(card => ScreenBounds(card.gameObject, preferColliders: true, observedTargets: screenBoundsTargets)).ToList();
+        var obstacles = cards.Select(card => ScreenBounds(card.gameObject, preferColliders: true)).ToList();
         Camera backCamera = NativeUiTree.CameraOf(back.gameObject);
         if (back.gameObject.activeInHierarchy && backCamera != null)
         {
@@ -338,9 +223,9 @@ internal static class NativePackFlip
     // Recheck after activation and while visible: native card transforms and colliders can settle later than placement.
     private static void CheckClearance(PackOpening pack)
     {
-        float[] own = ScreenBounds(button.gameObject, observedTargets: screenBoundsTargets);
-        var obstacles = new List<float[]> { ScreenBounds(pack.m_BackButton.gameObject, observedTargets: screenBoundsTargets) };
-        obstacles.AddRange(cards.Select(card => ScreenBounds(card.gameObject, observedTargets: screenBoundsTargets)));
+        float[] own = ScreenBounds(button.gameObject);
+        var obstacles = new List<float[]> { ScreenBounds(pack.m_BackButton.gameObject) };
+        obstacles.AddRange(cards.Select(card => ScreenBounds(card.gameObject)));
         string warning = PackFlipBounds.Clear(own, obstacles, Screen.width, Screen.height) ? ""
             : "PACK_FLIP clearance warning: Flip All overlaps Back/cards, leaves screen, or bounds unavailable; screen="
                 + Screen.width + "x" + Screen.height + ";flip=" + BoundsText(own)
@@ -350,7 +235,7 @@ internal static class NativePackFlip
         clearanceWarning = warning;
     }
     private static string BoundsText(float[] bounds) => bounds == null ? "unknown" : string.Join(",", bounds.Select(value => Mathf.RoundToInt(value).ToString()));
-    private static float[] ScreenBounds(GameObject target, bool preferColliders = false, List<GameObject> observedTargets = null)
+    private static float[] ScreenBounds(GameObject target, bool preferColliders = false)
     {
         var boxes = new List<KeyValuePair<GameObject, Bounds>>();
         bool hasEnabledCollider = false;
@@ -375,7 +260,6 @@ internal static class NativePackFlip
         float left = float.MaxValue, bottom = float.MaxValue, right = float.MinValue, top = float.MinValue;
         foreach (var box in boxes)
         {
-            observedTargets?.Add(box.Key);
             Camera camera = NativeUiTree.ProjectionCamera(box.Key, frameCameras);
             if (camera == null) return null;
             var pass = NativeUiTree.PhoneRenderPassOf(box.Key);
@@ -404,7 +288,6 @@ internal static class NativePackFlip
     {
         try { if (button != null) UnityEngine.Object.Destroy(button.gameObject); } catch { }
         button = null; host = null; clearanceWarning = "";
-        layoutReady = false; layoutDirector = null; layoutCards = Array.Empty<PackOpeningCard>();
-        layoutCache.Clear(); frameCameras.Clear(); screenBoundsTargets.Clear(); layoutTargetsBuffer.Clear();
+        frameCameras.Clear();
     }
 }
