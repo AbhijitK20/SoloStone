@@ -489,7 +489,7 @@ internal static partial class NativeUIProbe
         if (!SceneMgr.IsInitialized()) return;
         bool stable = active && ready && !sceneWaiting && !SceneMgr.Get().IsTransitioning();
         if (LocalRewardPresentation.ShouldRouteResultHome(stable,
-            Profile?.PendingRewardPresentation != null, LocalLadder.Screen,
+            Profile?.HasPendingRewardPresentation == true, LocalLadder.Screen,
             SceneMgr.Get().GetMode() == SceneMgr.Mode.GAMEPLAY, NativeResultsUI.RoutingReleased,
             NativeResultsUI.GameplayPresentation))
             Navigate(SceneMgr.Mode.HUB);
@@ -501,8 +501,8 @@ internal static partial class NativeUIProbe
         // A run fight's, Duels match's, or co-op match's game scene belongs to its mode, which leaves it for its own screen.
         bool stable = active && ready && !sceneWaiting && !SceneMgr.Get().IsTransitioning() && !NativeRewardUI.Active
             && !NativeRunModes.OwnsMatch && !NativeDuelsMode.OwnsMatch && !NativeCoopMode.OwnsMatch(ClientBridge.CurrentMatch);
-        if (LocalRewardPresentation.ShouldRouteFinishedToPicker(stable, Profile?.PendingRewardPresentation != null,
-            Profile?.Pending != null, LocalLadder.Screen, SceneMgr.Get().GetMode() == SceneMgr.Mode.GAMEPLAY))
+        if (LocalRewardPresentation.ShouldRouteFinishedToPicker(stable, Profile?.HasPendingRewardPresentation == true,
+            Profile?.HasPendingMatch == true, LocalLadder.Screen, SceneMgr.Get().GetMode() == SceneMgr.Mode.GAMEPLAY))
             Navigate(SceneMgr.Mode.TOURNAMENT);
     }
 
@@ -529,6 +529,7 @@ internal static partial class NativeUIProbe
         // Native totals span every version; per-version rows go into the collection packet below.
         var own = NativeUIProjection.TotalOwned(Profile);
         decks.Clear();
+        decksRevision++;
         foreach (LocalCustomDeck custom in Profile.CustomDecks)
         {
             var localCustom = LocalProfile.LedgerDeck(custom.Name, custom.Hero, custom.Cards, custom.Sideboards, false, custom.Format);
@@ -825,6 +826,8 @@ internal static partial class NativeUIProbe
             File.WriteAllLines(Path.Combine(Reports, "standard-proof-original-definition-audit.tsv"), proofAudit);
         }
 #endif
+        var legacyV4Ids = new HashSet<string>(LocalCardCatalog.LegacyV4.Select(old => old.Id), StringComparer.Ordinal);
+        var heroSet = new HashSet<string>(Heroes, StringComparer.Ordinal);
         File.WriteAllLines(Path.Combine(Reports, "card-catalog-policy.txt"), new[] {
             "catalog.count=" + LocalCardCatalog.Current.Count,
             "catalog.sha256=" + LocalCardCatalog.CurrentCatalogHash,
@@ -833,7 +836,7 @@ internal static partial class NativeUIProbe
             "pool.sha256=" + LocalCardCatalog.CurrentPoolHash,
             "research.manifest.sha256=" + LocalCardCatalog.ResearchManifestHash,
             "supplemental.sha256=" + LocalCardCatalog.SupplementalGeneratedHash,
-            "admitted=" + string.Join(",", LocalCardCatalog.Current.Where(card => LocalCardCatalog.LegacyV4.All(old => old.Id != card.Id)).Select(card => card.Id)),
+            "admitted=" + string.Join(",", LocalCardCatalog.Current.Where(card => !legacyV4Ids.Contains(card.Id)).Select(card => card.Id)),
             "quarantined=" + string.Join(";", LocalCardCatalog.QuarantinedIds.Select(id => id + "=" + LocalCardCatalog.QuarantineReasons[id]))
         });
         var audit = new List<string> { "id\tdbid\tcollectible\toriginalCost\toriginalAttack\toriginalHealth\toriginalDefCost\toriginalDefAttack\toriginalDefHealth\teffectiveCost\teffectiveAttack\teffectiveHealth\teffectiveDefCost\teffectiveDefAttack\teffectiveDefHealth\tengineCost\tengineAttack\tengineHealthRaw\tengineDurability\texpectedPrintedHealth\tengineName\tnativeRawName\tnativeEffectiveName" };
@@ -886,14 +889,14 @@ internal static partial class NativeUIProbe
                 int durability = card[EngineGameTag.DURABILITY];
                 int expectedHealth = card.Type == EngineCardType.WEAPON ? durability : card.Health;
                 int[] expected = { card.Cost, card.ATK, expectedHealth };
-                if (!Heroes.Contains(id))
+                if (!heroSet.Contains(id))
                     for (int i = 0; i < expected.Length; i++) noteDrift(id, new[] { "COST", "ATK", "HEALTH" }[i], original[i], expected[i]);
                 audit.Add(id + "\t" + dbid + "\t" + GameUtils.GetCardTagValue(id, GAME_TAG.COLLECTIBLE) + "\t"
                     + string.Join("\t", original.Concat(originalDef).Concat(effective).Concat(effectiveDef)) + "\t"
                     + string.Join("\t", card.Cost, card.ATK, card.Health, durability, expectedHealth) + "\t"
                     + Tsv(card.Name) + "\t" + Tsv(CardTextBuilder.GetRawCardName(definition))
                     + "\t" + Tsv(CardTextBuilder.GetDefaultCardName(definition)));
-                if (!Heroes.Contains(id) && (!effective.SequenceEqual(expected) || !effectiveDef.SequenceEqual(expected))) mismatches.Add(id);
+                if (!heroSet.Contains(id) && (!effective.SequenceEqual(expected) || !effectiveDef.SequenceEqual(expected))) mismatches.Add(id);
                 foreach (var mapping in directMappings)
                 {
                     if ((mapping.Scope == NativeAuditScope.WeaponOnly && card.Type != EngineCardType.WEAPON)
@@ -918,16 +921,16 @@ internal static partial class NativeUIProbe
                     int effectiveTag = GameUtils.GetCardTagValue(id, nativeTag);
                     int effectiveDefinitionTag = definition.GetTag(nativeTag);
                     int expectedDbf = expectedDirect;
-                    if (!Heroes.Contains(id) && NativeUIProjection.TryGetDbfTag(true, id, (int)nativeTag, out int projectedDbf))
+                    if (!heroSet.Contains(id) && NativeUIProjection.TryGetDbfTag(true, id, (int)nativeTag, out int projectedDbf))
                         expectedDbf = projectedDbf;
-                    if (!Heroes.Contains(id)) noteDrift(id, mapping.Name, originalDefinitionTag, expectedDirect);
+                    if (!heroSet.Contains(id)) noteDrift(id, mapping.Name, originalDefinitionTag, expectedDirect);
                     bool dbfMismatch = effectiveTag != expectedDbf;
                     bool definitionMismatch = effectiveDefinitionTag != expectedDirect;
                     tagAudit.Add(id + "\t" + mapping.Name + "\t" + nativeTag + "\t" + mapping.EngineTag + "\t" + mapping.Scope
                         + "\t" + originalTag + "\t" + effectiveTag + "\t"
                         + originalDefinitionTag + "\t" + effectiveDefinitionTag + "\t" + expectedDirect + "\t" + expectedDbf
                         + "\t" + (mapping.Fatal && dbfMismatch) + "\t" + (mapping.Fatal && definitionMismatch));
-                    if (!Heroes.Contains(id) && mapping.Fatal && (dbfMismatch || definitionMismatch))
+                    if (!heroSet.Contains(id) && mapping.Fatal && (dbfMismatch || definitionMismatch))
                         mismatches.Add(id + ":" + mapping.Name);
                 }
                 foreach (var mapping in referencedMappings)
@@ -938,12 +941,12 @@ internal static partial class NativeUIProbe
                     finally { auditingOriginal = false; }
                     int effectiveReferenced = definition.GetReferencedTag(mapping.NativeTag.Value);
                     int expectedReferenced = card.RefTags.TryGetValue(mapping.EngineTag, out int referencedValue) ? referencedValue : 0;
-                    if (!Heroes.Contains(id)) noteDrift(id, "referenced:" + mapping.Name, originalReferenced, expectedReferenced);
+                    if (!heroSet.Contains(id)) noteDrift(id, "referenced:" + mapping.Name, originalReferenced, expectedReferenced);
                     bool mismatch = effectiveReferenced != expectedReferenced;
                     referencedAudit.Add(id + "\t" + mapping.Name + "\t" + mapping.NativeTag.Value + "\t" + mapping.EngineTag
                         + "\t" + originalReferenced + "\t" + effectiveReferenced
                         + "\t" + expectedReferenced + "\t" + mismatch);
-                    if (!Heroes.Contains(id) && mismatch) mismatches.Add(id + ":referenced:" + mapping.Name);
+                    if (!heroSet.Contains(id) && mismatch) mismatches.Add(id + ":referenced:" + mapping.Name);
                 }
                 foreach (var mapping in metadataMappings)
                 {
@@ -956,7 +959,7 @@ internal static partial class NativeUIProbe
                         effectiveMetadata = definition.GetTag(mapping.NativeTag.Value).ToString();
                     }
                     int expectedMetadata = card.Tags.FirstOrDefault(pair => (int)pair.Key == mapping.EngineTag).Value;
-                    if (!Heroes.Contains(id) && mapping.NativeTag.HasValue && int.TryParse(originalMetadata, out int originalMetadataValue))
+                    if (!heroSet.Contains(id) && mapping.NativeTag.HasValue && int.TryParse(originalMetadata, out int originalMetadataValue))
                         noteDrift(id, "metadata:" + mapping.Name, originalMetadataValue, expectedMetadata);
                     bool mismatch = mapping.NativeTag.HasValue && effectiveMetadata != expectedMetadata.ToString();
                     metadataAudit.Add(id + "\t" + mapping.Name + "\t" + (mapping.NativeTag.HasValue ? mapping.NativeTag.Value.ToString() : "unavailable")
@@ -1451,9 +1454,10 @@ internal static partial class NativeUIProbe
     {
         var changed = new HashSet<string>(cardIds, StringComparer.Ordinal);
         var errors = new List<Exception>();
+        var draftsById = Profile.CustomDecks.ToDictionary(deck => deck.Id);
         foreach (long id in decks.Keys)
         {
-            var saved = Profile.GetDraft(id);
+            draftsById.TryGetValue(id, out var saved);
             if (saved == null && personalOnly) continue;
             saved = saved ?? CraftingRecipe(id);
             if (!saved.Cards.Any(changed.Contains) && !saved.Sideboards.Any(row =>
@@ -1519,7 +1523,7 @@ internal static partial class NativeUIProbe
             if (SideboardSignature(custom.Sideboards) != SideboardSignature(ReadSideboards(native)))
                 throw new InvalidOperationException("Native sideboard differs from saved selections.");
             NativeUIProjection.ValidateDraftProjection(native.ID, custom.Name, custom.Hero, custom.Cards.ToArray(),
-                native.Name, NativeBaseHero(native), ids, NativeUIProjection.TotalOwned(Profile), custom.Format);
+                native.Name, NativeBaseHero(native), ids, Profile.TotalOwnedSnapshot(), custom.Format);
         }
         if (native.Name != (custom?.Name ?? "Loaner: " + local.Name) || NativeBaseHero(native) != local.Hero
             || !ids.OrderBy(id => id).SequenceEqual(local.CardIds.OrderBy(id => id)))
@@ -1527,10 +1531,39 @@ internal static partial class NativeUIProbe
         return local;
     }
     private static DeckPickerTrayDisplay pickerTray;
+    private static int decksRevision;
+    private static CollectionDeck cachedPickerDeck;
+    private static long cachedPickerDeckId;
+    private static string cachedPickerName, cachedPickerHero, cachedPickerSideboards, cachedPickerSelected;
+    private static string[] cachedPickerCards;
+    private static object cachedPickerLedger;
+    private static int cachedPickerDecksRev = -1;
+    private static bool cachedPickerValid;
+
+    private static void ClearPickerCache()
+    {
+        cachedPickerDeck = null;
+        cachedPickerDeckId = 0;
+        cachedPickerName = cachedPickerHero = cachedPickerSideboards = cachedPickerSelected = null;
+        cachedPickerCards = null;
+        cachedPickerLedger = null;
+        cachedPickerDecksRev = -1;
+        cachedPickerValid = false;
+    }
+
     private static void BindPicker()
     {
-        var tray = pickerTray = SceneMgr.Get().GetMode() == SceneMgr.Mode.TOURNAMENT
-            ? UnityEngine.Object.FindFirstObjectByType<DeckPickerTrayDisplay>() : null;
+        if (SceneMgr.Get().GetMode() != SceneMgr.Mode.TOURNAMENT)
+        {
+            pickerTray = null;
+            boundButton = null;
+            selected = "";
+            ClearPickerCache();
+            return;
+        }
+        if (pickerTray == null || pickerTray.gameObject == null)
+            pickerTray = UnityEngine.Object.FindFirstObjectByType<DeckPickerTrayDisplay>();
+        var tray = pickerTray;
         selected = "";
         var button = Field(tray, "m_playButton");
         if (button == null) boundButton = null;
@@ -1539,8 +1572,44 @@ internal static partial class NativeUIProbe
             tray.OverridePlayButtonCallback(OnPlay); boundButton = button; log.LogInfo("NATIVE_PICKER Play bound to durable start");
         }
         var native = tray?.GetSelectedCollectionDeck();
-        if (native != null && TryValidatePickerSelection(native, "bind") != null)
-            selected = native.ID + "|" + native.Name + "|" + native.HeroCardID + "|" + string.Join(",", native.GetCardsWithCardID().OrderBy(id => id));
+        if (native == null) { ClearPickerCache(); return; }
+        object ledger = Profile?.LedgerIdentity;
+        string name = native.Name;
+        string hero = native.HeroCardID;
+        var rawCards = native.GetCardsWithCardID();
+        string sideboards = SideboardSignature(ReadSideboards(native));
+        bool cacheHit = ReferenceEquals(cachedPickerDeck, native)
+            && cachedPickerDeckId == native.ID
+            && cachedPickerName == name
+            && cachedPickerHero == hero
+            && cachedPickerSideboards == sideboards
+            && ReferenceEquals(cachedPickerLedger, ledger)
+            && cachedPickerDecksRev == decksRevision
+            && cachedPickerCards != null
+            && cachedPickerCards.Length == rawCards.Count;
+        if (cacheHit)
+            for (int i = 0; i < cachedPickerCards.Length; i++)
+                if (cachedPickerCards[i] != rawCards[i]) { cacheHit = false; break; }
+        if (cacheHit)
+        {
+            selected = cachedPickerValid ? cachedPickerSelected : "";
+            return;
+        }
+        var snapshot = rawCards.ToArray();
+        bool valid = TryValidatePickerSelection(native, "bind") != null;
+        cachedPickerDeck = native;
+        cachedPickerDeckId = native.ID;
+        cachedPickerName = name;
+        cachedPickerHero = hero;
+        cachedPickerSideboards = sideboards;
+        cachedPickerCards = snapshot;
+        cachedPickerLedger = ledger;
+        cachedPickerDecksRev = decksRevision;
+        cachedPickerValid = valid;
+        cachedPickerSelected = valid
+            ? native.ID + "|" + name + "|" + hero + "|" + string.Join(",", snapshot.OrderBy(id => id, StringComparer.Ordinal))
+            : "";
+        selected = cachedPickerSelected;
     }
     // The ledger key a match on this native deck settles under (what StartPicked passes to LocalLadder.StartSelected); null when unmapped.
     internal static string DeckKeyOf(CollectionDeck native)

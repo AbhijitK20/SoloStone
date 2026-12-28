@@ -34,7 +34,7 @@ internal static partial class NativeUIProbe
     {
         if (!active || __1 == null || __1 is SideboardDeck || __1.HasSideboardCards || !NativeUIProjection.IsPersonalId(__1.ID)
             || Profile?.HasDraft(__1.ID) != true
-            || !(LocalDecks.CustomCards.Any(card => card.Id == __0) || LocalDecks.IsLegalWildCard(__0))) return true;
+            || !(LocalDecks.IsCustomCard(__0) || LocalDecks.IsLegalWildCard(__0))) return true;
         __result = NativeUIProjection.DeckCopyCount(__1.GetCardsWithCardID(), __0);
         return false;
     }
@@ -655,19 +655,27 @@ internal static partial class NativeUIProbe
         NativeUIProjection.ExpectedNativeSortOrders(Profile.CustomDecks.Select(deck =>
             new KeyValuePair<long, long>(deck.Id, deck.SortOrder)), SessionLoanerKeys());
 
-    private static NetCache.DeckHeader ExpectedHeader(long id)
+    private static NetCache.DeckHeader ExpectedHeader(long id,
+        IReadOnlyDictionary<long, LocalCustomDeck> drafts = null,
+        IReadOnlyDictionary<long, long> ranks = null)
     {
-        LocalCustomDeck saved = Profile.GetDraft(id);
+        LocalCustomDeck saved = drafts != null ? (drafts.TryGetValue(id, out var found) ? found : null) : Profile.GetDraft(id);
         LocalDeck deck = saved == null ? decks[id] : LocalProfile.LedgerDeck(saved.Name, saved.Hero, saved.Cards, saved.Sideboards, false, saved.Format);
-        return ExpectedHeader(id, deck, saved == null ? "Loaner: " + deck.Name : saved.Name, ExpectedRanks()[id],
+        long sortOrder = (ranks ?? ExpectedRanks())[id];
+        return ExpectedHeader(id, deck, saved == null ? "Loaner: " + deck.Name : saved.Name, sortOrder,
             saved == null ? null : Profile.DeckCosmetics(id), saved?.CardEntries);
     }
 
-    private static bool ExactProjectedHeader(long id)
+    private static bool ExactProjectedHeader(long id,
+        IReadOnlyDictionary<long, LocalCustomDeck> drafts = null,
+        IReadOnlyDictionary<long, long> ranks = null,
+        IReadOnlyDictionary<long, NetCache.DeckHeader> headers = null)
     {
-        NetCache.DeckHeader actual = DeckHeaders().Decks.SingleOrDefault(deck => deck.ID == id);
+        NetCache.DeckHeader actual = headers != null
+            ? (headers.TryGetValue(id, out var found) ? found : null)
+            : DeckHeaders().Decks.SingleOrDefault(deck => deck.ID == id);
         if (actual == null) return false;
-        NetCache.DeckHeader expected = ExpectedHeader(id);
+        NetCache.DeckHeader expected = ExpectedHeader(id, drafts, ranks);
         return actual.ID == expected.ID && actual.Name == expected.Name && actual.CardBack == expected.CardBack
             && actual.CosmeticCoin == expected.CosmeticCoin && actual.RandomCoinUseFavorite == expected.RandomCoinUseFavorite
             && actual.Hero == expected.Hero && actual.UIHeroOverride == expected.UIHeroOverride
@@ -740,14 +748,18 @@ internal static partial class NativeUIProbe
         bool synchronizing = false;
         try
         {
-            IReadOnlyDictionary<long, long> ranks = ExpectedRanks();
+            var customs = Profile.CustomDecks;
+            var drafts = customs.ToDictionary(deck => deck.Id);
+            IReadOnlyDictionary<long, long> ranks = NativeUIProjection.ExpectedNativeSortOrders(
+                customs.Select(deck => new KeyValuePair<long, long>(deck.Id, deck.SortOrder)), SessionLoanerKeys());
+            var headers = DeckHeaders().Decks.ToDictionary(deck => deck.ID);
             List<CollectionDeck> working = CollectionManager.Get().GetDecks(DeckType.NORMAL_DECK);
             if (!working.Select(deck => deck.ID).OrderBy(id => id).SequenceEqual(ranks.Keys.OrderBy(id => id)))
                 throw new InvalidOperationException("Native deck set does not match the local library.");
             foreach (CollectionDeck deck in working)
             {
                 CollectionDeck baseDeck = CollectionManager.Get().GetBaseDeck(deck.ID);
-                if (!ExactProjectedDeck(baseDeck, deck.ID) || !ExactProjectedHeader(deck.ID)
+                if (!ExactProjectedDeck(baseDeck, deck.ID) || !ExactProjectedHeader(deck.ID, drafts, ranks, headers)
                     || !SupportedNativeEnvelope(deck) || !SameNativeEnvelopeExceptSort(deck, baseDeck))
                     throw new InvalidOperationException("Native deck changed outside the local reorder transaction: " + deck.ID);
             }
@@ -757,8 +769,8 @@ internal static partial class NativeUIProbe
                 return true;
             }
 
-            long[] orderedIds = working.Where(deck => Profile.GetDraft(deck.ID) != null).Select(deck => deck.ID).ToArray();
-            long[] persistedIds = Profile.CustomDecks.OrderBy(deck => deck.SortOrder).ThenBy(deck => deck.Id)
+            long[] orderedIds = working.Where(deck => drafts.ContainsKey(deck.ID)).Select(deck => deck.ID).ToArray();
+            long[] persistedIds = customs.OrderBy(deck => deck.SortOrder).ThenBy(deck => deck.Id)
                 .Select(deck => deck.Id).ToArray();
             if (!orderedIds.SequenceEqual(persistedIds))
             {

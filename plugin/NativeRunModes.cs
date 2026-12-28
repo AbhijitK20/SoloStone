@@ -762,6 +762,9 @@ internal static class NativeRunModes
         return failedStart == null;
     }
 
+    private static readonly Dictionary<string, RunAdmission> admissionCache = new Dictionary<string, RunAdmission>(StringComparer.Ordinal);
+    private static int admissionDefCount = -1;
+
     // Content is admitted against the engine and the client together: a card plays only if both know it.
     private static RunEngine EngineFor(RunDefinition definition, RunDifficulty difficulty = RunDifficulty.Normal)
     {
@@ -776,7 +779,19 @@ internal static class NativeRunModes
 #else
         const bool developer = true;
 #endif
-        return new RunEngine(RunAdmission.Evaluate(definition, Playable, Labelled, RunClassCards.ClassCards), allowIncomplete: developer, report: message => log?.LogWarning(message), difficulty: difficulty);
+        int defCount = DefLoader.Get()?.GetAllEntityDefs()?.Count ?? -1;
+        if (defCount != admissionDefCount)
+        {
+            admissionCache.Clear();
+            admissionDefCount = defCount;
+        }
+        string cacheKey = definition.Id + "|" + definition.Version;
+        if (!admissionCache.TryGetValue(cacheKey, out var admitted))
+        {
+            admitted = RunAdmission.Evaluate(definition, Playable, Labelled, RunClassCards.ClassCards);
+            if (defCount > 0) admissionCache[cacheKey] = admitted;
+        }
+        return new RunEngine(admitted, allowIncomplete: developer, report: message => log?.LogWarning(message), difficulty: difficulty);
     }
 
     // The client's Dungeon Run play button (and every later adventure's) asks the server for a game with the chosen hero on

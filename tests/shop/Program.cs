@@ -53,6 +53,7 @@ try {
     RecipeAvailabilityTests.Run(root);
     using var cosmetics = new CosmeticsFixture();
     CatalogueIndexTests.Run(Check);
+    Phase2RegressionTests.Run(root, Check);
     ProfilePerformanceTests.Run(root);
     V10ReservationTests.Run(root);
     WelcomeGiftTests.Run(Check, Reject, root);

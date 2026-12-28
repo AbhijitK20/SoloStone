@@ -14,6 +14,7 @@ internal static class NativeCrafting
     {
         internal ICraftingLedger Ledger;
         internal string CardId, Error;
+        internal bool CosmeticsChanged;
         internal CraftDirection Direction;
         internal int Count;
         internal TAG_PREMIUM Premium;
@@ -548,6 +549,8 @@ internal static class NativeCrafting
             return false;
         }
         batch = new BatchCompletion { Ledger = CraftingLedgerRegistry.Current, CardId = __0?.CardID };
+        int cardBacksBefore = NativeUIProbe.RewardProfile?.OwnedCardBacks.Count ?? 0;
+        int heroSkinsBefore = NativeUIProbe.RewardProfile?.OwnedHeroSkins.Count ?? 0;
         try
         {
             if (!TryReadBatch(__0, out batch.Direction, out batch.Count, out batch.Premium))
@@ -565,6 +568,8 @@ internal static class NativeCrafting
                 : LocalCrafting.CommitPremiumBatch(NativeUIProbe.RewardProfile, batch.CardId, (int)batch.Premium,
                     batch.Direction, batch.Count, expected);
             if (batch.Plan == null || !batch.Plan.Ok) batch.Error = batch.Plan?.Error ?? "Crafting ledger refused the transaction.";
+            else batch.CosmeticsChanged = (NativeUIProbe.RewardProfile?.OwnedCardBacks.Count ?? 0) != cardBacksBefore
+                || (NativeUIProbe.RewardProfile?.OwnedHeroSkins.Count ?? 0) != heroSkinsBefore;
         }
         catch (Exception error) { batch.Error = error.Message; log.LogError("NATIVE_CRAFT commit refused: " + error); }
         return false;
@@ -624,7 +629,7 @@ internal static class NativeCrafting
             refreshed &= SafeStep("upgrade decks", () => NativeUIProbe.RefreshUpgradedDecks(completion.CardId));
         refreshed &= RefreshPage();
         if (!committed) { SafeStep("refusal popup", () => ShowError(completion.Error)); return; }
-        if (completion.Direction == CraftDirection.Craft || completion.Direction == CraftDirection.Upgrade)
+        if (completion.CosmeticsChanged && (completion.Direction == CraftDirection.Craft || completion.Direction == CraftDirection.Upgrade))
             refreshed &= SafeStep("achievement cosmetics", NativeUIProbe.RefreshCosmetics);
         for (int i = 0; i < completion.Count; i++)
             refreshed &= SafeStep("card notification", () => {

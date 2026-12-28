@@ -570,10 +570,18 @@ internal static partial class NativeCrafting
                 "upgrade reconciles both stacks in one native change call, refused=" + refuse);
             Assert(manager.Notifications == (refuse ? 0 : count) && manager.Clean && !closing
                 && (refuse ? Popups.Count == 1 : manager.LastSalePremium == TAG_PREMIUM.GOLDEN
-                    && manager.LastSaleAction == Network.CardSaleResult.SaleResult.CARD_WAS_UPGRADED && Attempts.GetValueOrDefault("cosmetics") == 1),
-                "upgrade completion notifies each copy only on durable success, refused=" + refuse);
+                    && manager.LastSaleAction == Network.CardSaleResult.SaleResult.CARD_WAS_UPGRADED && Attempts.GetValueOrDefault("cosmetics") == 0),
+                "upgrade completion notifies each copy only on durable success and skips cosmetic refresh when unchanged, refused=" + refuse);
             Assert(Attempts.GetValueOrDefault("upgrade decks") == (refuse ? 0 : 1), "only committed upgrades refresh deck premiums");
         }
+        // An upgrade that unlocks a cosmetic achievement (e.g. The Complete Works card back) still triggers RefreshCosmetics.
+        ledger = ResetHooks(); manager = CraftingManager.Get(); ledger.Counts["TEST_CARD"] = 2;
+        NativeUIProbe.RewardProfile.GrantCardBackOnUpgrade = 189;
+        BeforeClose();
+        CommitBatch(new CraftingPendingTransaction { GoldenUpgradeFromNormalCount = 1 }, 2, 0, 0, 0);
+        AfterClose(manager);
+        Assert(ledger.Commits == 1 && Attempts.GetValueOrDefault("cosmetics") == 1,
+            "upgrade unlocking a cosmetic triggers RefreshCosmetics");
         ledger = ResetHooks(); manager = CraftingManager.Get(); ledger.Counts["TEST_CARD"] = 2;
         Failures.Add("upgrade decks");
         BeforeClose();
@@ -1155,6 +1163,9 @@ internal sealed class FakeCraftingLedger : ICraftingLedger
 internal sealed class LocalProfile
 {
     internal bool InfiniteDust;
+    internal readonly List<int> OwnedCardBacks = new();
+    internal readonly List<string> OwnedHeroSkins = new();
+    internal int? GrantCardBackOnUpgrade;
     internal IReadOnlyDictionary<string, int> Acquired => new Dictionary<string, int>();
     internal IEnumerable<LocalCardCount> OwnedCards => Premium.Select(row => new LocalCardCount { Id = row.Key.Item1, Premium = row.Key.Item2, Acquired = row.Value });
     internal readonly Dictionary<(string, int), int> Premium = new();
@@ -1195,6 +1206,8 @@ internal static partial class LocalCrafting
             return new() { Error = "refused" };
         ledger.Counts[id] -= count; profile.Premium[(id, 1)] = expectedGolden + count;
         ledger.DustBalance -= (long)unit * count; ledger.Commits++;
+        if (profile.GrantCardBackOnUpgrade is int back && !profile.OwnedCardBacks.Contains(back))
+            profile.OwnedCardBacks.Add(back);
         return new() { Ok = true, DustDelta = -(long)unit * count, Cards = new() {
             new() { CardId = id, Premium = 0, CountDelta = -count }, new() { CardId = id, Premium = 1, CountDelta = count } } };
     }

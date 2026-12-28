@@ -27,9 +27,13 @@ internal static class NativeUIProjection
 
     // Native total per card across versions. Profile checks that were Normal-only compare against this when
     // the question is "owned at all" and against OwnedCount(id, premium) when it is per version.
-    internal static Dictionary<string, int> TotalOwned(LocalProfile profile) => profile.OwnedCards
-        .GroupBy(card => card.Id, StringComparer.Ordinal)
-        .ToDictionary(group => group.Key, group => group.Sum(card => card.Count), StringComparer.Ordinal);
+    internal static Dictionary<string, int> TotalOwned(LocalProfile profile)
+    {
+        var snapshot = profile.TotalOwnedSnapshot();
+        var copy = new Dictionary<string, int>(snapshot.Count, StringComparer.Ordinal);
+        foreach (var pair in snapshot) copy[pair.Key] = pair.Value;
+        return copy;
+    }
 
     // Native collection rows: every owned (card, version) plus one Normal copy of each cosmetic hero.
     internal static IEnumerable<LocalCardCount> CollectionStacks(LocalProfile profile) => profile.OwnedCards

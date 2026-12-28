@@ -115,11 +115,21 @@ public static class ProfileCatalog
 
     public static string CatalogPath(string legacy) => Path.Combine(Root(legacy), "profiles.xml");
     public static string SwitchPath(string legacy) => Path.Combine(Root(legacy), "profile-switch.xml");
-    public static IReadOnlyList<ProfileSlot> List(string legacy)
+    internal sealed class CatalogSnapshot
+    {
+        internal IReadOnlyList<ProfileSlot> Slots;
+        internal string SelectedId;
+    }
+
+    internal static CatalogSnapshot ReadSnapshot(string legacy)
     {
         legacy = CanonicalLegacy(legacy);
-        return Load(legacy).Slots.Select(row => { var copy = Copy(row); copy.Unavailable = SlotProblem(legacy, row); return copy; }).ToArray();
+        var loaded = Load(legacy);
+        var slots = loaded.Slots.Select(row => { var copy = Copy(row); copy.Unavailable = SlotProblem(legacy, row); return copy; }).ToArray();
+        return new CatalogSnapshot { Slots = slots, SelectedId = loaded.SelectedId };
     }
+
+    public static IReadOnlyList<ProfileSlot> List(string legacy) => ReadSnapshot(legacy).Slots;
     public static string SelectedId(string legacy) => Load(legacy).SelectedId;
 
     public static string ProfilePathForId(string legacy, string id)

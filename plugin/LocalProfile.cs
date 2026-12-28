@@ -993,8 +993,21 @@ public sealed partial class LocalProfile : IDisposable
     public bool OwnsHeroSkin(string heroSkin) => data.OwnedHeroSkins.Contains(heroSkin) || data.SandboxPortraitGrants.Contains(heroSkin)
         || profileOptions.AllCosmetics && LocalShop.SupportedCheatHeroSkins.Contains(heroSkin);
     public bool HasPendingMatch => data.Pending != null;
-    public bool HasPendingRewardPresentation => data.PendingRewardPresentationId != null
-        && data.Matches.Any(match => match.Id == data.PendingRewardPresentationId);
+    internal string PendingMatchMode => data.Pending?.Mode;
+    public string PendingRewardPresentationId => data.PendingRewardPresentationId;
+    private LocalMatchRecord FindPendingRewardPresentation()
+    {
+        string id = data.PendingRewardPresentationId;
+        if (id == null) return null;
+        var matches = data.Matches;
+        if (matches.Count > 0)
+        {
+            var last = matches[matches.Count - 1];
+            if (last != null && last.Id == id) return last;
+        }
+        return matches.SingleOrDefault(match => match != null && match.Id == id);
+    }
+    public bool HasPendingRewardPresentation => FindPendingRewardPresentation() != null;
     public int CustomDeckCount => data.CustomDecks.Count;
     public long HighestNumericPurchaseRequestId => data.Purchases.Select(r =>
         long.TryParse(r.RequestId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : 0L).DefaultIfEmpty(0).Max();
@@ -1002,8 +1015,7 @@ public sealed partial class LocalProfile : IDisposable
     // Ranked milestone craft tokens (#74). The count query does not copy: native price lookups run it per card.
     internal LocalCardTokens CardTokens => Copy(data.CardTokens);
     internal int CardTokenCount(LocalTokenRarity rarity) => LocalCrafting.TokenCount(data.CardTokens, rarity);
-    public LocalMatchRecord PendingRewardPresentation => data.PendingRewardPresentationId == null ? null
-        : Copy(data.Matches.SingleOrDefault(match => match.Id == data.PendingRewardPresentationId));
+    public LocalMatchRecord PendingRewardPresentation => Copy(FindPendingRewardPresentation());
     public int Stars => Ladder.StarIndex;
     public string Rank => RankName(Stars);
     public LocalAchievementState Achievements => Copy(data.Achievements);
@@ -1613,8 +1625,14 @@ public sealed partial class LocalProfile : IDisposable
             throw new InvalidOperationException("Not enough local packs of that type for a mass opening.");
         var next = Snapshot();
         var drawState = new PackDrawState(next, packType);
+        var achievementTracker = new CollectionAchievementTracker(next);
         var results = new List<LocalPackResult>(count);
-        for (int i = 0; i < count; i++) results.Add(DrawPack(next, packType, drawState));
+        for (int i = 0; i < count; i++)
+        {
+            var drawn = DrawPack(next, packType, drawState, reconcileAchievement: false);
+            achievementTracker.OnPackDrawn(next, drawn.Cards);
+            results.Add(drawn);
+        }
         next.LastPack = Copy(results[results.Count - 1]);
         next.PackBatch = results.Select(Copy).ToList();
         next.PackRevealPending = true;
@@ -1700,7 +1718,7 @@ public sealed partial class LocalProfile : IDisposable
     }
 
     // One pack drawn into next (inventory, sequence, counters, collection, acquisition, gold, achievements).
-    private static LocalPackResult DrawPack(LocalProfileData next, string packType, PackDrawState state = null)
+    private static LocalPackResult DrawPack(LocalProfileData next, string packType, PackDrawState state = null, bool reconcileAchievement = true)
     {
         if (!FairPackRules.IsKnown(packType) || (state != null ? state.Unopened.Count <= 0 : !next.UnopenedPacks.Any(pack => pack.PackType == packType && pack.Count > 0)))
             throw new InvalidOperationException("No local packs of that type are available.");
@@ -1758,7 +1776,7 @@ public sealed partial class LocalProfile : IDisposable
         if (state != null) state.Unopened.Count--;
         else next.UnopenedPacks.Single(pack => pack.PackType == packType).Count--;
         next.GoldBalance = checked(next.GoldBalance + result.Cards.Sum(card => card.DuplicateGold));
-        ReconcileCollectionAchievement(next);
+        if (reconcileAchievement) ReconcileCollectionAchievement(next);
         return result;
     }
 
@@ -2096,7 +2114,22 @@ public sealed partial class LocalProfile : IDisposable
     public int DisenchantablePremiumCount(string id, int premium) =>
         premium >= 1 && premium <= 3 && LocalClassRewards.IsAvailable(id)
             ? LocalCrafting.SalePrintings(id, premium).Sum(printing => DisenchantablePremiumCount(data, printing, premium)) : 0;
-    public int TotalOwnedCount(string id) => OwnedCards.Where(card => card.Id == id).Sum(card => card.Count);
+    private LocalProfileData totalOwnedLedger;
+    private bool totalOwnedAllCosmetics;
+    private IReadOnlyDictionary<string, int> totalOwnedSnapshot;
+    internal IReadOnlyDictionary<string, int> TotalOwnedSnapshot()
+    {
+        var current = data;
+        bool allCosmetics = profileOptions.AllCosmetics;
+        var cached = totalOwnedSnapshot;
+        if (cached != null && ReferenceEquals(totalOwnedLedger, current) && totalOwnedAllCosmetics == allCosmetics) return cached;
+        var snapshot = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(OwnedAnyVersion(current, allCosmetics));
+        totalOwnedLedger = current;
+        totalOwnedAllCosmetics = allCosmetics;
+        totalOwnedSnapshot = snapshot;
+        return snapshot;
+    }
+    public int TotalOwnedCount(string id) => id != null && TotalOwnedSnapshot().TryGetValue(id, out int count) ? count : 0;
     public IReadOnlyList<LocalCardCount> OwnedCards {
         get {
             var premium = ProjectedPremiumCards(data, profileOptions.AllCosmetics);
@@ -2800,7 +2833,8 @@ public sealed partial class LocalProfile : IDisposable
         bool seenChanged = TrackSeen(previous, next);
         bool ladderChanged = TryCalibrateLadder(next);
         if (formatDefaulted || coreChanged || reprints.Count > 0 || rewardsChanged || masteryChanged || repaired.Count > 0 || seenChanged || ladderChanged)
-            ValidateV14(next, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
+            ValidateV14(next, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks,
+                skipPendingPackReplay: !rewardsChanged && !masteryChanged);
         string temporary = path + ".tmp";
         bool preserveTemporary = false;
         byte[] bytes;
@@ -2949,19 +2983,19 @@ public sealed partial class LocalProfile : IDisposable
     private static readonly string[] V7Heroes = { "HERO_08", "HERO_04", "HERO_09", "HERO_01",
         "HERO_06", "HERO_05", "HERO_03", "HERO_02", "HERO_07", "HERO_10" };
 
-    private static void ValidateV8(LocalProfileData profile, bool allCosmetics = false, double legendRating = 0, bool allDecks = false) {
-        ValidateProgression(profile, profile != null && (profile.Version == 9 || profile.Version == 10 || profile.Version == 11) ? profile.Version : CurrentVersion, LocalCoreProgression.Heroes);
+    private static void ValidateV8(LocalProfileData profile, bool allCosmetics = false, double legendRating = 0, bool allDecks = false, bool skipPendingPackReplay = false) {
+        ValidateProgression(profile, profile != null && (profile.Version == 9 || profile.Version == 10 || profile.Version == 11) ? profile.Version : CurrentVersion, LocalCoreProgression.Heroes, skipPendingPackReplay);
         ValidatePremium(profile);
         if (profile.Version >= 10) { ValidateV10(profile, allCosmetics, allDecks); ValidateLadder(profile, legendRating); }
         ValidateSeen(profile);
     }
 
-    private static void ValidateV14(LocalProfileData profile, bool allCosmetics = false, double legendRating = 0, bool allDecks = false)
+    private static void ValidateV14(LocalProfileData profile, bool allCosmetics = false, double legendRating = 0, bool allDecks = false, bool skipPendingPackReplay = false)
     {
         GrindTiers.Find(profile?.GrindTier);
         if (profile?.NpcDifficulty != null && !NpcDifficultyIds.IsSelectable(profile.NpcDifficulty))
             throw new InvalidOperationException("Invalid NPC difficulty.");
-        ValidateV8(profile, allCosmetics, legendRating, allDecks);
+        ValidateV8(profile, allCosmetics, legendRating, allDecks, skipPendingPackReplay);
         ValidateArena(profile);
         ValidateAchievements(profile);
         if (profile.HiddenLoaners == null || profile.HiddenLoaners.Any(key => !IsStarterLoanerShape(key))
@@ -3225,7 +3259,7 @@ public sealed partial class LocalProfile : IDisposable
         return lines;
     }
 
-    private static void ValidateProgression(LocalProfileData profile, int version, string[] heroes)
+    private static void ValidateProgression(LocalProfileData profile, int version, string[] heroes, bool skipPendingPackReplay = false)
     {
         if (profile == null || profile.ClassXp == null || profile.ClassXp.Count != heroes.Length
             || profile.ClassXp.Any(entry => entry == null || !heroes.Contains(entry.Hero) || entry.Xp < 0)
@@ -3236,7 +3270,7 @@ public sealed partial class LocalProfile : IDisposable
             || profile.CoreGrants.Select(card => card.Id).Distinct(StringComparer.Ordinal).Count() != profile.CoreGrants.Count)
             throw new InvalidOperationException("Invalid Core grant ledger.");
         // Pack ownership and receipts remain Classic-only; Core grants are monotonic.
-        ValidateCurrent(profile, version, LocalCardCatalog.Current, LocalEconomy.StarterCollection, false);
+        ValidateCurrent(profile, version, LocalCardCatalog.Current, LocalEconomy.StarterCollection, false, skipPendingPackReplay);
         ValidateDeckLibrary(profile);
         if (version == 7 && profile.CustomDecks.Any(deck => !V7Heroes.Contains(deck.Hero)))
             throw new InvalidOperationException("Invalid V7 draft hero.");
@@ -3280,7 +3314,7 @@ public sealed partial class LocalProfile : IDisposable
     }
 
     private static void ValidateCurrent(LocalProfileData profile, int version,
-        IEnumerable<SabberStoneCore.Model.Card> knownCards, IReadOnlyDictionary<string, int> starter, bool legacyCustom)
+        IEnumerable<SabberStoneCore.Model.Card> knownCards, IReadOnlyDictionary<string, int> starter, bool legacyCustom, bool skipPendingPackReplay = false)
     {
         if (profile == null || profile.Version != version || profile.Matches == null || profile.Matches.Count > MaximumRecords
             || (version < 10 && profile.UnopenedPacks.Count != 0)
@@ -3322,7 +3356,7 @@ public sealed partial class LocalProfile : IDisposable
         if (profile.PackBatch == null || (profile.PackBatch.Count != 0 && !profile.PackRevealPending))
             throw new InvalidOperationException("Invalid mass pack receipt.");
         foreach (var pack in profile.PackBatch) ValidatePack(pack, catalog, version);
-        if (profile.PackRevealPending) ValidatePendingPack(profile, collection);
+        if (profile.PackRevealPending && !skipPendingPackReplay) ValidatePendingPack(profile, collection);
         ValidateMatchList(profile, version);
         if (version >= 5 && profile.PendingRewardPresentationId != null)
         {

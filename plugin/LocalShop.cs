@@ -317,7 +317,10 @@ public sealed class LocalShop
     public int Version => catalog.Version;
     public IReadOnlyList<LocalShopProduct> Products => catalog.Products
         .Where(p => (!p.IsClassicOffer || FairPackRules.IsKnown(FairPackRules.Classic)) && (!p.IsWildOffer || FairPackRules.IsKnown(FairPackRules.Wild)))
-        .Select(LocalProfile.Clone).ToArray();
+        .Select(CopyProduct).ToArray();
+    // Non-cloning internal access for read-only consumers (e.g. NpcPetSeats); never mutated or exposed outside the plugin.
+    internal IEnumerable<LocalShopProduct> PetProducts => catalog.Products
+        .Where(p => p.Kind == "Pet" && p.Pet != null && !p.verify && KnownPet(p.Pet));
     // Shipped bonus pool at introduction. Sale curation can remove a product without invalidating old drops.
     // Keep this list to admitted shop products, excluding ladder, run, achievement and earn-only cosmetics.
     internal static IReadOnlyCollection<int> HistoricalBonusBacks { get; } = new HashSet<int> {
@@ -350,7 +353,7 @@ public sealed class LocalShop
     internal int RecipePrice(string id) => recipeProducts[id].Price;
     public IReadOnlyList<DeckRecipe> Recipes => Library.Recipes
         .Where(r => (!r.IsClassic || FairPackRules.IsKnown(FairPackRules.Classic)) && (!r.IsWild || FairPackRules.IsKnown(FairPackRules.Wild)))
-        .Select(LocalProfile.Clone).ToArray();
+        .Select(CopyRecipe).ToArray();
     private LocalShop(LocalShopCatalog catalog, Func<RecipeLibrary> loadRecipes) {
         this.catalog = catalog;
         Validate();
@@ -599,14 +602,14 @@ public sealed class LocalShop
         string family = PetFamily(cardId);
         return family != null && xp >= catalog.PetThresholds[family][Array.IndexOf(catalog.PetForms[family], cardId)];
     }
-    public LocalShopProduct Product(string id) => LocalProfile.Clone(ProductRef(id));
+    public LocalShopProduct Product(string id) => CopyProduct(ProductRef(id));
     // Read-only internal lookups for quote computation: the catalogue's own objects, never handed out or mutated.
     internal LocalShopProduct ProductRef(string id) => id != null && productsById.TryGetValue(id, out var product)
         && (!product.IsClassicOffer || FairPackRules.IsKnown(FairPackRules.Classic))
         && (!product.IsWildOffer || FairPackRules.IsKnown(FairPackRules.Wild)) ? product
         : throw new InvalidOperationException("Unknown shop product.");
     // V10 receipts are immutable; retired placeholders remain readable, never purchasable.
-    internal LocalShopProduct ReceiptProduct(string id) => LocalProfile.Clone(ReceiptProductRef(id));
+    internal LocalShopProduct ReceiptProduct(string id) => CopyProduct(ReceiptProductRef(id));
     // Read-only internal lookup for receipt validation: never handed out or mutated.
     internal LocalShopProduct ReceiptProductRef(string id)
     {
@@ -654,7 +657,43 @@ public sealed class LocalShop
                 Pet = id.Substring(4), NativeId = PetNativeId(id.Substring(4)) };
         return ProductRef(id);
     }
-    public DeckRecipe Recipe(string id) => LocalProfile.Clone(RecipeRef(id));
+    public DeckRecipe Recipe(string id) => CopyRecipe(RecipeRef(id));
+
+    internal static LocalShopProduct CopyProduct(LocalShopProduct p) => p == null ? null : new LocalShopProduct {
+        Id = p.Id, Kind = p.Kind, NativeId = p.NativeId, Price = p.Price, MinQuantity = p.MinQuantity, MaxQuantity = p.MaxQuantity,
+        PackType = p.PackType, RecipeId = p.RecipeId, Format = p.Format, CardBack = p.CardBack, Coin = p.Coin,
+        HeroSkin = p.HeroSkin, Class = p.Class, Description = p.Description, NativeStatus = p.NativeStatus,
+        Curation = p.Curation, verify = p.verify, HubTheme = p.HubTheme, Board = p.Board, Pet = p.Pet
+    };
+
+    private static List<RecipeCard> CopyRecipeCards(List<RecipeCard> cards) => cards == null ? null
+        : cards.Select(c => c == null ? null : new RecipeCard { Id = c.Id, Count = c.Count }).ToList();
+
+    private static List<RecipeSideboard> CopyRecipeSideboards(List<RecipeSideboard> boards) => boards == null ? null
+        : boards.Select(b => b == null ? null : new RecipeSideboard { Owner = b.Owner, Cards = CopyRecipeCards(b.Cards) }).ToList();
+
+    internal static DeckRecipe CopyRecipe(DeckRecipe r) => r == null ? null : new DeckRecipe {
+        Id = r.Id, Name = r.Name, Class = r.Class, Hero = r.Hero, Archetype = r.Archetype, Format = r.Format,
+        Role = r.Role, Difficulty = r.Difficulty, Preview = r.Preview, Tag = r.Tag, Style = r.Style, Research = r.Research,
+        Guide = r.Guide == null ? null : new RecipeGuide {
+            Strategy = r.Guide.Strategy, Mulligan = r.Guide.Mulligan,
+            StrategyCards = r.Guide.StrategyCards?.ToList(), KeepCards = r.Guide.KeepCards?.ToList()
+        },
+        Source = r.Source == null ? null : new RecipeSource {
+            Site = r.Source.Site, Url = r.Source.Url, Accessed = r.Source.Accessed,
+            Patch = r.Source.Patch, DeckCode = r.Source.DeckCode, Changes = r.Source.Changes
+        },
+        Cards = CopyRecipeCards(r.Cards),
+        Sideboards = CopyRecipeSideboards(r.Sideboards),
+        Pending = r.Pending == null ? null : new RecipePending {
+            Needs = r.Pending.Needs?.ToList(), Branch = r.Pending.Branch, Waiting = r.Pending.Waiting,
+            Fallback = r.Pending.Fallback == null ? null : new RecipeFallback {
+                Changes = r.Pending.Fallback.Changes,
+                Cards = CopyRecipeCards(r.Pending.Fallback.Cards),
+                Sideboards = CopyRecipeSideboards(r.Pending.Fallback.Sideboards)
+            }
+        }
+    };
     internal DeckRecipe RecipeRef(string id) => Library.FindRecipe(id) ?? throw new InvalidOperationException("Unknown shop recipe.");
     internal const string GrantOnlyDeckMessage = "This deck needs event cards you don't own. They come from the welcome gift and can't be bought.";
     private static readonly HashSet<string> grantOnlyIds = new HashSet<string>(LocalWelcomeGift.HistoricalCardIds, StringComparer.Ordinal);
@@ -767,7 +806,7 @@ public sealed class LocalShop
 
 public sealed partial class LocalProfile
 {
-    public IReadOnlyList<LocalPurchaseReceipt> Purchases => data.Purchases.Select(Clone).ToArray();
+    public IReadOnlyList<LocalPurchaseReceipt> Purchases => data.Purchases.Select(Copy).ToArray();
     public long PurchaseSequence => data.PurchaseSequence;
     public IReadOnlyList<string> OwnedRecipes => data.OwnedRecipes.ToArray();
     public IReadOnlyList<int> OwnedCardBacks => data.OwnedCardBacks.Concat(profileOptions.AllCosmetics
