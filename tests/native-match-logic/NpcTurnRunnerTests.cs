@@ -2142,12 +2142,15 @@ internal static class NpcTurnRunnerTests
                 }
                 cancelGame.Player1.BaseMana = 10; cancelGame.Player1.UsedMana = 0;
                 var cancelPilot = new GoldenPilot(profile);
+                ParallelLethalSearch cancelParallel = null;
                 var cancelRunner = new NpcTurnRunner(profile, "deck-cancel", () => System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
                     () => acted == 0,
                     () => new GoldenContext(cancelGame.Turn, 2, 9092, profile),
                     ctx => {
                         var view = cancelPilot.Options.FairViewFactory(cancelGame, cancelGame.CurrentPlayer.PlayerId, ctx.ArtificialSeed, DeckStyle.Tempo);
                         var inner = cancelPilot.Begin(view, ctx);
+                        cancelParallel = (ParallelLethalSearch)typeof(GoldenDecisionJob)
+                            .GetField("parallel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(inner);
                         var wrapped = BackgroundDecisionJob.WrapIfEligible(inner, synchronousNpc: false, backgroundNpc: true, r => view.FaultReporter = r, null);
                         lastBg = wrapped as BackgroundDecisionJob;
                         return wrapped;
@@ -2156,20 +2159,21 @@ internal static class NpcTurnRunnerTests
                     d => acted++, () => true, line => { });
                 cancelRunner.Start();
                 var cancelWait = System.Diagnostics.Stopwatch.StartNew();
-                while ((lastBg == null || (!lastBg.InnerBackgroundActive && lastBg.InnerBackgroundNodes == 0)) && cancelWait.ElapsedMilliseconds < 5000)
+                while ((lastBg == null || cancelParallel == null || cancelParallel.Nodes == 0) && cancelWait.ElapsedMilliseconds < 5000)
                 {
                     cancelRunner.Tick();
                     System.Threading.Thread.Sleep(1);
                 }
-                Check(lastBg != null && (lastBg.InnerBackgroundActive || lastBg.InnerBackgroundNodes > 0),
-                    "Cancel regression test must confirm parallel partition entry before cancelling");
+                Check(lastBg != null && cancelParallel != null && cancelParallel.Nodes > 0,
+                    "Cancel regression test must confirm real parallel partition execution (parallel.Nodes > 0) before cancelling");
                 cancelRunner.Cancel();
                 int nodesAfterCancel = lastBg.WorkerNodes;
-                int innerNodesAfterCancel = lastBg.InnerBackgroundNodes;
-                Check(!lastBg.OffloadRunning && !lastBg.InnerBackgroundActive && !lastBg.LethalActive,
+                int parallelNodesAfterCancel = cancelParallel.Nodes;
+                Check(!lastBg.OffloadRunning && !lastBg.InnerBackgroundActive && !lastBg.LethalActive
+                    && !cancelParallel.PartitionsActive && cancelParallel.IsDone,
                     "Cancel must stop offloaded Steam Deck worker and parallel lethal partitions cleanly");
                 System.Threading.Thread.Sleep(30);
-                Check(lastBg.WorkerNodes == nodesAfterCancel && lastBg.InnerBackgroundNodes == innerNodesAfterCancel,
+                Check(lastBg.WorkerNodes == nodesAfterCancel && cancelParallel.Nodes == parallelNodesAfterCancel,
                     "Cancelled Steam Deck worker and parallel partitions must not advance nodes after Cancel");
             }
             finally { GoldenPilot.ParallelLethalEnabled = prevParallel; }
@@ -2535,7 +2539,71 @@ internal static class NpcTurnRunnerTests
             Check(runner.LatePoolSpentMilliseconds > 0 && runner.LateExtendedDecisions == 1,
                 "Cancel during deferred plan-cap handoff failed to debit late-lethal pool: spent=" + runner.LatePoolSpentMilliseconds + " count=" + runner.LateExtendedDecisions);
         }
-        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, and cancel late-pool");
+
+        // 11. Deferred plan-cap handoff exhausting entire late-lethal pool (and hard-deadline exhaustion) still debits pool on cutoff.
+        {
+            foreach (bool hardExhausted in new[] { false, true })
+            {
+                var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1); // 1000 ms wall
+                var clock = new FakeClock();
+                int acted = 0;
+                double turnEndAt = 100000;
+                var stub = new CancelDeferredCapPoolStub(end);
+                var runner = new NpcTurnRunner(profile, "bg-cap-exhaust-" + hardExhausted, () => clock.Now, () => acted < 1,
+                    () => new GoldenContext(2, 1, 71, profile),
+                    c => stub,
+                    reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null),
+                    d => acted++, () => true,
+                    turnDeadlineLeft: () => turnEndAt - clock.Now);
+                runner.Start();
+                for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+                double pastWall = Math.Max(clock.Now, 1500);
+                clock.Set(pastWall);
+                runner.Tick(); // authorizes pool in OffloadSearchWindow while paused in NeedsPlanCap
+                if (hardExhausted) turnEndAt = pastWall + NpcTurnRunner.DeadlineReserveMilliseconds - 1;
+                clock.Set(pastWall + 5000); // consumes entire pool before next tick
+                while (runner.Active) { clock.Advance(16); runner.Tick(); }
+                Check(acted == 1 && runner.LatePoolSpentMilliseconds > 0 && runner.LateExtendedDecisions == 1,
+                    "pool exhaustion on cutoff refunded late-lethal pool (hardExhausted=" + hardExhausted + "): spent=" + runner.LatePoolSpentMilliseconds + " count=" + runner.LateExtendedDecisions);
+            }
+        }
+
+        // 12. StopOffload on a faulted job with a throwing inner getter never escapes cleanup before fallback selection.
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 45, 2);
+            var clock = new FakeClock();
+            int acted = 0;
+            GoldenDecision chosen = null;
+            var runner = new NpcTurnRunner(profile, "bg-fault-getter", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c => new BackgroundDecisionJob(new ThrowingGetterAfterFaultJob(), null, null),
+                reason => new GoldenDecision(end, 0, 0, 0, "Fallback", reason, null),
+                d => { chosen = d; acted++; }, () => true);
+            runner.Start();
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            var spin = System.Diagnostics.Stopwatch.StartNew();
+            while (runner.Active && spin.ElapsedMilliseconds < 5000) { clock.Advance(16); runner.Tick(); System.Threading.Thread.Sleep(1); }
+            Check(acted == 1 && chosen != null && chosen.DriverKind == "Fallback",
+                "StopOffload repeating throwing getter escaped NpcTurnRunner fallback handling");
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, and fault-getter cleanup");
+    }
+
+    private sealed class ThrowingGetterAfterFaultJob : IGoldenDecisionJob, INpcBackgroundSearch
+    {
+        private bool faulted;
+        public bool IsDone => false;
+        public GoldenDecision Result => null;
+        public string LethalResult => faulted ? throw new InvalidOperationException("getter-boom") : "none";
+        public bool PlanReused => false;
+        public int BackgroundNodes => 0;
+        public bool Waiting => false;
+        public bool BackgroundClock => true;
+        public bool BackgroundRunning => false;
+        public void LimitBackground(double milliseconds) { }
+        public void PollBackground() { }
+        public void StopBackground() { }
+        public void StepNode() { faulted = true; throw new InvalidOperationException("step-boom"); }
     }
 
     private sealed class InactiveLethalGapStub : IGoldenDecisionJob, INpcOffloadSearch, INpcLethalBound

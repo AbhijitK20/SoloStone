@@ -509,8 +509,25 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     public void StopOffload()
     {
         JoinWorker();
-        (inner as INpcBackgroundSearch)?.StopBackground();
+        bool faulted = Volatile.Read(ref workerState) == StateFaulted || Volatile.Read(ref workerError) != null;
+        try { (inner as INpcBackgroundSearch)?.StopBackground(); }
+        catch (Exception error) when (!(error is OutOfMemoryException))
+        {
+            if (!faulted) Volatile.Write(ref workerError, error);
+            faulted = true;
+        }
         DrainFaults();
+        if (faulted)
+        {
+            // Preserve existing snapshots on fault so a throwing inner getter cannot escape cleanup before fallback selection.
+            if (inner is INpcBackgroundSearch bg)
+            {
+                try { Volatile.Write(ref publishedBackgroundNodes, bg.BackgroundNodes); }
+                catch (Exception error) when (!(error is OutOfMemoryException)) { }
+            }
+            Volatile.Write(ref publishedLethalActive, false);
+            return;
+        }
         PublishSnapshots();
     }
 

@@ -79,8 +79,11 @@ internal sealed class ParallelLethalSearch
             }
             finally
             {
-                if (Interlocked.Decrement(ref activePartitions) == 0)
-                    Interlocked.Exchange(ref lastPartitionFinishedTicks, Stopwatch.GetTimestamp());
+                long finishedAt = Stopwatch.GetTimestamp();
+                long prev;
+                do { prev = Interlocked.Read(ref lastPartitionFinishedTicks); if (finishedAt <= prev) break; }
+                while (Interlocked.CompareExchange(ref lastPartitionFinishedTicks, finishedAt, prev) != prev);
+                Interlocked.Decrement(ref activePartitions);
             }
         });
     }
@@ -136,6 +139,7 @@ internal sealed class ParallelLethalSearch
             if (IsDone) return;
             if (ResumeUnfinishedLocked()) return;
             if (!running.All(task => task.IsCompleted)) return;
+            if (ResumeUnfinishedLocked()) return;
             tasks = (Task[])running.Clone();
             Task.WaitAll(tasks); Collect();
             var found = workers.FirstOrDefault(worker => worker.Result.Outcome == LethalOutcome.Found);

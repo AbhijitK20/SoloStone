@@ -161,7 +161,7 @@ public sealed class NpcTurnRunner
     private int fallbackNodes, decisionFallbackStart;
     // Late-lethal pool: spent this turn, left at this decision's start, nominal (reserve inside) at the last extended check.
     private double latePoolSpent, decisionPoolStart, decisionPoolNominal, decisionPoolUsed;
-    private bool decisionPlausible, decisionExtended, decisionClockCut;
+    private bool decisionPlausible, decisionExtended, decisionPoolAuthorized, decisionClockCut;
     // Lethal workers search between frames: wall since the previous slice of this decision while they were still running
     // (-1: they were not), charged with the next slice. offloadBilledUntil is the single monotonic cursor for off-thread jobs.
     private double workersSince = -1, offloadBilledUntil = -1, sliceGap;
@@ -258,7 +258,7 @@ public sealed class NpcTurnRunner
         SearchMilliseconds = FreezeSearchMilliseconds = CoveredSearchMilliseconds = ArtificialDelayMilliseconds = MaxSliceMilliseconds = 0;
         ClockCut = IdleTimedOut = false; job = null; decision = null;
         ClockCuts = Decisions = CappedDecisions = TurnSearchNodes = ownerNodes = SearchFrames = LateExtendedDecisions = 0; ThinkWallMilliseconds = 0;
-        latePoolSpent = 0; workersSince = offloadBilledUntil = -1;
+        latePoolSpent = 0; workersSince = offloadBilledUntil = -1; decisionPoolAuthorized = false;
         IdleWaits = IdleTimeouts = 0; IdleWaitedMilliseconds = 0;
         turnStarted = sliceStart = clock(); pausedMilliseconds = 0; pausedAt = -1;
         fastFinishing = false; clockLimitedTurn = null;
@@ -288,7 +288,7 @@ public sealed class NpcTurnRunner
                 double extra = activeEnd >= 0 ? Math.Max(0, Math.Min(clock(), activeEnd) - offloadBilledUntil) : 0;
                 SearchMilliseconds += extra; decisionSearch += extra;
             }
-            if (decision == null && !decisionExtended && cancelPool > 0 && decisionSearch > NominalWindow(true))
+            if (decision == null && !decisionExtended && (cancelPool > 0 || decisionPoolAuthorized) && decisionSearch > NominalWindow(true))
             {
                 decisionExtended = true;
                 decisionPoolNominal = NominalWindow(true);
@@ -302,6 +302,7 @@ public sealed class NpcTurnRunner
         // An extension interrupted by a human choice was still spent: Resume() starts a fresh decision on the same pool.
         if (decision == null) ChargeLatePool();
         decisionExtended = false;
+        decisionPoolAuthorized = false;
         job = null; decision = null; State = NpcTurnState.Cancelled;
     }
     public void RunSynchronously() { while (Active) Tick(true); }
@@ -422,7 +423,7 @@ public sealed class NpcTurnRunner
                 decisionLimit = Math.Max(LateDecisionMilliseconds, TurnSearchBudgetMilliseconds - SearchMilliseconds);
                 decisionCap = -1; validationReserveNodes = 0; Decisions++; thinkStarted = start;
                 decisionHeapStart = decisionHeapPeak = GC.GetTotalMemory(false); decisionDeepest = 0;
-                workersSince = offloadBilledUntil = -1; decisionPoolUsed = 0; decisionExtended = decisionPlausible = decisionClockCut = false;
+                workersSince = offloadBilledUntil = -1; decisionPoolUsed = 0; decisionExtended = decisionPoolAuthorized = decisionPlausible = decisionClockCut = false;
                 decisionPoolStart = UsesLatePool && WallGuarded ? Math.Max(0, LateLethalPoolMilliseconds - latePoolSpent) : 0;
                 // Wall guard (elite+ only): search must also end before the guard, in search time at the measured share.
                 if (WallGuarded) decisionLimit = Math.Max(LateDecisionMilliseconds, Math.Min(decisionLimit, WallSearchLeft(start, 0)));
@@ -742,6 +743,7 @@ public sealed class NpcTurnRunner
             double nominalRemaining = Math.Max(0, nominal - spent);
             double pool = LatePoolLeft();
             if (pool <= 0) return nominalRemaining;
+            decisionPoolAuthorized = true;
             double window = Math.Max(0, nominal + pool - spent);
             double deadline = turnDeadlineLeft?.Invoke() ?? double.PositiveInfinity;
             if (!double.IsNaN(deadline) && !double.IsInfinity(deadline))
@@ -883,7 +885,11 @@ public sealed class NpcTurnRunner
     private double BackgroundWindow()
     {
         if (GoldenAblation.LateLethal != GoldenAblation.LateLethalTiming.DecisionFloor)
-            return SearchWindow(true) + (WallGuarded ? LatePoolLeft() : 0);
+        {
+            double pool = WallGuarded ? LatePoolLeft() : 0;
+            if (pool > 0) decisionPoolAuthorized = true;
+            return SearchWindow(true) + pool;
+        }
         double deadline = turnDeadlineLeft?.Invoke() ?? double.PositiveInfinity;
         bool tight = !double.IsNaN(deadline) && !double.IsInfinity(deadline) && deadline <= DeadlineReserveMilliseconds + LateLethalMilliseconds;
         double window = WallGuarded ? Math.Max(decisionLimit, tight ? LateDecisionMilliseconds : LateLethalMilliseconds) : decisionLimit;
@@ -909,7 +915,24 @@ public sealed class NpcTurnRunner
         if (decisionExtended && job != null && !job.IsDone && job.LethalResult == "found") return false;
         // A running lethal search cannot create its own extension; only the turn's late-lethal pool can.
         double pool = LatePoolLeft();
-        if (pool <= 0 || spent >= nominal + pool) return true;
+        if (pool <= 0)
+        {
+            if (!decisionExtended && decisionPoolAuthorized && spent > NominalWindow(true))
+            {
+                decisionExtended = true;
+                decisionPoolNominal = NominalWindow(true);
+            }
+            return true;
+        }
+        if (spent >= nominal + pool)
+        {
+            if (!decisionExtended && spent > NominalWindow(true))
+            {
+                decisionExtended = true;
+                decisionPoolNominal = NominalWindow(true);
+            }
+            return true;
+        }
         decisionExtended = true; decisionPoolNominal = NominalWindow(true);
         return false;
     }
