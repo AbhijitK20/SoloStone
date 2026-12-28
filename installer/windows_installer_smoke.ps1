@@ -723,7 +723,7 @@ internal static class Program
     $stableAfterPt2 = Read-Json $stableBaselinePath
     Assert-True ($stableAfterPt2.version -eq '0.8.1') "Expected stable baseline still 0.8.1, got $($stableAfterPt2.version)"
     Save-LauncherShot '03-updated-to-playtest2.png'
-    Save-LauncherShot '04-return-blocked-v34-backup-offered.png' 'Return to 0.8.1' 'Restore backup'
+    Save-LauncherShot '04-return-blocked-v34-backup-offered.png' 'Return to 0.8.1' 'Restore old saves & return to 0.8.1'
 
     Write-Host '=== [7/8] Live-testing return-to-stable (0.9.0-playtest.2 -> 0.8.1) with save-schema protection ==='
     $statusRes = Invoke-ProcessWait $launcherExe "status --json --root `"$root`""

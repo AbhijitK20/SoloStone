@@ -771,9 +771,11 @@ static partial class Program
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline); runner.RollBack();
         Check(m.CanRestoreBackup && m.BackupId != null && m.Notice.Contains("replaces your current progress"), "a save problem offers the backup and states the loss");
         runner.BackupSaves();
-        Check(m.CanRestoreBackup && m.Notice.Contains("backed up") && m.RollbackRestoreConfirmation.Contains(m.BackupId)
-            && m.RollbackRestoreConfirmation.Contains("2026-11-06 01:02:03.000 UTC")
-            && !m.RollbackRestoreConfirmation.Contains(ops.BackupedUp.BackupId), "rollback confirmation names its own backup after a manual backup");
+        Check(m.CanRestoreBackup && m.Notice.Contains("backed up") && !m.RollbackRestoreConfirmation.Contains(m.BackupId)
+            && m.RollbackRestoreConfirmation.Contains("2026-11-06 01:02 UTC")
+            && m.RollbackRestoreConfirmation.Contains("After restoring")
+            && !m.RollbackRestoreConfirmation.Contains(ops.BackupedUp.BackupId), "rollback confirmation uses a human date and explains continuation without raw backup ID");
+        Check(m.RestoreBackupButtonText == "Restore old saves & roll back to 0.0.9", "rollback restore button names target version");
         m.Info("Restore cancelled.");
         Check(m.RollbackRestoreConfirmation.Contains(ops.RolledBack.Message), "a cancelled picker keeps the rollback warning");
         runner.RestoreBackup(m.BackupId, rollback: true);
@@ -865,16 +867,55 @@ static partial class Program
         runner.InstallFromFile(@"C:\dl\playtest.ssupdate", CancellationToken.None);
         m.CloseUpgrade();
         Check(!m.CanOffer && m.PendingLocalFile == null && m.Update == UpdateUi.Declined, "CloseUpgrade after local NeedsClientUpgrade dismisses offer");
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.8.1";
+        m = Started(ops);
+        Check(!m.IsPlaytest && m.VersionLine == "SoloStone: 0.8.1", "stable build has no playtest badge");
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.8.1"; ops.Report.ClientBackupRestorable = true;
+        m = Started(ops);
+        Check(m.RollbackButtonText == Texts.RollBackClientCopy, "client-only rollback button names Hearthstone copy");
+        // Local update applying status says file check, not download.
+        m.UpdateApplyingLocal();
+        Check(m.Update == UpdateUi.Applying && m.UpdateText == "Checking your update file…", "local update applying message says checking your update file");
+        Check(Source("Gui/LauncherModel.cs").Contains("post(model.UpdateApplyingLocal);"), "ApplyLocal reports local applying message");
         // Return to stable button state & flow.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.1"; ops.Report.PreviousVersion = "0.8.1"; ops.Report.StableReturnVersion = "0.8.1";
         m = Started(ops);
+        Check(m.IsPlaytest && m.VersionLine == "SoloStone: 0.9.0-playtest.1 (Early playtest)", "prerelease build shows Early playtest badge");
         Check(!m.ShowSeparateReturnToStable && m.RollbackTargetsStable && m.RollbackButtonText == "Return to 0.8.1", "on playtest.1 rollback button targets ReturnToStable");
         ops.Report.ReleaseVersion = "0.9.0-playtest.3"; ops.Report.PreviousVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
-        Check(m.ShowSeparateReturnToStable && !m.RollbackTargetsStable && m.CanReturnToStable && m.RollbackButtonText == Texts.RollBack, "on playtest.3 separate Return to 0.8.1 button appears");
+        Check(m.ShowSeparateReturnToStable && !m.RollbackTargetsStable && m.CanReturnToStable && m.RollbackButtonText == "Roll back to 0.9.0-playtest.2", "on playtest.3 separate Return to 0.8.1 button appears and rollback names target version");
         ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
         runner.ReturnToStable();
-        Check(m.OffersBackup && m.PendingReturnToStable && m.BackupId == "b-v29", "ReturnToStable schema bump offers pre-playtest backup");
+        Check(m.OffersBackup && m.PendingReturnToStable && m.BackupId == "b-v29"
+            && m.RestoreBackupButtonText == "Restore old saves & return to 0.8.1"
+            && m.RollbackRestoreConfirmation.Contains("After restoring, SoloStone will return to 0.8.1 and restart."), "ReturnToStable schema bump offers pre-playtest backup with 1-click return text");
+        // 1-click restore-and-continue: stable return succeeds and restarts.
+        ops.Calls.Clear();
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.Done, Version = "0.8.1", IsStableReturn = true, Message = "Returning to SoloStone 0.8.1." };
+        runner.RestoreBackupAndContinue("b-v29", returnStable: true);
+        int restoreIdx = ops.Calls.IndexOf("RestoreStableBackup:b-v29");
+        int returnIdx = ops.Calls.IndexOf("ReturnToStable");
+        Check(restoreIdx >= 0 && returnIdx > restoreIdx && ops.Calls.Last() == "Restart:leases=0" && m.Phase == LauncherPhase.Restarting && !m.OffersBackup, "RestoreBackupAndContinue(returnStable: true) restores, returns to stable, and restarts");
+        // 1-click restore-and-continue: rollback succeeds and restarts.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.PreviousVersion = "0.9.0-playtest.1";
+        ops.RolledBack = new RollbackResult { Outcome = RollbackOutcome.Done, Version = "0.9.0-playtest.1", Message = "Rolled back." };
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.RestoreBackupAndContinue("b-rb", returnStable: false);
+        int rbRestoreIdx = ops.Calls.IndexOf("RestoreRollbackBackup:b-rb");
+        int rbIdx = ops.Calls.IndexOf("Rollback");
+        Check(rbRestoreIdx >= 0 && rbIdx > rbRestoreIdx && ops.Calls.Last() == "Restart:leases=0" && m.Phase == LauncherPhase.Restarting, "RestoreBackupAndContinue(returnStable: false) restores, rolls back, and restarts");
+        // 1-click restore-and-continue: stops when restore fails.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        ops.RestoreFails = new IOException("backup damaged");
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.RestoreBackupAndContinue("b-bad", returnStable: true);
+        Check(!ops.Calls.Contains("ReturnToStable") && !ops.Calls.Any(c => c.StartsWith("Restart")) && m.NoticeIsProblem && m.Phase == LauncherPhase.Ready, "RestoreBackupAndContinue stops without switching versions when restore fails");
+        // Direct RestoreBackup(returnStable: true) still works cleanly.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.3"; ops.Report.PreviousVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
+        runner.ReturnToStable();
         runner.RestoreBackup(m.BackupId, rollback: false, returnStable: true);
         Check(ops.Calls.Contains("RestoreStableBackup:b-v29"), "PendingReturnToStable restore uses RestoreStableBackup");
         // Options.Parse checks for new commands.
