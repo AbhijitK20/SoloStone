@@ -255,6 +255,8 @@ public sealed class LocalClassXp
 
 public sealed class LocalProfileData
 {
+    [System.Xml.Serialization.XmlIgnore]
+    internal LocalProfileData SourceLedger;
     public ArenaRun ArenaRun;
     public bool ShouldSerializeArenaRun() => ArenaRun != null;
     public ArenaRun ClassicArenaRun;
@@ -927,9 +929,26 @@ public sealed partial class LocalProfile : IDisposable
     private readonly bool backups;
     private readonly ProfileOptions profileOptions;
     private LocalProfileData data;
+    private byte[] lastCommittedBytes;
+    private static readonly object OpenProfilesGate = new object();
+    private static readonly HashSet<LocalProfile> OpenProfiles = new HashSet<LocalProfile>();
+    private readonly object commitGate = new object();
+    private bool commitInFlight, commitDiverged, disposing;
+    private int disposeStarted;
+    private System.Threading.Tasks.Task<CommitWriteResult> activeCommitTask;
+    private System.Threading.Tasks.TaskCompletionSource<bool> activeFinalization;
+    private Action<CommitWriteResult> activeCommitApply;
+    private Action activeCommitAbort;
+    internal bool HasCommitInFlight { get { lock (commitGate) return commitInFlight; } }
+    internal bool HasCommitDiverged { get { lock (commitGate) return commitDiverged; } }
+    internal bool HasPendingFinalization { get { lock (commitGate) return activeFinalization != null || System.Threading.Volatile.Read(ref pendingFinalizations) > 0; } }
     // True only when this instance started from a missing profile.xml (NewProfile in memory, nothing written yet).
     private readonly bool bornMissing;
     internal static Action<string> CommitFaultHook = null;
+    internal static Action BeforePurchaseBackupHook = null;
+    internal static Action<string> BeforeCommitBackupHook = null;
+    internal static Action BeforeStartPurchaseWorkerHook = null;
+    internal static Action BeforeCommitReserveHook = null;
 
     public LocalMatchRecord Pending => Copy(data.Pending);
     public IReadOnlyList<LocalMatchRecord> History => data.Matches.Select(Copy).ToArray();
@@ -1030,6 +1049,7 @@ public sealed partial class LocalProfile : IDisposable
         this.backups = backups && !snapshot;
         Directory.CreateDirectory(Path.GetDirectoryName(this.path));
         lease = new FileStream(this.path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        lock (OpenProfilesGate) OpenProfiles.Add(this);
         try
         {
             if (!File.Exists(this.path))
@@ -1081,7 +1101,14 @@ public sealed partial class LocalProfile : IDisposable
                     Commit(loaded);
                     LogDeckRepairs(classicMigration);
                 }
-                if (this.backups) LocalProfileBackups.Automatic(this.path, "startup", loaded.Version);
+                if (lastCommittedBytes == null) lastCommittedBytes = File.ReadAllBytes(this.path);
+                if (this.backups)
+                {
+                    if (LocalProfileBackups.BackgroundAutomatic)
+                        LocalProfileBackups.AutomaticInBackground(this.path, lastCommittedBytes, "startup", loaded.Version);
+                    else
+                        LocalProfileBackups.Automatic(this.path, lastCommittedBytes, "startup", loaded.Version);
+                }
                 var successor = GrindTiers.Successor(loaded.GrindTier);
                 bool paceChanged = successor.Id != loaded.GrindTier;
                 if (paceChanged && !snapshot) loaded.GrindTier = successor.Id;
@@ -1357,8 +1384,7 @@ public sealed partial class LocalProfile : IDisposable
         next.Pending = null;
         next.Matches.Add(match);
         next.PendingRewardPresentationId = match.Id;
-        Commit(next);
-        Backup("match");
+        Commit(next, "match");
         return Copy(match);
     }
 
@@ -1496,8 +1522,7 @@ public sealed partial class LocalProfile : IDisposable
         ApplyMatchReceipt(next, next.Pending, next.Pending.NpcRating, LocalEconomy.MatchDust);
         next.Matches.Add(next.Pending);
         next.Pending = null;
-        Commit(next);
-        Backup("abandon");
+        Commit(next, "abandon");
     }
 
     // V2 rewards (and every abandoned match) pay LocalEconomy.MatchDust = 0; a V3 win may roll dust. The dust lands in the
@@ -1587,13 +1612,13 @@ public sealed partial class LocalProfile : IDisposable
             || (data.UnopenedPacks.SingleOrDefault(pack => pack.PackType == packType)?.Count ?? 0) < count)
             throw new InvalidOperationException("Not enough local packs of that type for a mass opening.");
         var next = Snapshot();
-        var results = new List<LocalPackResult>();
-        for (int i = 0; i < count; i++) results.Add(DrawPack(next, packType));
+        var drawState = new PackDrawState(next, packType);
+        var results = new List<LocalPackResult>(count);
+        for (int i = 0; i < count; i++) results.Add(DrawPack(next, packType, drawState));
         next.LastPack = Copy(results[results.Count - 1]);
         next.PackBatch = results.Select(Copy).ToList();
         next.PackRevealPending = true;
-        Commit(next);
-        Backup("pack");
+        Commit(next, "pack");
         return results.Select(Copy).ToArray();
     }
     // Retail picks packs up in chunks of 5, up to 40 per opening (NativeUIProbe publishes the same values to the client).
@@ -1620,21 +1645,71 @@ public sealed partial class LocalProfile : IDisposable
         var result = DrawPack(next, packType);
         next.LastPack = Copy(result);
         next.PackRevealPending = pendingReveal;
-        Commit(next);
-        Backup("pack");
+        Commit(next, "pack");
         return Copy(result);
     }
 
-    // One pack drawn into next (inventory, sequence, counters, collection, acquisition, gold, achievements).
-    private static LocalPackResult DrawPack(LocalProfileData next, string packType)
+    private sealed class PackDrawState
     {
-        if (!FairPackRules.IsKnown(packType) || !next.UnopenedPacks.Any(pack => pack.PackType == packType && pack.Count > 0))
+        internal readonly Dictionary<string, LocalCardCount> NormalCards = new Dictionary<string, LocalCardCount>(StringComparer.Ordinal);
+        internal readonly Dictionary<string, LocalCardCount> PremiumCards = new Dictionary<string, LocalCardCount>(StringComparer.Ordinal);
+        internal readonly Dictionary<string, int> Prior = new Dictionary<string, int>(StringComparer.Ordinal);
+        internal readonly Dictionary<string, int> AcquiredById = new Dictionary<string, int>(StringComparer.Ordinal);
+        internal readonly LocalPackProgress Progress;
+        internal readonly LocalPackCount Unopened;
+        internal PackDrawState(LocalProfileData next, string packType)
+        {
+            foreach (var card in next.Collection)
+            {
+                NormalCards[card.Id] = card;
+                Prior[LocalPackCard.ReceiptKey(card.Id, card.Premium)] = card.Acquired;
+                AcquiredById[card.Id] = checked((AcquiredById.TryGetValue(card.Id, out int sum) ? sum : 0) + card.Acquired);
+            }
+            foreach (var card in next.PremiumCollection)
+            {
+                string key = LocalPackCard.ReceiptKey(card.Id, card.Premium);
+                PremiumCards[key] = card;
+                Prior[key] = card.Acquired;
+                AcquiredById[card.Id] = checked((AcquiredById.TryGetValue(card.Id, out int sum) ? sum : 0) + card.Acquired);
+            }
+            Progress = next.PackCounters.SingleOrDefault(entry => entry.PackType == packType);
+            if (Progress == null)
+            {
+                if (packType != FairPackRules.Classic && !FairPackRules.IsWildPackType(packType))
+                    throw new InvalidOperationException("Missing pack counters.");
+                Progress = new LocalPackProgress { PackType = packType };
+                next.PackCounters.Add(Progress);
+            }
+            Unopened = next.UnopenedPacks.Single(pack => pack.PackType == packType);
+        }
+        internal LocalCardCount GetCard(LocalProfileData next, string id, int premium)
+        {
+            if (premium == 0)
+            {
+                if (NormalCards.TryGetValue(id, out var found)) return found;
+                var created = new LocalCardCount { Id = id, Premium = 0 };
+                NormalCards[id] = created; next.Collection.Add(created);
+                return created;
+            }
+            string key = LocalPackCard.ReceiptKey(id, premium);
+            if (PremiumCards.TryGetValue(key, out var foundPremium)) return foundPremium;
+            var createdPremium = new LocalCardCount { Id = id, Premium = premium };
+            PremiumCards[key] = createdPremium; next.PremiumCollection.Add(createdPremium);
+            return createdPremium;
+        }
+    }
+
+    // One pack drawn into next (inventory, sequence, counters, collection, acquisition, gold, achievements).
+    private static LocalPackResult DrawPack(LocalProfileData next, string packType, PackDrawState state = null)
+    {
+        if (!FairPackRules.IsKnown(packType) || (state != null ? state.Unopened.Count <= 0 : !next.UnopenedPacks.Any(pack => pack.PackType == packType && pack.Count > 0)))
             throw new InvalidOperationException("No local packs of that type are available.");
         // Acquisition as it stood before this pack (a single open reads the committed save here).
-        var prior = next.Collection.Concat(next.PremiumCollection).ToDictionary(card => LocalPackCard.ReceiptKey(card.Id, card.Premium), card => card.Acquired, StringComparer.Ordinal);
+        var prior = state != null ? state.Prior
+            : next.Collection.Concat(next.PremiumCollection).ToDictionary(card => LocalPackCard.ReceiptKey(card.Id, card.Premium), card => card.Acquired, StringComparer.Ordinal);
         int AcquiredBefore(string id) => prior.TryGetValue(id, out int acquired) ? acquired : 0;
         LocalPackResult result;
-        var progress = next.PackCounters.SingleOrDefault(entry => entry.PackType == packType);
+        var progress = state != null ? state.Progress : next.PackCounters.SingleOrDefault(entry => entry.PackType == packType);
         if (progress == null) {
             if (packType != FairPackRules.Classic && !FairPackRules.IsWildPackType(packType)) throw new InvalidOperationException("Missing pack counters.");
             progress = new LocalPackProgress { PackType = packType };
@@ -1645,19 +1720,20 @@ public sealed partial class LocalProfile : IDisposable
             var collection = CollectionMap(next.Collection);
             result = LocalEconomy.GeneratePack(collection, next.PackSeed, next.PackSequence);
             foreach (var entry in collection) {
-                var card = GetCollectionCard(next, entry.Key);
+                var card = state != null ? state.GetCard(next, entry.Key, 0) : GetCollectionCard(next, entry.Key);
                 card.Count = entry.Value;
             }
         } else {
-            var acquired = next.Collection.Concat(next.PremiumCollection).GroupBy(card => card.Id)
-                .ToDictionary(group => group.Key, group => group.Sum(card => card.Acquired), StringComparer.Ordinal);
+            var acquired = state != null ? state.AcquiredById
+                : next.Collection.Concat(next.PremiumCollection).GroupBy(card => card.Id)
+                    .ToDictionary(group => group.Key, group => group.Sum(card => card.Acquired), StringComparer.Ordinal);
             int poolVersion = FairPackRules.IsWildPackType(packType) ? FairPackRules.CurrentWildPoolVersion : 0;
             var draw = FairPackRules.Generate(packType, FairPackRules.RuleVersion, (ulong)next.PackSeed, next.PackSequence,
                 before.Copy(), id => acquired.TryGetValue(id, out int count) ? count : 0, poolVersion);
             result = new LocalPackResult { PackRuleVersion = FairPackRules.RuleVersion, PoolVersion = poolVersion,
                 Cards = draw.CardIds.Select((id, slot) => new LocalPackCard { Id = id, Premium = draw.Premiums[slot] }).ToList() };
             foreach (var drawn in result.Cards) {
-                var card = GetCollectionCard(next, drawn.Id, drawn.Premium);
+                var card = state != null ? state.GetCard(next, drawn.Id, drawn.Premium) : GetCollectionCard(next, drawn.Id, drawn.Premium);
                 card.Count = checked(card.Count + 1);
             }
             progress.Counters = draw.After.Copy();
@@ -1667,13 +1743,20 @@ public sealed partial class LocalProfile : IDisposable
         foreach (var card in result.Cards) card.AcquiredBefore = AcquiredBefore(card.Key);
         foreach (var group in result.Cards.GroupBy(card => card.Key)) {
             var drawn = group.First();
-            var card = GetCollectionCard(next, drawn.Id, drawn.Premium);
+            var card = state != null ? state.GetCard(next, drawn.Id, drawn.Premium) : GetCollectionCard(next, drawn.Id, drawn.Premium);
             int gained = group.Count(c => c.DuplicateGold == 0);
+            int oldAcquired = card.Acquired;
             card.Acquired = Math.Max(card.Acquired, Math.Min(card.Premium == 0 ? Playset(card.Id) : 2, checked(AcquiredBefore(group.Key) + gained)));
+            if (state != null) {
+                state.Prior[group.Key] = card.Acquired;
+                int delta = card.Acquired - oldAcquired;
+                if (delta != 0) state.AcquiredById[card.Id] = checked((state.AcquiredById.TryGetValue(card.Id, out int sum) ? sum : 0) + delta);
+            }
         }
         if (packType == FairPackRules.Legacy) progress.Counters = CountersAfter(before, result.Cards.Select(card => card.Id));
         next.PackSequence = checked(next.PackSequence + 1);
-        next.UnopenedPacks.Single(pack => pack.PackType == packType).Count--;
+        if (state != null) state.Unopened.Count--;
+        else next.UnopenedPacks.Single(pack => pack.PackType == packType).Count--;
         next.GoldBalance = checked(next.GoldBalance + result.Cards.Sum(card => card.DuplicateGold));
         ReconcileCollectionAchievement(next);
         return result;
@@ -2438,10 +2521,18 @@ public sealed partial class LocalProfile : IDisposable
     {
         bool changed = profile.CoreScheduleVersion < LocalCoreProgression.ScheduleVersion;
         profile.CoreScheduleVersion = Math.Max(profile.CoreScheduleVersion, LocalCoreProgression.ScheduleVersion);
+        var grantsById = new Dictionary<string, LocalCardCount>(profile.CoreGrants.Count, StringComparer.Ordinal);
+        foreach (var entry in profile.CoreGrants)
+            if (entry?.Id != null && !grantsById.ContainsKey(entry.Id)) grantsById[entry.Id] = entry;
         foreach (var card in LocalCoreProgression.Owned(XpMap(profile), false))
         {
-            var grant = profile.CoreGrants.SingleOrDefault(entry => entry.Id == card.Key);
-            if (grant == null) { profile.CoreGrants.Add(new LocalCardCount { Id = card.Key, Count = card.Value }); changed = true; }
+            if (!grantsById.TryGetValue(card.Key, out var grant))
+            {
+                grant = new LocalCardCount { Id = card.Key, Count = card.Value };
+                profile.CoreGrants.Add(grant);
+                grantsById[card.Key] = grant;
+                changed = true;
+            }
             else if (grant.Count < card.Value) { grant.Count = card.Value; changed = true; }
         }
         return changed;
@@ -2519,135 +2610,227 @@ public sealed partial class LocalProfile : IDisposable
             Name = deck.Name, Hero = deck.Hero, Cards = deck.Cards.ToList()
         } };
 
-    private LocalProfileData Snapshot() => new LocalProfileData {
-        Version = CurrentVersion, GrindTier = data.GrindTier, NpcDifficulty = data.NpcDifficulty,
-        ArenaRun = data.ArenaRun?.Copy(),
-        ClassicArenaRun = data.ClassicArenaRun?.Copy(),
-        UndergroundArenaRun = data.UndergroundArenaRun?.Copy(),
-        UndergroundArenaRating = data.UndergroundArenaRating,
-        RegularArenaRating = data.RegularArenaRating,
-        RegularArenaLifetimeWins = data.RegularArenaLifetimeWins,
-        ArenaReceipts = data.ArenaReceipts.Select(row => row.Copy()).ToList(),
-        ArenaEntryRequestIds = data.ArenaEntryRequestIds.ToList(),
-        MasteryGrants = data.MasteryGrants.Select(LocalCardMastery.Clone).ToList(),
-        ClassRewardGrants = data.ClassRewardGrants.Select(Copy).ToList(),
-        PortraitGrants = data.PortraitGrants.Select(Copy).ToList(),
-        PremiumCollection = data.PremiumCollection.Select(Copy).ToList(),
-        CoreScheduleVersion = data.CoreScheduleVersion,
-        CoreGrants = data.CoreGrants.Select(Copy).ToList(),
-        ClassXp = data.ClassXp.Select(entry => new LocalClassXp { Hero = entry.Hero, Xp = entry.Xp }).ToList(),
-        Pending = Copy(data.Pending),
-        Matches = data.Matches.Select(Copy).ToList(),
-        GoldBalance = data.GoldBalance,
-        UnopenedPacks = data.UnopenedPacks.Select(Copy).ToList(),
-        PackCounters = data.PackCounters.Select(Copy).ToList(),
-        DustBalance = data.DustBalance, CraftSequence = data.CraftSequence, LastCraft = Copy(data.LastCraft),
-        LadderState = Copy(data.LadderState), LadderRuleVersion = data.LadderRuleVersion,
-        ClassicLadderState = Copy(data.ClassicLadderState), ClassicLadderRuleVersion = data.ClassicLadderRuleVersion,
-        ClassicLadderCalibration = data.ClassicLadderCalibration == null ? null : Clone(data.ClassicLadderCalibration),
-        ClassicLegendDeck = data.ClassicLegendDeck == null ? null : Clone(data.ClassicLegendDeck),
-        ClassicCasualRating = data.ClassicCasualRating,
-        WildLadderState = Copy(data.WildLadderState), WildLadderRuleVersion = data.WildLadderRuleVersion,
-        WildLadderCalibration = data.WildLadderCalibration == null ? null : Clone(data.WildLadderCalibration),
-        WildLegendDeck = data.WildLegendDeck == null ? null : Clone(data.WildLegendDeck),
-        WildCasualRating = data.WildCasualRating, CasualRating = data.CasualRating, PlayMode = data.PlayMode,
-        StandardSeason = data.StandardSeason, ClassicSeason = data.ClassicSeason, WildSeason = data.WildSeason,
-        StandardSeasonResetMatch = data.StandardSeasonResetMatch, ClassicSeasonResetMatch = data.ClassicSeasonResetMatch,
-        WildSeasonResetMatch = data.WildSeasonResetMatch,
-        SeasonCashIns = data.SeasonCashIns.Select(SeasonCopy).ToList(),
-        LadderCalibration = data.LadderCalibration == null ? null : new LocalLadderCalibration {
-            Version = data.LadderCalibration.Version, MatchCount = data.LadderCalibration.MatchCount
+    private LocalProfileData Snapshot()
+    {
+        var source = data;
+        return new LocalProfileData {
+        SourceLedger = source,
+        Version = CurrentVersion, GrindTier = source.GrindTier, NpcDifficulty = source.NpcDifficulty,
+        ArenaRun = source.ArenaRun?.Copy(),
+        ClassicArenaRun = source.ClassicArenaRun?.Copy(),
+        UndergroundArenaRun = source.UndergroundArenaRun?.Copy(),
+        UndergroundArenaRating = source.UndergroundArenaRating,
+        RegularArenaRating = source.RegularArenaRating,
+        RegularArenaLifetimeWins = source.RegularArenaLifetimeWins,
+        ArenaReceipts = source.ArenaReceipts.Select(row => row.Copy()).ToList(),
+        ArenaEntryRequestIds = source.ArenaEntryRequestIds.ToList(),
+        MasteryGrants = source.MasteryGrants.Select(LocalCardMastery.Clone).ToList(),
+        ClassRewardGrants = source.ClassRewardGrants.Select(Copy).ToList(),
+        PortraitGrants = source.PortraitGrants.Select(Copy).ToList(),
+        PremiumCollection = source.PremiumCollection.Select(Copy).ToList(),
+        CoreScheduleVersion = source.CoreScheduleVersion,
+        CoreGrants = source.CoreGrants.Select(Copy).ToList(),
+        ClassXp = source.ClassXp.Select(entry => new LocalClassXp { Hero = entry.Hero, Xp = entry.Xp }).ToList(),
+        Pending = Copy(source.Pending),
+        Matches = source.Matches.Select(Copy).ToList(),
+        GoldBalance = source.GoldBalance,
+        UnopenedPacks = source.UnopenedPacks.Select(Copy).ToList(),
+        PackCounters = source.PackCounters.Select(Copy).ToList(),
+        DustBalance = source.DustBalance, CraftSequence = source.CraftSequence, LastCraft = Copy(source.LastCraft),
+        LadderState = Copy(source.LadderState), LadderRuleVersion = source.LadderRuleVersion,
+        ClassicLadderState = Copy(source.ClassicLadderState), ClassicLadderRuleVersion = source.ClassicLadderRuleVersion,
+        ClassicLadderCalibration = source.ClassicLadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = source.ClassicLadderCalibration.Version, MatchCount = source.ClassicLadderCalibration.MatchCount
         },
-        Achievements = Copy(data.Achievements), PendingNonMatchAchievementNoticeId = data.PendingNonMatchAchievementNoticeId,
-        DungeonRunFeatUnlocks = data.DungeonRunFeatUnlocks.Select(row => new LocalDungeonRunFeatUnlock {
+        ClassicLegendDeck = Copy(source.ClassicLegendDeck),
+        ClassicCasualRating = source.ClassicCasualRating,
+        WildLadderState = Copy(source.WildLadderState), WildLadderRuleVersion = source.WildLadderRuleVersion,
+        WildLadderCalibration = source.WildLadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = source.WildLadderCalibration.Version, MatchCount = source.WildLadderCalibration.MatchCount
+        },
+        WildLegendDeck = Copy(source.WildLegendDeck),
+        WildCasualRating = source.WildCasualRating, CasualRating = source.CasualRating, PlayMode = source.PlayMode,
+        StandardSeason = source.StandardSeason, ClassicSeason = source.ClassicSeason, WildSeason = source.WildSeason,
+        StandardSeasonResetMatch = source.StandardSeasonResetMatch, ClassicSeasonResetMatch = source.ClassicSeasonResetMatch,
+        WildSeasonResetMatch = source.WildSeasonResetMatch,
+        SeasonCashIns = source.SeasonCashIns.Select(SeasonCopy).ToList(),
+        LadderCalibration = source.LadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = source.LadderCalibration.Version, MatchCount = source.LadderCalibration.MatchCount
+        },
+        Achievements = Copy(source.Achievements), PendingNonMatchAchievementNoticeId = source.PendingNonMatchAchievementNoticeId,
+        DungeonRunFeatUnlocks = source.DungeonRunFeatUnlocks.Select(row => new LocalDungeonRunFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        MonsterHuntFeatUnlocks = data.MonsterHuntFeatUnlocks.Select(row => new LocalMonsterHuntFeatUnlock {
+        MonsterHuntFeatUnlocks = source.MonsterHuntFeatUnlocks.Select(row => new LocalMonsterHuntFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        SoloBrawlFeatUnlocks = data.SoloBrawlFeatUnlocks.Select(row => new LocalSoloBrawlFeatUnlock {
+        SoloBrawlFeatUnlocks = source.SoloBrawlFeatUnlocks.Select(row => new LocalSoloBrawlFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        DalaranHeistFeatUnlocks = data.DalaranHeistFeatUnlocks.Select(row => new LocalDalaranHeistFeatUnlock {
+        DalaranHeistFeatUnlocks = source.DalaranHeistFeatUnlocks.Select(row => new LocalDalaranHeistFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        TombsOfTerrorFeatUnlocks = data.TombsOfTerrorFeatUnlocks.Select(row => new LocalTombsOfTerrorFeatUnlock {
+        TombsOfTerrorFeatUnlocks = source.TombsOfTerrorFeatUnlocks.Select(row => new LocalTombsOfTerrorFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        CoopStats = data.CoopStats.Select(row => new LocalCoopStats {
+        CoopStats = source.CoopStats.Select(row => new LocalCoopStats {
             Id = row.Id, Wins = row.Wins, DebugWins = row.DebugWins }).ToList(),
-        CoopFeatUnlocks = data.CoopFeatUnlocks.Select(row => new LocalCoopFeatUnlock {
+        CoopFeatUnlocks = source.CoopFeatUnlocks.Select(row => new LocalCoopFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        PendingAchievementToastMatchIds = AchievementToastIds(data).ToList(), PendingAchievementToastMatchIdsSpecified = true,
-        CardTokens = Copy(data.CardTokens), DeckKits = data.DeckKits.Select(Copy).ToList(), Trophies = data.Trophies.Select(Copy).ToList(),
-        LegendDeck = Copy(data.LegendDeck), MilestoneCatchUp = Copy(data.MilestoneCatchUp), Welcome = Copy(data.Welcome),
-        HiddenLoaners = (data.HiddenLoaners ?? new List<string>()).ToList(),
-        ClaimedStandardStarter = data.ClaimedStandardStarter, ClaimedClassicStarter = data.ClaimedClassicStarter,
-        SeenMassPackTooltip = data.SeenMassPackTooltip,
-        SeenDeathKnightTips = data.SeenDeathKnightTips,
-        SeenRemoveCardTip = data.SeenRemoveCardTip,
-        Runs = (data.Runs ?? new List<LocalRunSlot>()).Select(Copy).ToList(),
-        PurchaseSequence = data.PurchaseSequence, Purchases = data.Purchases.Select(Copy).ToList(),
-        OwnedCoins = data.OwnedCoins.ToList(), FavoriteCoins = data.FavoriteCoins.ToList(),
-        OwnedRecipes = data.OwnedRecipes.ToList(), OwnedCardBacks = data.OwnedCardBacks.ToList(),
-        OwnedHeroSkins = data.OwnedHeroSkins.ToList(), FavoriteCardBacks = data.FavoriteCardBacks.ToList(),
-        SandboxPortraitGrants = data.SandboxPortraitGrants.ToList(),
-        FavoriteHeroSkins = data.FavoriteHeroSkins.Select(Copy).ToList(),
-        OwnedHubThemes = data.OwnedHubThemes.ToList(), SelectedHubTheme = data.SelectedHubTheme,
-        OwnedBoards = data.OwnedBoards.ToList(), SelectedBoard = data.SelectedBoard,
-        OwnedPets = data.OwnedPets.ToList(), SelectedPet = data.SelectedPet,
-        PetProgress = CopyPetProgress(data).ToList(),
-        PackSeed = data.PackSeed,
-        PackSequence = data.PackSequence,
-        Collection = data.Collection.Select(Copy).ToList(),
-        CustomDecks = data.CustomDecks.Select(Copy).ToList(),
-        NextCustomDeckId = data.NextCustomDeckId,
-        LastPack = Copy(data.LastPack),
-        PackRevealPending = data.PackRevealPending,
-        PackBatch = (data.PackBatch ?? new List<LocalPackResult>()).Select(Copy).ToList(),
-        PendingRewardPresentationId = data.PendingRewardPresentationId,
+        PendingAchievementToastMatchIds = AchievementToastIds(source).ToList(), PendingAchievementToastMatchIdsSpecified = true,
+        CardTokens = Copy(source.CardTokens), DeckKits = source.DeckKits.Select(Copy).ToList(), Trophies = source.Trophies.Select(Copy).ToList(),
+        LegendDeck = Copy(source.LegendDeck), MilestoneCatchUp = Copy(source.MilestoneCatchUp), Welcome = Copy(source.Welcome),
+        HiddenLoaners = (source.HiddenLoaners ?? new List<string>()).ToList(),
+        ClaimedStandardStarter = source.ClaimedStandardStarter, ClaimedClassicStarter = source.ClaimedClassicStarter,
+        SeenMassPackTooltip = source.SeenMassPackTooltip,
+        SeenDeathKnightTips = source.SeenDeathKnightTips,
+        SeenRemoveCardTip = source.SeenRemoveCardTip,
+        Runs = (source.Runs ?? new List<LocalRunSlot>()).Select(Copy).ToList(),
+        PurchaseSequence = source.PurchaseSequence, Purchases = source.Purchases.Select(Copy).ToList(),
+        OwnedCoins = source.OwnedCoins.ToList(), FavoriteCoins = source.FavoriteCoins.ToList(),
+        OwnedRecipes = source.OwnedRecipes.ToList(), OwnedCardBacks = source.OwnedCardBacks.ToList(),
+        OwnedHeroSkins = source.OwnedHeroSkins.ToList(), FavoriteCardBacks = source.FavoriteCardBacks.ToList(),
+        SandboxPortraitGrants = source.SandboxPortraitGrants.ToList(),
+        FavoriteHeroSkins = source.FavoriteHeroSkins.Select(Copy).ToList(),
+        OwnedHubThemes = source.OwnedHubThemes.ToList(), SelectedHubTheme = source.SelectedHubTheme,
+        OwnedBoards = source.OwnedBoards.ToList(), SelectedBoard = source.SelectedBoard,
+        OwnedPets = source.OwnedPets.ToList(), SelectedPet = source.SelectedPet,
+        PetProgress = CopyPetProgress(source).ToList(),
+        PackSeed = source.PackSeed,
+        PackSequence = source.PackSequence,
+        Collection = source.Collection.Select(Copy).ToList(),
+        CustomDecks = source.CustomDecks.Select(Copy).ToList(),
+        NextCustomDeckId = source.NextCustomDeckId,
+        LastPack = Copy(source.LastPack),
+        PackRevealPending = source.PackRevealPending,
+        PackBatch = (source.PackBatch ?? new List<LocalPackResult>()).Select(Copy).ToList(),
+        PendingRewardPresentationId = source.PendingRewardPresentationId,
         // Viewed cards queued by MarkSeen fold in here, ahead of whatever the caller changes next: exactly the
         // order one commit per viewed card would have produced.
-        UnseenCards = (data.UnseenCards ?? new List<LocalCardSeen>()).Where(row => !pendingSeen.Contains(SeenKey(row.Id, row.Premium))).Select(Copy).ToList()
-    };
+        UnseenCards = (source.UnseenCards ?? new List<LocalCardSeen>()).Where(row => !pendingSeen.Contains(SeenKey(row.Id, row.Premium))).Select(Copy).ToList()
+        };
+    }
 
     internal Action<string> CommitFailure;
 
     internal T CommitChange<T>(Func<LocalProfileData, T> change)
     {
-        var next = Snapshot();
-        T result = change(next);
-        Commit(next);
-        return result;
-    }
-
-    private void Commit(LocalProfileData next)
-    {
-        if (next.Version != CurrentVersion) throw new InvalidOperationException("Only V" + CurrentVersion + " profiles can be committed.");
-        foreach (var deck in next.CustomDecks ?? new List<LocalCustomDeck>()) if (deck != null && deck.Format == null) deck.Format = StandardFormat;
-        ValidateV14(next, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
-        GrantCoreUnlocks(next);
-        LogDeckRepairs(GrantClassicReprints(next));
-        GrantClassRewards(next, null);
-        // O(history) catch-up keeps changed thresholds/metas current; real local histories are small.
-        LocalCardMastery.Grant(next, null);
-        var repaired = RepairDeckPremiums(next, profileOptions.AllCosmetics);
-        TrackSeen(data, next);
-        TryCalibrateLadder(next);
-        ValidateV14(next, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
-        string temporary = path + ".tmp";
-        bool preserveTemporary = false;
+        var reservation = ReserveCommit();
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            var next = Snapshot();
+            T result = change(next);
+            var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
+            ApplyCommitted(written, null);
+            return result;
+        }
+        finally
+        {
+            ReleaseCommit(reservation);
+        }
+    }
+
+    internal sealed class CommitWriteResult
+    {
+        internal LocalProfileData Next;
+        internal byte[] Bytes;
+        internal List<string> Repaired;
+        internal List<string> Reprints;
+    }
+
+    private string[] SnapshotPendingSeen() => pendingSeen.Count == 0 ? Array.Empty<string>() : pendingSeen.ToArray();
+
+    private System.Threading.Tasks.TaskCompletionSource<bool> ReserveCommit(bool allowDuringDispose = false, LocalProfileData expectedSource = null)
+    {
+        lock (commitGate)
+        {
+            if (disposing && !allowDuringDispose) throw new ObjectDisposedException(nameof(LocalProfile));
+            if (commitInFlight) throw new InvalidOperationException("A profile save is already in progress.");
+            if (commitDiverged) throw new InvalidOperationException("Profile disk state requires reload after an interrupted save.");
+            if (expectedSource != null && !ReferenceEquals(data, expectedSource))
+                throw new InvalidOperationException("Profile state changed before save reservation; retry.");
+            commitInFlight = true;
+            return activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    private void ReleaseCommit(System.Threading.Tasks.TaskCompletionSource<bool> reservation)
+    {
+        System.Threading.Tasks.TaskCompletionSource<bool> completion;
+        lock (commitGate)
+        {
+            commitInFlight = false;
+            activeCommitTask = null;
+            activeCommitApply = null;
+            activeCommitAbort = null;
+            completion = activeFinalization ?? reservation;
+            activeFinalization = null;
+        }
+        completion?.TrySetResult(true);
+    }
+
+    private void Commit(LocalProfileData next, string backupReason = null, bool allowDuringDispose = false)
+    {
+        BeforeCommitReserveHook?.Invoke();
+        var reservation = ReserveCommit(allowDuringDispose, next.SourceLedger);
+        try
+        {
+            var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
+            ApplyCommitted(written, null);
+            if (backupReason != null)
+            {
+                BeforeCommitBackupHook?.Invoke(backupReason);
+                Backup(backupReason);
+            }
+        }
+        finally
+        {
+            ReleaseCommit(reservation);
+        }
+    }
+
+    internal CommitWriteResult ExecuteCommitOnDisk(LocalProfileData next, LocalProfileData previous, bool allowRecoveredResult = false)
+    {
+        if (next.Version != CurrentVersion) throw new InvalidOperationException("Only V" + CurrentVersion + " profiles can be committed.");
+        bool formatDefaulted = false;
+        foreach (var deck in next.CustomDecks ?? new List<LocalCustomDeck>())
+            if (deck != null && deck.Format == null) { deck.Format = StandardFormat; formatDefaulted = true; }
+        ValidateV14(next, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
+        bool coreChanged = GrantCoreUnlocks(next);
+        var reprints = GrantClassicReprints(next);
+        bool rewardsChanged = GrantClassRewards(next, null);
+        // O(history) catch-up keeps changed thresholds/metas current; real local histories are small.
+        bool masteryChanged = LocalCardMastery.Grant(next, null);
+        var repaired = RepairDeckPremiums(next, profileOptions.AllCosmetics);
+        bool seenChanged = TrackSeen(previous, next);
+        bool ladderChanged = TryCalibrateLadder(next);
+        if (formatDefaulted || coreChanged || reprints.Count > 0 || rewardsChanged || masteryChanged || repaired.Count > 0 || seenChanged || ladderChanged)
+            ValidateV14(next, profileOptions.AllCosmetics, profileOptions.LegendRating, profileOptions.AllDecks);
+        string temporary = path + ".tmp";
+        bool preserveTemporary = false;
+        byte[] bytes;
+        try
+        {
+            using (var memory = new MemoryStream())
             {
                 CommitFailure?.Invoke("write");
-                Serializer.Serialize(stream, next);
+                Serializer.Serialize(memory, next);
+                // Migration adds fields per record; only the final serialized size fits the loader's budget.
+                if (memory.Length > MaximumProfileBytes)
+                    throw new InvalidOperationException("Local profile exceeds the size limit.");
+                bytes = memory.ToArray();
+            }
+            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes, 0, bytes.Length);
                 CommitFailure?.Invoke("flush");
                 stream.Flush(true);
-                // Migration adds fields per record; only the final serialized size fits the loader's budget.
-                if (stream.Length > MaximumProfileBytes)
-                    throw new InvalidOperationException("Local profile exceeds the size limit.");
             }
             CommitFailure?.Invoke("replace");
+            bool existedBefore = File.Exists(path);
+            string previousHash = null;
+            if (existedBefore && lastCommittedBytes == null)
+            {
+                try { previousHash = LocalProfileBackups.Hash(File.ReadAllBytes(path)); } catch { }
+            }
             try
             {
-                if (File.Exists(path)) { CommitFaultHook?.Invoke("replace"); File.Replace(temporary, path, null); }
+                if (existedBefore) { CommitFaultHook?.Invoke("replace"); File.Replace(temporary, path, null); }
                 else File.Move(temporary, path);
             }
             catch
@@ -2659,14 +2842,40 @@ public sealed partial class LocalProfile : IDisposable
                     preserveTemporary = true;
                     try { File.Move(temporary, path); } catch { }
                 }
-                // Recovery may leave next on disk; data stays unchanged because the commit still throws.
+                string currentHash = null;
+                bool existsAfter = false;
+                try
+                {
+                    existsAfter = File.Exists(path);
+                    if (existsAfter) currentHash = LocalProfileBackups.Hash(File.ReadAllBytes(path));
+                }
+                catch { }
+                if (allowRecoveredResult && existsAfter && currentHash == LocalProfileBackups.Hash(bytes))
+                    return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
+                string expectedPreviousHash = previousHash ?? (lastCommittedBytes != null ? LocalProfileBackups.Hash(lastCommittedBytes) : null);
+                bool unchanged = (!existedBefore && !existsAfter)
+                    || (existedBefore && existsAfter && expectedPreviousHash != null && currentHash == expectedPreviousHash);
+                if (!unchanged) lock (commitGate) commitDiverged = true;
+                // Recovery may leave next on disk; synchronous commits keep data unchanged because the commit still throws,
+                // while commitDiverged prevents subsequent commits from overwriting the recovered bytes.
                 throw;
             }
-            data = next;
-            LogDeckRepairs(repaired);
-            pendingSeen.Clear(); // Every Snapshot since the last queue already folded them in.
+            return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
         }
         finally { if (!preserveTemporary && File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    internal bool HasSourceLedgerReference => data?.SourceLedger != null;
+
+    internal void ApplyCommitted(CommitWriteResult result, string[] foldedSeen)
+    {
+        result.Next.SourceLedger = null;
+        data = result.Next;
+        lastCommittedBytes = result.Bytes;
+        LogDeckRepairs(result.Reprints);
+        LogDeckRepairs(result.Repaired);
+        if (foldedSeen == null) pendingSeen.Clear(); // Every Snapshot since the last queue already folded them in.
+        else foreach (string key in foldedSeen) pendingSeen.Remove(key);
     }
 
     private void EnsureBackup(byte[] original, int version)
@@ -2960,12 +3169,19 @@ public sealed partial class LocalProfile : IDisposable
             if (row != null && row.Id != null && row.Count > 0 && reprints.ContainsKey(row.Id))
                 owned[row.Id] = (owned.TryGetValue(row.Id, out int count) ? count : 0) + row.Count;
         profile.CoreGrants = profile.CoreGrants ?? new List<LocalCardCount>();
+        var grantsById = new Dictionary<string, LocalCardCount>(profile.CoreGrants.Count, StringComparer.Ordinal);
+        foreach (var entry in profile.CoreGrants)
+            if (entry?.Id != null && !grantsById.ContainsKey(entry.Id)) grantsById[entry.Id] = entry;
         foreach (var classic in owned.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
             string core = reprints[classic.Key];
             int copies = Math.Min(classic.Value, LocalCoreProgression.ById[core].Copies);
-            var grant = profile.CoreGrants.SingleOrDefault(entry => entry != null && entry.Id == core);
-            if (grant == null) profile.CoreGrants.Add(new LocalCardCount { Id = core, Count = copies });
+            if (!grantsById.TryGetValue(core, out var grant))
+            {
+                grant = new LocalCardCount { Id = core, Count = copies };
+                profile.CoreGrants.Add(grant);
+                grantsById[core] = grant;
+            }
             else if (grant.Count < copies) grant.Count = copies;
             else continue;
             lines.Add("CLASSIC_REPRINT_GRANT classic=" + classic.Key + " core=" + core + " copies=" + copies);
@@ -3318,18 +3534,78 @@ public sealed partial class LocalProfile : IDisposable
             || batch.Any(pack => pack == null || pack.PackType != type || pack.Cards == null) || PackKey(batch[batch.Count - 1]) != PackKey(profile.LastPack)
             || profile.PackSequence < batch.Count)
             throw new InvalidOperationException("Invalid pending mass pack receipt.");
-        var state = new LocalProfileData {
-            PackSeed = profile.PackSeed, PackSequence = profile.PackSequence,
-            Collection = profile.Collection.Select(Copy).ToList(), PremiumCollection = profile.PremiumCollection.Select(Copy).ToList(),
-            PackCounters = profile.PackCounters.Select(Copy).ToList()
-        };
+        var normalCards = new Dictionary<string, LocalCardCount>(profile.Collection.Count, StringComparer.Ordinal);
+        var premiumCards = new Dictionary<string, LocalCardCount>(profile.PremiumCollection.Count, StringComparer.Ordinal);
+        var acquiredNormal = new Dictionary<string, int>(profile.Collection.Count, StringComparer.Ordinal);
+        var acquiredAll = new Dictionary<string, int>(profile.Collection.Count, StringComparer.Ordinal);
+        bool hasDuplicates = false;
+        foreach (var row in profile.Collection)
+        {
+            if (row?.Id == null || normalCards.ContainsKey(row.Id)) { hasDuplicates = true; break; }
+            normalCards[row.Id] = Copy(row);
+            acquiredNormal[row.Id] = checked((acquiredNormal.TryGetValue(row.Id, out int n) ? n : 0) + row.Acquired);
+            acquiredAll[row.Id] = checked((acquiredAll.TryGetValue(row.Id, out int a) ? a : 0) + row.Acquired);
+        }
+        if (!hasDuplicates)
+            foreach (var row in profile.PremiumCollection)
+            {
+                string key = row?.Id == null ? null : LocalPackCard.ReceiptKey(row.Id, row.Premium);
+                if (key == null || premiumCards.ContainsKey(key)) { hasDuplicates = true; break; }
+                premiumCards[key] = Copy(row);
+                acquiredAll[row.Id] = checked((acquiredAll.TryGetValue(row.Id, out int a) ? a : 0) + row.Acquired);
+            }
+        if (hasDuplicates)
+        {
+            var fallback = new LocalProfileData {
+                PackSeed = profile.PackSeed, PackSequence = profile.PackSequence,
+                Collection = profile.Collection.Select(Copy).ToList(), PremiumCollection = profile.PremiumCollection.Select(Copy).ToList(),
+                PackCounters = profile.PackCounters.Select(Copy).ToList()
+            };
+            for (int i = batch.Count - 1; i >= 0; i--)
+            {
+                fallback.LastPack = batch[i];
+                var before = ValidateFairPending(fallback);
+                fallback.Collection = before.Collection; fallback.PremiumCollection = before.PremiumCollection;
+                fallback.PackCounters.Single(row => row.PackType == type).Counters = batch[i].CountersBefore.Copy();
+                fallback.PackSequence--;
+            }
+            return;
+        }
+        var currentProgress = profile.PackCounters.SingleOrDefault(p => p.PackType == type);
+        var currentCounters = currentProgress?.Counters.Copy();
+        int sequence = profile.PackSequence;
         for (int i = batch.Count - 1; i >= 0; i--)
         {
-            state.LastPack = batch[i];
-            var before = ValidateFairPending(state);
-            state.Collection = before.Collection; state.PremiumCollection = before.PremiumCollection;
-            state.PackCounters.Single(row => row.PackType == type).Counters = batch[i].CountersBefore.Copy();
-            state.PackSequence--;
+            var pack = batch[i];
+            if (sequence < 1) throw new InvalidOperationException("Invalid pending pack sequence.");
+            foreach (var group in pack.Cards.GroupBy(c => c.Key))
+            {
+                var drawn = group.First();
+                int acquiredBefore = drawn.AcquiredBefore;
+                LocalCardCount card;
+                if (drawn.Premium == 0) normalCards.TryGetValue(drawn.Id, out card);
+                else premiumCards.TryGetValue(group.Key, out card);
+                if (card == null || card.Count < group.Count()
+                    || acquiredBefore < Math.Min(card.Count - group.Count(), 1)
+                    || !LocalEconomy.HistoricAcquired(card.Acquired, acquiredBefore + group.Count(), group.Count()))
+                    throw new InvalidOperationException("Invalid pending acquisition delta.");
+                int delta = card.Acquired - acquiredBefore;
+                card.Count -= group.Count();
+                card.Acquired = acquiredBefore;
+                if (delta != 0)
+                {
+                    if (drawn.Premium == 0) acquiredNormal[drawn.Id] -= delta;
+                    acquiredAll[drawn.Id] -= delta;
+                }
+            }
+            var acquired = pack.PackRuleVersion == 1 ? acquiredNormal : acquiredAll;
+            var expected = FairPackRules.Generate(pack.PackType, pack.PackRuleVersion, (ulong)profile.PackSeed,
+                sequence - 1, pack.CountersBefore.Copy(), id => acquired.TryGetValue(id, out int count) ? count : 0, pack.PoolVersion);
+            if (!expected.CardIds.SequenceEqual(pack.Cards.Select(c => c.Id)) || !expected.Premiums.SequenceEqual(pack.Cards.Select(c => c.Premium))
+                || currentProgress == null || !SameCounters(currentCounters, expected.After))
+                throw new InvalidOperationException("Invalid pending fair pack provenance.");
+            currentCounters = pack.CountersBefore.Copy();
+            sequence--;
         }
     }
     private static string PackKey(LocalPackResult pack) => pack.PackType + "|" + pack.PackRuleVersion + "|" + pack.PoolVersion + "|"
@@ -3653,8 +3929,9 @@ public sealed partial class LocalProfile : IDisposable
     private void Backup(string reason)
     {
         if (!backups) return;
-        if (reason == "match" && LocalProfileBackups.BackgroundMatchBackups) LocalProfileBackups.AutomaticInBackground(path, reason, data.Version);
-        else LocalProfileBackups.Automatic(path, reason, data.Version);
+        if (LocalProfileBackups.BackgroundAutomatic || (reason == "match" && LocalProfileBackups.BackgroundMatchBackups))
+            LocalProfileBackups.AutomaticInBackground(path, lastCommittedBytes, reason, data.Version);
+        else LocalProfileBackups.Automatic(path, lastCommittedBytes, reason, data.Version);
     }
 
     // --- Collection seen state ("NEW" markers and class-tab counts) ---
@@ -3676,15 +3953,16 @@ public sealed partial class LocalProfile : IDisposable
 
     // Copies a commit adds start unseen; seen copies never exceed ownership, and fully seen versions keep no row.
     // previous == null is a load-time commit (migration, startup grants): nothing it holds becomes NEW.
-    internal static void TrackSeen(LocalProfileData previous, LocalProfileData next)
+    internal static bool TrackSeen(LocalProfileData previous, LocalProfileData next)
     {
+        var original = next.UnseenCards;
         var grants = next.SeenGrants;
         next.SeenGrants = null;
         var before = previous == null ? null : SeenOwned(previous);
-        var rows = (next.UnseenCards ?? new List<LocalCardSeen>()).Where(row => row != null && row.Id != null)
+        var rows = (original ?? new List<LocalCardSeen>()).Where(row => row != null && row.Id != null)
             .GroupBy(row => SeenKey(row.Id, row.Premium), StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Min(row => row.Seen), StringComparer.Ordinal);
-        var unseen = (next.UnseenCards ?? new List<LocalCardSeen>())
+        var unseen = (original ?? new List<LocalCardSeen>())
             .Where(row => row != null && LocalDecks.HiddenClassicCard(row.Id))
             .Select(row => new LocalCardSeen { Id = row.Id, Premium = row.Premium, Seen = row.Seen }).ToList();
         foreach (var pair in SeenOwned(next).OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -3700,6 +3978,13 @@ public sealed partial class LocalProfile : IDisposable
             });
         }
         next.UnseenCards = unseen;
+        if (original == null || original.Count != unseen.Count) return true;
+        for (int i = 0; i < unseen.Count; i++)
+        {
+            var a = original[i]; var b = unseen[i];
+            if (a == null || a.Id != b.Id || a.Premium != b.Premium || a.Seen != b.Seen) return true;
+        }
+        return false;
     }
 
     // Structural checks only: a row for a version no longer owned (or already fully seen) reads as seen and is dropped
@@ -3746,10 +4031,16 @@ public sealed partial class LocalProfile : IDisposable
     }
 
     /// <summary>Writes the queued viewed versions in one commit; false when none were pending.</summary>
-    public bool FlushSeen()
+    public bool FlushSeen() => FlushSeen(false);
+
+    private bool FlushSeen(bool allowDuringDispose)
     {
         if (pendingSeen.Count == 0) return false;
-        return CommitChange(next => true);
+        lock (commitGate)
+            if ((disposing && !allowDuringDispose) || commitInFlight || commitDiverged) return false;
+        var next = Snapshot();
+        Commit(next, null, allowDuringDispose);
+        return true;
     }
 
     internal static LocalProfileData ReadFile(string path)
@@ -3777,15 +4068,147 @@ public sealed partial class LocalProfile : IDisposable
         using (var profile = new LocalProfile(path, false, false, null, options)) { }
     }
 
+    internal bool WaitForPendingCommit(int timeoutMilliseconds = 15000)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            System.Threading.Tasks.Task<CommitWriteResult> task;
+            System.Threading.Tasks.TaskCompletionSource<bool> finalization;
+            Action<CommitWriteResult> apply;
+            Action abort;
+            lock (commitGate)
+            {
+                task = activeCommitTask;
+                finalization = activeFinalization;
+                apply = activeCommitApply;
+                abort = activeCommitAbort;
+            }
+            if (task == null && finalization == null) return true;
+            int remaining = timeoutMilliseconds - (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds);
+            if (remaining <= 0) return false;
+            if (task != null && !task.IsCompleted)
+            {
+                bool finished;
+                try { finished = task.Wait(remaining); } catch { finished = task.IsCompleted; }
+                if (!finished) return false;
+            }
+            if (task != null) FinalizeCommitTask(task, apply, abort);
+            if (finalization != null && !finalization.Task.IsCompleted)
+            {
+                remaining = timeoutMilliseconds - (int)Math.Min(int.MaxValue, clock.ElapsedMilliseconds);
+                if (remaining <= 0) return false;
+                bool done;
+                try { done = finalization.Task.Wait(remaining); } catch { done = finalization.Task.IsCompleted; }
+                if (!done) return false;
+            }
+        }
+    }
+
+    internal static int CommitDrainWaitMilliseconds = 15000;
+    private int leaseReleased;
+    private int pendingFinalizations;
+
+    internal static bool IsRegisteredOpen(LocalProfile profile)
+    {
+        lock (OpenProfilesGate) return OpenProfiles.Contains(profile);
+    }
+
+    internal static bool HasAnyPendingCommit
+    {
+        get
+        {
+            LocalProfile[] snapshot;
+            lock (OpenProfilesGate) snapshot = OpenProfiles.ToArray();
+            foreach (var profile in snapshot)
+                if (profile.HasCommitInFlight || profile.HasPendingFinalization)
+                    return true;
+            return false;
+        }
+    }
+
+    private static void FinalizeCommitTask(System.Threading.Tasks.Task<CommitWriteResult> task, Action<CommitWriteResult> apply, Action abort)
+    {
+        try
+        {
+            if (task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) apply?.Invoke(task.Result);
+            else abort?.Invoke();
+        }
+        catch { abort?.Invoke(); }
+    }
+
+    private void ReleaseLeaseOnce()
+    {
+        if (System.Threading.Interlocked.Exchange(ref leaseReleased, 1) == 0) lease.Dispose();
+    }
+
+    internal static bool WaitForAllPendingCommits(int timeoutMilliseconds = 15000)
+    {
+        LocalProfile[] snapshot;
+        lock (OpenProfilesGate) snapshot = OpenProfiles.ToArray();
+        foreach (var profile in snapshot)
+            if (!profile.WaitForPendingCommit(timeoutMilliseconds)) return false;
+        return true;
+    }
+
     private void ReleaseLease()
     {
-        if (LocalProfileBackups.WaitForBackground()) lease.Dispose();
-        else LocalProfileBackups.AfterBackground(lease.Dispose);
+        lock (OpenProfilesGate) OpenProfiles.Remove(this);
+        if (LocalProfileBackups.WaitForBackground()) ReleaseLeaseOnce();
+        else LocalProfileBackups.AfterBackground(ReleaseLeaseOnce);
     }
 
     public void Dispose()
     {
-        try { FlushSeen(); } catch { } // Best effort: a lost write only brings NEW markers back.
+        lock (commitGate) disposing = true;
+        if (System.Threading.Interlocked.Exchange(ref disposeStarted, 1) != 0) return;
+        bool drained = WaitForPendingCommit(CommitDrainWaitMilliseconds);
+        if (drained && !HasCommitDiverged)
+        {
+            try { FlushSeen(true); } catch { } // Best effort: a lost write only brings NEW markers back.
+        }
+        if (!drained)
+        {
+            System.Threading.Tasks.Task<CommitWriteResult> pending;
+            System.Threading.Tasks.TaskCompletionSource<bool> finalization;
+            Action<CommitWriteResult> apply;
+            Action abort;
+            lock (commitGate)
+            {
+                pending = activeCommitTask;
+                finalization = activeFinalization;
+                apply = activeCommitApply;
+                abort = activeCommitAbort;
+            }
+            if (pending != null || finalization != null)
+            {
+                System.Threading.Interlocked.Increment(ref pendingFinalizations);
+                void ScheduleRelease()
+                {
+                    System.Threading.Interlocked.Decrement(ref pendingFinalizations);
+                    LocalProfileBackups.AfterBackground(() =>
+                    {
+                        lock (OpenProfilesGate) OpenProfiles.Remove(this);
+                        ReleaseLeaseOnce();
+                    });
+                }
+                if (pending != null)
+                {
+                    pending.ContinueWith(completed =>
+                    {
+                        FinalizeCommitTask(completed, apply, abort);
+                        if (finalization != null && !finalization.Task.IsCompleted)
+                            finalization.Task.ContinueWith(_ => ScheduleRelease(), System.Threading.Tasks.TaskScheduler.Default);
+                        else ScheduleRelease();
+                    }, System.Threading.Tasks.TaskScheduler.Default);
+                }
+                else
+                {
+                    finalization.Task.ContinueWith(_ => ScheduleRelease(), System.Threading.Tasks.TaskScheduler.Default);
+                }
+                return;
+            }
+        }
         ReleaseLease();
     }
 }
@@ -3842,13 +4265,22 @@ internal static class LocalProfileBackups
     private static Entry ReadEntry(string directory, string id)
     {
         ValidateId(id);
-        string manifest = Path.Combine(directory, id + ".manifest"), file = Path.Combine(directory, id + ".xml");
+        string manifest = Path.Combine(directory, id + ".manifest");
         RejectLink(manifest);
+        if (!File.Exists(manifest) || new FileInfo(manifest).Length > 4096)
+            throw new InvalidOperationException("Backup data or manifest is missing or invalid.");
+        return ReadEntryFromLines(directory, id, File.ReadAllLines(manifest, Utf8));
+    }
+
+    private static Entry ReadEntryFromLines(string directory, string id, string[] lines)
+    {
+        ValidateId(id);
+        string file = Path.Combine(directory, id + ".xml");
         RejectLink(file);
-        if (!File.Exists(manifest) || !File.Exists(file) || new FileInfo(manifest).Length > 4096)
+        if (!File.Exists(file))
             throw new InvalidOperationException("Backup data or manifest is missing or invalid.");
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string line in File.ReadAllLines(manifest, Utf8))
+        foreach (string line in lines)
         {
             int equals = line.IndexOf('=');
             if (equals <= 0 || fields.ContainsKey(line.Substring(0, equals)))
@@ -3875,6 +4307,36 @@ internal static class LocalProfileBackups
             Bytes = length, Sha256 = fields["sha256"] };
     }
 
+    private static List<Entry> Scan(string directory, out long maxSeq)
+    {
+        maxSeq = 0;
+        var valid = new List<Entry>();
+        if (!Directory.Exists(directory)) return valid;
+        foreach (string manifest in Directory.GetFiles(directory, "*.manifest"))
+        {
+            try
+            {
+                RejectLink(manifest);
+                if (new FileInfo(manifest).Length > 4096)
+                {
+                    foreach (string line in File.ReadLines(manifest, Utf8))
+                        if (line.StartsWith("seq=", StringComparison.Ordinal)
+                            && long.TryParse(line.Substring(4), NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) && parsed > maxSeq)
+                            maxSeq = parsed;
+                    continue;
+                }
+                string[] lines = File.ReadAllLines(manifest, Utf8);
+                foreach (string line in lines)
+                    if (line.StartsWith("seq=", StringComparison.Ordinal)
+                        && long.TryParse(line.Substring(4), NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) && parsed > maxSeq)
+                        maxSeq = parsed;
+                valid.Add(ReadEntryFromLines(directory, Path.GetFileNameWithoutExtension(manifest), lines));
+            }
+            catch (Exception) { /* Invalid pairs are never restore candidates, though readable sequences stay reserved. */ }
+        }
+        return valid.OrderByDescending(entry => entry.Seq).ThenByDescending(entry => entry.Id, StringComparer.Ordinal).ToList();
+    }
+
     internal static IReadOnlyList<Entry> List(string profilePath)
     {
         string directory = DirectoryFor(profilePath);
@@ -3891,30 +4353,40 @@ internal static class LocalProfileBackups
 
     private const int BackupWaitMilliseconds = 15000;
 
-    internal static void Automatic(string profilePath, string reason, int version, int waitMilliseconds = BackupWaitMilliseconds)
+    internal static void Automatic(string profilePath, string reason, int version, int waitMilliseconds = BackupWaitMilliseconds) =>
+        Automatic(profilePath, null, reason, version, waitMilliseconds);
+
+    internal static void Automatic(string profilePath, byte[] bytes, string reason, int version, int waitMilliseconds = BackupWaitMilliseconds)
     {
-        WaitForBackup(QueueAutomatic(profilePath, reason, version), waitMilliseconds);
+        WaitForBackup(QueueAutomatic(profilePath, bytes, reason, version), waitMilliseconds);
     }
 
-    // The plugin writes the end-of-match backup off the main thread: the profile bytes are read here, only the slow verified
-    // write (fsync, read-back, pruning) runs on the worker. Other automatic backups enqueue the same way, then wait.
+    // The plugin writes automatic backups off the main thread: callers pass the already-serialized commit bytes (or read
+    // them here when null), and only the slow verified write (fsync, read-back, pruning) runs on the ordered worker.
     internal static bool BackgroundMatchBackups;
+    internal static bool BackgroundAutomatic;
     private static readonly object BackgroundGate = new object();
     private static System.Threading.Tasks.Task background = System.Threading.Tasks.Task.CompletedTask;
 
     internal static void AutomaticInBackground(string profilePath, string reason, int version) =>
-        QueueAutomatic(profilePath, reason, version);
+        QueueAutomatic(profilePath, null, reason, version);
 
-    private static System.Threading.Tasks.Task QueueAutomatic(string profilePath, string reason, int version)
+    internal static void AutomaticInBackground(string profilePath, byte[] bytes, string reason, int version) =>
+        QueueAutomatic(profilePath, bytes, reason, version);
+
+    private static System.Threading.Tasks.Task QueueAutomatic(string profilePath, byte[] preSerialized, string reason, int version)
     {
         SaveHold.Require("backing up a save");
-        byte[] bytes;
-        try { bytes = File.ReadAllBytes(profilePath); }
-        catch (Exception error)
+        byte[] bytes = preSerialized;
+        if (bytes == null)
         {
-            LastError = error;
-            Report("Automatic backup failed: " + error.Message);
-            return System.Threading.Tasks.Task.CompletedTask;
+            try { bytes = File.ReadAllBytes(profilePath); }
+            catch (Exception error)
+            {
+                LastError = error;
+                Report("Automatic backup failed: " + error.Message);
+                return System.Threading.Tasks.Task.CompletedTask;
+            }
         }
         lock (BackgroundGate)
             return background = background.ContinueWith(_ =>
@@ -3923,6 +4395,11 @@ internal static class LocalProfileBackups
                 try { Create(profilePath, bytes, reason, version); }
                 catch (Exception error) { LastError = error; Report("Automatic backup failed: " + error.Message); }
             }, System.Threading.Tasks.TaskScheduler.Default);
+    }
+
+    internal static bool HasBackgroundWork
+    {
+        get { lock (BackgroundGate) return !background.IsCompleted; }
     }
 
     // After a timeout, the worker still owns the queued writes and the caller can continue.
@@ -3977,7 +4454,7 @@ internal static class LocalProfileBackups
         catch (Exception error) { LastError = error; Report("Cleanup delete failed: " + path + ": " + error.Message); }
     }
 
-    private static void WriteVerified(string path, byte[] bytes, bool createNew)
+    private static void WriteVerified(string path, byte[] bytes, bool createNew, string expectedHash = null)
     {
         RejectLink(path);
         using (var stream = new FileStream(path, createNew ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.None))
@@ -3985,7 +4462,7 @@ internal static class LocalProfileBackups
             stream.Write(bytes, 0, bytes.Length);
             stream.Flush(true);
         }
-        if (Hash(File.ReadAllBytes(path)) != Hash(bytes))
+        if (Hash(File.ReadAllBytes(path)) != (expectedHash ?? Hash(bytes)))
             throw new IOException("Backup/restore temporary file verification failed.");
     }
 
@@ -4007,26 +4484,13 @@ internal static class LocalProfileBackups
         string directory = DirectoryFor(profilePath);
         RejectLink(directory);
         Directory.CreateDirectory(directory);
-        var valid = List(profilePath);
+        var valid = Scan(directory, out long maxSeq);
         Cleanup(directory);
         string hash = Hash(bytes);
         if (reason != "pre-restore" && valid.Count != 0 && valid[0].Sha256 == hash) return valid[0].Id;
-        long seq = valid.Count == 0 ? 0 : valid[0].Seq;
-        foreach (string existing in Directory.GetFiles(directory, "*.manifest"))
-        {
-            try
-            {
-                RejectLink(existing);
-                foreach (string line in File.ReadLines(existing, Utf8))
-                    if (line.StartsWith("seq=", StringComparison.Ordinal)
-                        && long.TryParse(line.Substring(4), NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) && parsed > seq)
-                        seq = parsed;
-            }
-            catch (Exception) { /* Reserve readable sequences even when the pair cannot be verified. */ }
-        }
-        seq = checked(seq + 1);
+        long seq = checked(Math.Max(maxSeq, valid.Count == 0 ? 0 : valid[0].Seq) + 1);
         string file = Path.Combine(directory, id + ".xml"), manifest = Path.Combine(directory, id + ".manifest");
-        WriteVerified(file + ".tmp", bytes, true);
+        WriteVerified(file + ".tmp", bytes, true, hash);
         FaultHook?.Invoke("data-written");
         File.Move(file + ".tmp", file);
         FaultHook?.Invoke("data-renamed");
@@ -4036,7 +4500,14 @@ internal static class LocalProfileBackups
         WriteVerified(manifest + ".tmp", metadata, true);
         FaultHook?.Invoke("manifest-written");
         File.Move(manifest + ".tmp", manifest);
-        Rotate(profilePath, id, protectedIds);
+        // Fail closed before rotation or returning an ID: a corrupt backup must never evict valid backups or satisfy pre-restore.
+        Entry writtenEntry = ReadEntry(directory, id);
+        valid.Add(writtenEntry);
+        valid.Sort((a, b) => {
+            int cmp = b.Seq.CompareTo(a.Seq);
+            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(b.Id, a.Id);
+        });
+        Rotate(directory, valid, id, protectedIds);
         return id;
     }
 
@@ -4049,16 +4520,14 @@ internal static class LocalProfileBackups
             if (!manifests.Contains(Path.GetFileNameWithoutExtension(file))) DeleteBestEffort(file);
     }
 
-    private static void Rotate(string profilePath, string written, ISet<string> protectedIds)
+    private static void Rotate(string directory, List<Entry> valid, string written, ISet<string> protectedIds)
     {
-        var valid = List(profilePath);
         var keep = new HashSet<string>(valid.Take(10).Select(entry => entry.Id), StringComparer.Ordinal) { written };
         if (protectedIds != null) keep.UnionWith(protectedIds);
         // Daily retention uses the seven most recent UTC days containing valid backups, without an age cutoff.
         foreach (var daily in valid.GroupBy(entry => entry.CreatedUtc.Date).OrderByDescending(group => group.Key).Take(7))
             keep.Add(daily.First().Id);
         foreach (var entry in valid.Where(entry => entry.Reason == "pre-restore").Take(3)) keep.Add(entry.Id);
-        string directory = DirectoryFor(profilePath);
         foreach (var entry in valid.Where(entry => !keep.Contains(entry.Id)))
         {
             // Keep the manifest if data could not be removed, so cleanup cannot mistake it for an orphan.
@@ -4075,6 +4544,8 @@ internal static class LocalProfileBackups
         bool replacing = false, replaced = false;
         try
         {
+            if (!WaitForBackground())
+                throw new InvalidOperationException("A background backup is still running; try restoring again shortly.");
             profilePath = Path.GetFullPath(profilePath);
             options = options ?? ProfileCatalog.OptionsBeside(profilePath);
             string directory = DirectoryFor(profilePath);
@@ -4232,4 +4703,124 @@ internal static class LocalProfileBackups
         finally { if (temporary != null && File.Exists(temporary)) DeleteBestEffort(temporary); }
     }
 #endif
+}
+
+// Tracks deferred quit requests (including profile-switch exit code 46) across main-thread ticks.
+// Never allows exit when a commit or backup drain throws or times out.
+internal sealed class DeferredQuitGate
+{
+    private readonly object gate = new object();
+    private bool active;
+    private int exitCode;
+    private double deadline;
+    private double nextRetryAt;
+    private string lastError;
+    private Action<string> onFailure;
+
+    internal void Request(int code, double now, double timeoutSeconds, Action<string> failureCallback, Action<int> quit)
+    {
+        lock (gate)
+        {
+            if (active && exitCode == code) return;
+            active = true;
+            exitCode = code;
+            deadline = now + Math.Max(0.0, timeoutSeconds);
+            nextRetryAt = now + 1.0;
+            lastError = null;
+            onFailure = failureCallback;
+        }
+        quit?.Invoke(code);
+    }
+
+    internal bool EvaluateWantsToQuit(double now, double timeoutSeconds,
+        Func<bool> waitCommits, Action flushSeen, Func<bool> waitBackups, Action<string> warn)
+    {
+        bool commitsDrained = false;
+        string error = null;
+        try { commitsDrained = waitCommits(); }
+        catch (Exception ex) { error = ex.Message; warn?.Invoke("Quit deferred: profile save drain failed: " + ex.Message); }
+        if (commitsDrained)
+        {
+            try { flushSeen?.Invoke(); }
+            catch (Exception ex) { warn?.Invoke("Quit seen-flush warning: " + ex.Message); }
+        }
+        bool backupsDrained = false;
+        if (commitsDrained)
+        {
+            try { backupsDrained = waitBackups(); }
+            catch (Exception ex) { error = ex.Message; warn?.Invoke("Quit deferred: background backup drain failed: " + ex.Message); }
+        }
+        if (commitsDrained && backupsDrained)
+        {
+            lock (gate)
+            {
+                active = false;
+                onFailure = null;
+                lastError = null;
+            }
+            return true;
+        }
+        lock (gate)
+        {
+            if (!active)
+            {
+                active = true;
+                exitCode = 0;
+                deadline = now + Math.Max(0.0, timeoutSeconds);
+                onFailure = null;
+            }
+            lastError = error ?? (commitsDrained ? "background backup still running" : "profile save still running");
+            nextRetryAt = error != null ? now + 1.0 : now;
+        }
+        if (error == null)
+            warn?.Invoke("Quit deferred: " + (commitsDrained ? "background backup still running" : "profile save still running"));
+        return false;
+    }
+
+    internal void Tick(double now, Func<bool> isBusy, Action<int> quit)
+    {
+        Action<string> failCallback = null;
+        string failReason = null;
+        int codeToQuit;
+        lock (gate)
+        {
+            if (!active) return;
+            if (now >= deadline)
+            {
+                if (onFailure != null)
+                {
+                    failCallback = onFailure;
+                    failReason = lastError ?? "timed out waiting for profile save or backup";
+                    active = false;
+                    onFailure = null;
+                    lastError = null;
+                }
+                else if (now < nextRetryAt) return;
+                else codeToQuit = exitCode;
+            }
+            else if (now < nextRetryAt) return;
+            else codeToQuit = exitCode;
+        }
+        if (failCallback != null)
+        {
+            failCallback(failReason);
+            return;
+        }
+        if (failReason != null) return;
+        bool busy;
+        try { busy = isBusy(); }
+        catch (Exception ex)
+        {
+            lock (gate) { lastError = ex.Message; nextRetryAt = now + 1.0; }
+            return;
+        }
+        if (busy) return;
+        lock (gate)
+        {
+            if (!active) return;
+            nextRetryAt = now + 1.0;
+            codeToQuit = exitCode;
+        }
+        quit?.Invoke(codeToQuit);
+    }
 }

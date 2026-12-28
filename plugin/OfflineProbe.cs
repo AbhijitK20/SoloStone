@@ -54,6 +54,11 @@ public sealed class OfflineProbe : BaseUnityPlugin
     private float nextStatus, nextScreenshotPoll;
     private double previousUpdateEnd;
     private OfflineLaunchContext launchContext;
+    private bool probeActive = true;
+
+    private static readonly DeferredQuitGate quitGate = new DeferredQuitGate();
+    internal static void RequestQuit(int exitCode, Action<string> onFailure = null) =>
+        quitGate.Request(exitCode, Time.realtimeSinceStartup, 30.0, onFailure, Application.Quit);
 
     private void Awake()
     {
@@ -64,20 +69,20 @@ public sealed class OfflineProbe : BaseUnityPlugin
 
     private void Fatal(Exception error)
     {
-        enabled = false;
+        probeActive = false;
 #if SOLOSTONE_INSTALLER
         if (error is InstallerRefusal refusal)
         {
             Logger.LogFatal("Installer launch refused: " + refusal.Message);
-            Application.Quit(refusal.ExitCode);
+            RequestQuit(refusal.ExitCode);
             return;
         }
 #endif
         Logger.LogFatal("Offline probe initialization failed: " + error);
 #if SOLOSTONE_INSTALLER
-        Application.Quit(InstallerRuntime.ExitCodeFor(error));
+        RequestQuit(InstallerRuntime.ExitCodeFor(error));
 #else
-        Application.Quit(42);
+        RequestQuit(42);
 #endif
     }
 
@@ -173,8 +178,8 @@ public sealed class OfflineProbe : BaseUnityPlugin
         StartupTiming.Mark("client-bindings");
         if (bindingFailure != null)
         {
-            enabled = false;
-            Application.Quit(ClientChecks.ExitBlocked);
+            probeActive = false;
+            RequestQuit(ClientChecks.ExitBlocked);
             return;
         }
 #endif
@@ -208,7 +213,19 @@ public sealed class OfflineProbe : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
         harmony.Patch(AccessTools.Method(typeof(Hearthstone.HearthstoneApplication), "Exit", Type.EmptyTypes),
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
-        Application.wantsToQuit += () => { TraceExit(); try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { } return true; };
+        Application.wantsToQuit += () => {
+            TraceExit();
+            bool allow = quitGate.EvaluateWantsToQuit(
+                Time.realtimeSinceStartup,
+                30.0,
+                () => LocalProfile.WaitForAllPendingCommits(),
+                () => NativeCollectionStatus.FlushPendingSeen(true, true),
+                () => LocalProfileBackups.WaitForBackground(),
+                message => Logger.LogWarning(message));
+            if (!allow) return false;
+            try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { }
+            return true;
+        };
         StartupTiming.Mark("login-guard-patches");
         Network.SetShouldBeConnectedToAurora(false);
 #if SOLOSTONE_INSTALLER
@@ -322,6 +339,7 @@ public sealed class OfflineProbe : BaseUnityPlugin
 #if !STANDARD_PROOF
         LocalProfileBackups.Log = message => diagnosticLog.LogWarning(message);
         LocalProfileBackups.BackgroundMatchBackups = true;
+        LocalProfileBackups.BackgroundAutomatic = true;
 #endif
         GoldenPilot.ConfigureLethalHost(launch.Deck);
         Logger.LogInfo("NPC_LETHAL_MODE host=" + (launch.Deck ? "deck" : "windows")
@@ -401,8 +419,8 @@ public sealed class OfflineProbe : BaseUnityPlugin
             if (step == ClientChecks.Step.Waiting) return;
             if (step != ClientChecks.Step.Passed)
             {
-                enabled = false;
-                Application.Quit(step == ClientChecks.Step.Stuck ? ClientChecks.ExitStuck : ClientChecks.ExitBlocked);
+                probeActive = false;
+                RequestQuit(step == ClientChecks.Step.Stuck ? ClientChecks.ExitStuck : ClientChecks.ExitBlocked);
                 return;
             }
 #if SOLOSTONE_RELEASE
@@ -412,8 +430,8 @@ public sealed class OfflineProbe : BaseUnityPlugin
                 Logger.LogError("NATIVE_UI_BLOCKED " + error);
                 try { ClientChecks.Refuse("native card audit", error.Message); }
                 catch (Exception reportError) { Logger.LogError("CLIENT_CHECK refusal report failed: " + reportError); }
-                enabled = false;
-                Application.Quit(ClientChecks.ExitBlocked);
+                probeActive = false;
+                RequestQuit(ClientChecks.ExitBlocked);
                 return;
             }
 #endif
@@ -490,8 +508,11 @@ public sealed class OfflineProbe : BaseUnityPlugin
     private void Update()
     {
 #if !STANDARD_PROOF
-        TickSaveHold();
-        if (!enabled || initializeGameplay != null) return;
+        if (probeActive) TickSaveHold();
+        quitGate.Tick(Time.realtimeSinceStartup, () => LocalProfile.HasAnyPendingCommit || LocalProfileBackups.HasBackgroundWork, Application.Quit);
+        if (!probeActive || initializeGameplay != null) return;
+#else
+        quitGate.Tick(Time.realtimeSinceStartup, () => LocalProfile.HasAnyPendingCommit || LocalProfileBackups.HasBackgroundWork, Application.Quit);
 #endif
         NativeReportUI.Update();
         if (startupMilestones) TraceStartupMilestones();

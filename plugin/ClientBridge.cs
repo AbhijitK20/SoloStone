@@ -34,6 +34,7 @@ internal static partial class ClientBridge
     private static bool localConnected;
     private static bool gameplayDisconnected;
     private static float stageTime;
+    private static bool stageTimeoutQuitRequested;
     private static NativeMatch match;
     // The match tracker's view of the running match (null outside one).
     internal static NativeMatch CurrentMatch => match;
@@ -611,10 +612,12 @@ internal static partial class ClientBridge
         NativePlaytest.Update(match, runId);
         if (staged && !requested && Time.realtimeSinceStartup - stageTime > 90)
         {
+            if (stageTimeoutQuitRequested) return;
             log.LogError("LOCAL_STAGE_TIMEOUT: native gameplay never requested match state");
             if (RecoverSpecialMatchStart(new TimeoutException("Gameplay did not request the match state."))) return;
+            stageTimeoutQuitRequested = true;
             LocalLadder.CancelUnstartedStage(message => log.LogError(message));
-            Application.Quit(44);
+            OfflineProbe.RequestQuit(44);
             return;
         }
         if (ready || LocalLadder.Profile == null || !GameDbf.IsLoaded || !SceneMgr.IsInitialized() || SceneMgr.Get().LoadingScreen == null
@@ -1626,6 +1629,7 @@ internal static partial class ClientBridge
 
     private static bool GetGameState()
     {
+        if (stageTimeoutQuitRequested) return false;
         if (!staged) return true;
         if (!requested)
         {
@@ -1638,7 +1642,7 @@ internal static partial class ClientBridge
                 log.LogError("LOCAL_MATCH_START_FAILED " + error);
                 if (RecoverSpecialMatchStart(error)) return false;
                 LocalLadder.CancelUnstartedStage(message => log.LogError(message));
-                Application.Quit(45);
+                OfflineProbe.RequestQuit(45);
                 return false;
             }
             LocalLadder.EngineStarted(message => log.LogError(message), match.FirstPlayer);

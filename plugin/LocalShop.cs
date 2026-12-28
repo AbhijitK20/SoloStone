@@ -606,14 +606,16 @@ public sealed class LocalShop
         && (!product.IsWildOffer || FairPackRules.IsKnown(FairPackRules.Wild)) ? product
         : throw new InvalidOperationException("Unknown shop product.");
     // V10 receipts are immutable; retired placeholders remain readable, never purchasable.
-    internal LocalShopProduct ReceiptProduct(string id)
+    internal LocalShopProduct ReceiptProduct(string id) => LocalProfile.Clone(ReceiptProductRef(id));
+    // Read-only internal lookup for receipt validation: never handed out or mutated.
+    internal LocalShopProduct ReceiptProductRef(string id)
     {
         if (AchievementExclusiveCosmetics.Find(id) != null)
             throw new InvalidOperationException("Achievement-exclusive cosmetics cannot have purchase receipts.");
         var current = id != null && productsById.TryGetValue(id, out var product)
             && (product.PackType != FairPackRules.Classic || FairPackRules.IsKnown(FairPackRules.Classic))
             && (!FairPackRules.IsWildPackType(product.PackType) || FairPackRules.IsKnown(product.PackType)) ? product : null;
-        if (current != null) return LocalProfile.Clone(current);
+        if (current != null) return current;
         if (id == "pack-classic") return new LocalShopProduct { Id = id, Kind = "Pack", PackType = FairPackRules.Classic, Price = 100, MinQuantity = 1, MaxQuantity = 50 };
         if (id == "pack-wild") return new LocalShopProduct { Id = id, Kind = "Pack", PackType = FairPackRules.Wild, Price = 100, MinQuantity = 1, MaxQuantity = 50 };
         if (id != null && id.StartsWith("pack-", StringComparison.Ordinal)) {
@@ -621,8 +623,8 @@ public sealed class LocalShop
             if (FairPackRules.IsWildPackType(candidate))
                 return new LocalShopProduct { Id = id, Kind = "Pack", PackType = candidate, Price = 100, MinQuantity = 1, MaxQuantity = 50 };
         }
-        if (id == "hero-mage") return Product("heroskin-HERO_08a");
-        if (id == "hero-warrior") return Product("heroskin-HERO_01a");
+        if (id == "hero-mage") return ProductRef("heroskin-HERO_08a");
+        if (id == "hero-warrior") return ProductRef("heroskin-HERO_01a");
         // Skins that became earn-only keep their historic purchase receipts valid whatever the catalogue lists.
         if (id != null && id.StartsWith("heroskin-", StringComparison.Ordinal) && LocalClassRewards.IsEarnOnlySkin(id.Substring(9)))
             return new LocalShopProduct { Id = id, Kind = "HeroSkin", Price = LegacyHeroSkinPrice, MinQuantity = 1, MaxQuantity = 1,
@@ -650,7 +652,7 @@ public sealed class LocalShop
         if (id != null && id.StartsWith("pet-", StringComparison.Ordinal) && KnownPet(id.Substring(4)))
             return new LocalShopProduct { Id = id, Kind = "Pet", Price = 5000, MinQuantity = 1, MaxQuantity = 1,
                 Pet = id.Substring(4), NativeId = PetNativeId(id.Substring(4)) };
-        return Product(id);
+        return ProductRef(id);
     }
     public DeckRecipe Recipe(string id) => LocalProfile.Clone(RecipeRef(id));
     internal DeckRecipe RecipeRef(string id) => Library.FindRecipe(id) ?? throw new InvalidOperationException("Unknown shop recipe.");
@@ -977,59 +979,171 @@ public sealed partial class LocalProfile
     // Non-copying, per frame: the native kit badges (#57).
     public bool HasUnredeemedDeckKit => data.DeckKits.Any(k => !k.RedeemedPurchaseSequence.HasValue);
 
+    internal sealed class PreparedPurchase {
+        internal bool IsReplay;
+        internal bool Finalized;
+        internal LocalProfile Owner;
+        internal LocalProfileData Previous, Next;
+        internal LocalPurchaseReceipt Receipt;
+        internal string[] FoldedSeen;
+    }
+
     // expectedPrice is the current price BEFORE the kit allowance, including on request replay.
     public LocalPurchaseReceipt Purchase(string productId, int quantity, int expectedPrice, string requestId, string kitId = null) {
-        if (!LocalShop.ValidId(requestId)) throw new InvalidOperationException("A purchase request ID is required.");
-        var existing = data.Purchases.SingleOrDefault(r => r.RequestId == requestId);
-        if (existing != null) {
-            if (existing.ProductId != productId || existing.Quantity != quantity || existing.PriceBeforeKit != expectedPrice || existing.KitId != kitId)
-                throw new InvalidOperationException("Conflicting purchase request ID.");
-            return Clone(existing);
+        var prepared = PreparePurchase(productId, quantity, expectedPrice, requestId, kitId);
+        if (prepared.IsReplay) return prepared.Receipt;
+        try
+        {
+            var written = ExecutePreparedPurchase(prepared);
+            return CompletePreparedPurchase(prepared, written);
         }
-        var product = LocalShop.Default.Product(productId);
-        int price = Price(LocalShop.Default, data, product, quantity, profileOptions.AllCosmetics, purchasing: true);
-        if (expectedPrice != price) throw new InvalidOperationException("Shop price changed; refresh the purchase.");
-        var kit = kitId == null ? null : data.DeckKits.SingleOrDefault(k => k.Id == kitId);
-        if (kitId != null && (product.Kind != "Deck" || kit == null || kit.RedeemedPurchaseSequence.HasValue))
-            throw new InvalidOperationException("Deck kit is unknown, redeemed, or not valid for this product.");
-        int goldPaid = Math.Max(0, price - (kit?.GoldCap ?? 0));
-        if (!profileOptions.InfiniteGold && data.GoldBalance < goldPaid) throw new InvalidOperationException("Not enough local gold.");
-        if ((product.Kind == "Recipe" && data.OwnedRecipes.Contains(product.RecipeId))
-            || (product.Kind == "Deck" && (price == 0 || HasDeckReceipt(product.RecipeId)))
-            || (product.Kind == "CardBack" && OwnsCardBack(product.CardBack.Value))
-            || (product.Kind == "Coin" && OwnsCoin(product.Coin.Value))
-            || (product.Kind == "HeroSkin" && OwnsHeroSkin(product.HeroSkin))
-            || (product.Kind == "HubTheme" && OwnsHubTheme(product.HubTheme))
-            || (product.Kind == "Board" && OwnsBoard(product.Board.Value))
-            || (product.Kind == "Pet" && OwnsPet(product.Pet)))
-            throw new InvalidOperationException("Shop item already owned.");
-        if (product.Kind == "Deck" && data.PackRevealPending) throw new InvalidOperationException("A native pack reveal is pending.");
-        var next = Snapshot();
-        var receipt = new LocalPurchaseReceipt { Sequence = checked(next.PurchaseSequence + 1), RequestId = requestId,
-            CatalogVersion = LocalShop.Default.Version, ProductId = productId, Kind = product.Kind, Quantity = quantity, GoldPaid = goldPaid, PriceBeforeKit = price, KitId = kitId };
-        if (!profileOptions.InfiniteGold) next.GoldBalance = checked(next.GoldBalance - goldPaid);
-        if (kit != null) next.DeckKits.Single(k => k.Id == kitId).RedeemedPurchaseSequence = receipt.Sequence;
-        switch (product.Kind) {
-            case "Pack":
-                AddPacks(next, product.PackType, quantity);
-                receipt.Granted.Packs.Add(new LocalPackCount { PackType = product.PackType, Count = quantity }); break;
-            case "Recipe":
-                next.OwnedRecipes.Add(product.RecipeId); receipt.Granted.RecipeId = product.RecipeId; break;
-            case "Deck": GrantDeck(next, product, receipt, profileOptions.AllCosmetics); break;
-            case "CardBack": next.OwnedCardBacks.Add(product.CardBack.Value); receipt.Granted.CardBack = product.CardBack; break;
-            case "Coin": next.OwnedCoins.Add(product.Coin.Value); receipt.Granted.Coin = product.Coin; break;
-            case "HeroSkin": GrantHeroSkin(next, product.HeroSkin); receipt.Granted.HeroSkin = product.HeroSkin; break;
-            // Owner 2026-10-25: buying a theme or board equips it in the same commit.
-            case "HubTheme": next.OwnedHubThemes.Add(product.HubTheme); next.SelectedHubTheme = product.HubTheme; receipt.Granted.HubTheme = product.HubTheme; break;
-            case "Board": next.OwnedBoards.Add(product.Board.Value); next.SelectedBoard = product.Board.Value; receipt.Granted.Board = product.Board; break;
-            case "Pet": next.OwnedPets.Add(product.Pet); next.PetProgress.Add(new LocalPetProgress { Pet = product.Pet }); next.SelectedPet = product.Pet; receipt.Granted.Pet = product.Pet; break;
+        catch
+        {
+            AbortPreparedPurchase(prepared);
+            throw;
         }
-        next.PurchaseSequence = receipt.Sequence;
-        next.Purchases.Add(receipt);
-        ReconcileCollectionAchievement(next);
-        Commit(next);
-        Backup("purchase");
-        return Clone(receipt);
+    }
+
+    internal PreparedPurchase PreparePurchase(string productId, int quantity, int expectedPrice, string requestId, string kitId = null) {
+        var reservation = ReserveCommit();
+        bool handedOff = false;
+        try
+        {
+            if (!LocalShop.ValidId(requestId)) throw new InvalidOperationException("A purchase request ID is required.");
+            var existing = data.Purchases.SingleOrDefault(r => r.RequestId == requestId);
+            if (existing != null) {
+                if (existing.ProductId != productId || existing.Quantity != quantity || existing.PriceBeforeKit != expectedPrice || existing.KitId != kitId)
+                    throw new InvalidOperationException("Conflicting purchase request ID.");
+                return new PreparedPurchase { IsReplay = true, Finalized = true, Owner = this, Receipt = Copy(existing) };
+            }
+            var product = LocalShop.Default.ProductRef(productId);
+            int price = Price(LocalShop.Default, data, product, quantity, profileOptions.AllCosmetics, purchasing: true);
+            if (expectedPrice != price) throw new InvalidOperationException("Shop price changed; refresh the purchase.");
+            var kit = kitId == null ? null : data.DeckKits.SingleOrDefault(k => k.Id == kitId);
+            if (kitId != null && (product.Kind != "Deck" || kit == null || kit.RedeemedPurchaseSequence.HasValue))
+                throw new InvalidOperationException("Deck kit is unknown, redeemed, or not valid for this product.");
+            int goldPaid = Math.Max(0, price - (kit?.GoldCap ?? 0));
+            if (!profileOptions.InfiniteGold && data.GoldBalance < goldPaid) throw new InvalidOperationException("Not enough local gold.");
+            if ((product.Kind == "Recipe" && data.OwnedRecipes.Contains(product.RecipeId))
+                || (product.Kind == "Deck" && (price == 0 || HasDeckReceipt(product.RecipeId)))
+                || (product.Kind == "CardBack" && OwnsCardBack(product.CardBack.Value))
+                || (product.Kind == "Coin" && OwnsCoin(product.Coin.Value))
+                || (product.Kind == "HeroSkin" && OwnsHeroSkin(product.HeroSkin))
+                || (product.Kind == "HubTheme" && OwnsHubTheme(product.HubTheme))
+                || (product.Kind == "Board" && OwnsBoard(product.Board.Value))
+                || (product.Kind == "Pet" && OwnsPet(product.Pet)))
+                throw new InvalidOperationException("Shop item already owned.");
+            if (product.Kind == "Deck" && data.PackRevealPending) throw new InvalidOperationException("A native pack reveal is pending.");
+            string[] foldedSeen = SnapshotPendingSeen();
+            var next = Snapshot();
+            var receipt = new LocalPurchaseReceipt { Sequence = checked(next.PurchaseSequence + 1), RequestId = requestId,
+                CatalogVersion = LocalShop.Default.Version, ProductId = productId, Kind = product.Kind, Quantity = quantity, GoldPaid = goldPaid, PriceBeforeKit = price, KitId = kitId };
+            if (!profileOptions.InfiniteGold) next.GoldBalance = checked(next.GoldBalance - goldPaid);
+            if (kit != null) next.DeckKits.Single(k => k.Id == kitId).RedeemedPurchaseSequence = receipt.Sequence;
+            switch (product.Kind) {
+                case "Pack":
+                    AddPacks(next, product.PackType, quantity);
+                    receipt.Granted.Packs.Add(new LocalPackCount { PackType = product.PackType, Count = quantity }); break;
+                case "Recipe":
+                    next.OwnedRecipes.Add(product.RecipeId); receipt.Granted.RecipeId = product.RecipeId; break;
+                case "Deck": GrantDeck(next, product, receipt, profileOptions.AllCosmetics); break;
+                case "CardBack": next.OwnedCardBacks.Add(product.CardBack.Value); receipt.Granted.CardBack = product.CardBack; break;
+                case "Coin": next.OwnedCoins.Add(product.Coin.Value); receipt.Granted.Coin = product.Coin; break;
+                case "HeroSkin": GrantHeroSkin(next, product.HeroSkin); receipt.Granted.HeroSkin = product.HeroSkin; break;
+                // Owner 2026-10-25: buying a theme or board equips it in the same commit.
+                case "HubTheme": next.OwnedHubThemes.Add(product.HubTheme); next.SelectedHubTheme = product.HubTheme; receipt.Granted.HubTheme = product.HubTheme; break;
+                case "Board": next.OwnedBoards.Add(product.Board.Value); next.SelectedBoard = product.Board.Value; receipt.Granted.Board = product.Board; break;
+                case "Pet": next.OwnedPets.Add(product.Pet); next.PetProgress.Add(new LocalPetProgress { Pet = product.Pet }); next.SelectedPet = product.Pet; receipt.Granted.Pet = product.Pet; break;
+            }
+            next.PurchaseSequence = receipt.Sequence;
+            next.Purchases.Add(receipt);
+            if (receipt.Granted.Cards.Count != 0) ReconcileCollectionAchievement(next);
+            handedOff = true;
+            return new PreparedPurchase { Owner = this, Previous = data, Next = next, Receipt = receipt, FoldedSeen = foldedSeen };
+        }
+        finally
+        {
+            if (!handedOff) ReleaseCommit(reservation);
+        }
+    }
+
+    internal CommitWriteResult ExecutePreparedPurchase(PreparedPurchase prepared) =>
+        ExecuteCommitOnDisk(prepared.Next, prepared.Previous, allowRecoveredResult: false);
+
+    internal System.Threading.Tasks.Task<CommitWriteResult> BeginPreparedPurchaseCommit(PreparedPurchase prepared)
+    {
+        if (prepared == null || !ReferenceEquals(prepared.Owner, this))
+            throw new InvalidOperationException("Prepared purchase does not belong to this profile.");
+        System.Threading.Tasks.Task<CommitWriteResult> task;
+        Action<CommitWriteResult> apply;
+        Action abort;
+        bool attachDisposeFinalizer;
+        lock (commitGate)
+        {
+            if (prepared.Finalized) throw new InvalidOperationException("Prepared purchase was already finalized.");
+            if (activeCommitTask != null) throw new InvalidOperationException("A profile save is already in progress.");
+            BeforeStartPurchaseWorkerHook?.Invoke();
+            task = System.Threading.Tasks.Task.Run(() => ExecuteCommitOnDisk(prepared.Next, prepared.Previous, allowRecoveredResult: true));
+            activeCommitTask = task;
+            if (activeFinalization == null)
+                activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            apply = written => CompletePreparedPurchase(prepared, written);
+            abort = () => AbortPreparedPurchase(prepared);
+            activeCommitApply = apply;
+            activeCommitAbort = abort;
+            attachDisposeFinalizer = disposing;
+        }
+        if (attachDisposeFinalizer)
+            task.ContinueWith(completed => FinalizeCommitTask(completed, apply, abort),
+                System.Threading.Tasks.TaskScheduler.Default);
+        return task;
+    }
+
+    internal LocalPurchaseReceipt CompletePreparedPurchase(PreparedPurchase prepared, CommitWriteResult written) {
+        if (prepared == null || !ReferenceEquals(prepared.Owner, this))
+            throw new InvalidOperationException("Prepared purchase does not belong to this profile.");
+        bool applied = false;
+        System.Threading.Tasks.TaskCompletionSource<bool> completion = null;
+        lock (commitGate)
+        {
+            if (!prepared.Finalized)
+            {
+                prepared.Finalized = true;
+                ApplyCommitted(written, prepared.FoldedSeen ?? Array.Empty<string>());
+                completion = activeFinalization;
+                applied = true;
+            }
+        }
+        if (applied)
+        {
+            try
+            {
+                BeforePurchaseBackupHook?.Invoke();
+                Backup("purchase");
+            }
+            finally
+            {
+                ReleaseCommit(completion);
+            }
+        }
+        return Copy(prepared.Receipt);
+    }
+
+    internal void AbortPreparedPurchase(PreparedPurchase prepared) {
+        if (prepared == null || !ReferenceEquals(prepared.Owner, this)) return;
+        System.Threading.Tasks.TaskCompletionSource<bool> completion;
+        lock (commitGate)
+        {
+            if (prepared.Finalized) return;
+            prepared.Finalized = true;
+            commitInFlight = false;
+            activeCommitTask = null;
+            activeCommitApply = null;
+            activeCommitAbort = null;
+            completion = activeFinalization;
+            activeFinalization = null;
+        }
+        completion?.TrySetResult(true);
     }
 
     // Ready-made decks and starter claims use the same ownership rules. Core unlocks are
@@ -1057,7 +1171,7 @@ public sealed partial class LocalProfile
     // What buying a ready-made deck grants (shared by Purchase and the Sandbox All decks creation option): the missing Normal
     // copies (locked Core copies join the Core grant ledger), the recipe and a matching or new personal deck.
     private static void GrantDeck(LocalProfileData next, LocalShopProduct product, LocalPurchaseReceipt receipt, bool allCosmetics) {
-        var recipe = LocalShop.Default.Recipe(product.RecipeId);
+        var recipe = LocalShop.Default.RecipeRef(product.RecipeId);
         // Premium copies count as owned (any version); only the missing Normal copies are granted.
         var build = LocalShop.Default.Library.BuildDeck(recipe,
             RecipeLibrary.OwnedCount(OwnedAnyVersion(next, allCosmetics)));
@@ -1568,7 +1682,7 @@ public sealed partial class LocalProfile
                     || r.PriceBeforeKit != 0 || r.GoldPaid != 0 || r.KitId != null
                 : r.Kind == "Deck" && r.PriceBeforeKit <= 0)
                 throw new InvalidOperationException("Invalid Sandbox deck receipt.");
-            var product = LocalShop.Default.ReceiptProduct(r.ProductId); var g = r.Granted;
+            var product = LocalShop.Default.ReceiptProductRef(r.ProductId); var g = r.Granted;
             if (r.Kind != product.Kind || r.Quantity < product.MinQuantity || r.Quantity > product.MaxQuantity
                 || g.Packs == null || g.Cards == null || g.Packs.Count != (r.Kind == "Pack" ? 1 : 0)
                 || (r.Kind != "Deck" && g.Cards.Count != 0) || g.RecipeId != product.RecipeId

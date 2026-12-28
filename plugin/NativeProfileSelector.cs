@@ -293,7 +293,13 @@ internal static class NativeProfileSelector
         {
             ProfileCatalog.RequestRelaunch(launch.RootProfilePath, launch.RunId, id);
             NativeCollectionStatus.FlushPendingSeen(true, true);
-            quitting = true; popup?.ShowLoading(); Application.Quit(46);
+            quitting = true; popup?.ShowLoading();
+            OfflineProbe.RequestQuit(46, reason =>
+            {
+                quitting = false;
+                popup?.Open(false);
+                ShowError("Save switch could not finish while a save or backup was still running: " + reason);
+            });
         }
         catch (Exception error) { ShowError(error.Message); }
     }
@@ -318,7 +324,14 @@ internal static class NativeProfileSelector
             }
             ProfileCatalog.RequestRelaunch(launch.RootProfilePath, launch.RunId, slot.Id);
             NativeCollectionStatus.FlushPendingSeen(true, true);
-            quitting = true; popup?.ShowLoading(); Application.Quit(46);
+            quitting = true; popup?.ShowLoading();
+            OfflineProbe.RequestQuit(46, reason =>
+            {
+                quitting = false;
+                popup?.Open(false);
+                ShowError(LocalUiText.Format("save.error.create", "Save creation/opening did not finish. Retry or choose another. {0}",
+                    SaveMenuText.Error(reason)));
+            });
         }
         catch (Exception error)
         {
