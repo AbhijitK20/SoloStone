@@ -255,6 +255,8 @@ public sealed class LocalClassXp
 
 public sealed class LocalProfileData
 {
+    [System.Xml.Serialization.XmlIgnore]
+    internal LocalProfileData SourceLedger;
     public ArenaRun ArenaRun;
     public bool ShouldSerializeArenaRun() => ArenaRun != null;
     public ArenaRun ClassicArenaRun;
@@ -925,6 +927,7 @@ public sealed partial class LocalProfile : IDisposable
     internal static Action BeforePurchaseBackupHook = null;
     internal static Action<string> BeforeCommitBackupHook = null;
     internal static Action BeforeStartPurchaseWorkerHook = null;
+    internal static Action BeforeCommitReserveHook = null;
 
     public LocalMatchRecord Pending => Copy(data.Pending);
     public IReadOnlyList<LocalMatchRecord> History => data.Matches.Select(Copy).ToArray();
@@ -2580,105 +2583,119 @@ public sealed partial class LocalProfile : IDisposable
             Name = deck.Name, Hero = deck.Hero, Cards = deck.Cards.ToList()
         } };
 
-    private LocalProfileData Snapshot() => new LocalProfileData {
-        Version = CurrentVersion, GrindTier = data.GrindTier, NpcDifficulty = data.NpcDifficulty,
-        ArenaRun = data.ArenaRun?.Copy(),
-        ClassicArenaRun = data.ClassicArenaRun?.Copy(),
-        UndergroundArenaRun = data.UndergroundArenaRun?.Copy(),
-        UndergroundArenaRating = data.UndergroundArenaRating,
-        RegularArenaRating = data.RegularArenaRating,
-        RegularArenaLifetimeWins = data.RegularArenaLifetimeWins,
-        ArenaReceipts = data.ArenaReceipts.Select(row => row.Copy()).ToList(),
-        ArenaEntryRequestIds = data.ArenaEntryRequestIds.ToList(),
-        MasteryGrants = data.MasteryGrants.Select(LocalCardMastery.Clone).ToList(),
-        ClassRewardGrants = data.ClassRewardGrants.Select(Copy).ToList(),
-        PortraitGrants = data.PortraitGrants.Select(Copy).ToList(),
-        PremiumCollection = data.PremiumCollection.Select(Copy).ToList(),
-        CoreScheduleVersion = data.CoreScheduleVersion,
-        CoreGrants = data.CoreGrants.Select(Copy).ToList(),
-        ClassXp = data.ClassXp.Select(entry => new LocalClassXp { Hero = entry.Hero, Xp = entry.Xp }).ToList(),
-        Pending = Copy(data.Pending),
-        Matches = data.Matches.Select(Copy).ToList(),
-        GoldBalance = data.GoldBalance,
-        UnopenedPacks = data.UnopenedPacks.Select(Copy).ToList(),
-        PackCounters = data.PackCounters.Select(Copy).ToList(),
-        DustBalance = data.DustBalance, CraftSequence = data.CraftSequence, LastCraft = Copy(data.LastCraft),
-        LadderState = Copy(data.LadderState), LadderRuleVersion = data.LadderRuleVersion,
-        ClassicLadderState = Copy(data.ClassicLadderState), ClassicLadderRuleVersion = data.ClassicLadderRuleVersion,
-        ClassicLadderCalibration = data.ClassicLadderCalibration == null ? null : new LocalLadderCalibration {
-            Version = data.ClassicLadderCalibration.Version, MatchCount = data.ClassicLadderCalibration.MatchCount
+    private LocalProfileData Snapshot()
+    {
+        var source = data;
+        return new LocalProfileData {
+        SourceLedger = source,
+        Version = CurrentVersion, GrindTier = source.GrindTier, NpcDifficulty = source.NpcDifficulty,
+        ArenaRun = source.ArenaRun?.Copy(),
+        ClassicArenaRun = source.ClassicArenaRun?.Copy(),
+        UndergroundArenaRun = source.UndergroundArenaRun?.Copy(),
+        UndergroundArenaRating = source.UndergroundArenaRating,
+        RegularArenaRating = source.RegularArenaRating,
+        RegularArenaLifetimeWins = source.RegularArenaLifetimeWins,
+        ArenaReceipts = source.ArenaReceipts.Select(row => row.Copy()).ToList(),
+        ArenaEntryRequestIds = source.ArenaEntryRequestIds.ToList(),
+        MasteryGrants = source.MasteryGrants.Select(LocalCardMastery.Clone).ToList(),
+        ClassRewardGrants = source.ClassRewardGrants.Select(Copy).ToList(),
+        PortraitGrants = source.PortraitGrants.Select(Copy).ToList(),
+        PremiumCollection = source.PremiumCollection.Select(Copy).ToList(),
+        CoreScheduleVersion = source.CoreScheduleVersion,
+        CoreGrants = source.CoreGrants.Select(Copy).ToList(),
+        ClassXp = source.ClassXp.Select(entry => new LocalClassXp { Hero = entry.Hero, Xp = entry.Xp }).ToList(),
+        Pending = Copy(source.Pending),
+        Matches = source.Matches.Select(Copy).ToList(),
+        GoldBalance = source.GoldBalance,
+        UnopenedPacks = source.UnopenedPacks.Select(Copy).ToList(),
+        PackCounters = source.PackCounters.Select(Copy).ToList(),
+        DustBalance = source.DustBalance, CraftSequence = source.CraftSequence, LastCraft = Copy(source.LastCraft),
+        LadderState = Copy(source.LadderState), LadderRuleVersion = source.LadderRuleVersion,
+        ClassicLadderState = Copy(source.ClassicLadderState), ClassicLadderRuleVersion = source.ClassicLadderRuleVersion,
+        ClassicLadderCalibration = source.ClassicLadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = source.ClassicLadderCalibration.Version, MatchCount = source.ClassicLadderCalibration.MatchCount
         },
-        ClassicLegendDeck = Copy(data.ClassicLegendDeck),
-        ClassicCasualRating = data.ClassicCasualRating,
-        WildLadderState = Copy(data.WildLadderState), WildLadderRuleVersion = data.WildLadderRuleVersion,
-        WildLadderCalibration = data.WildLadderCalibration == null ? null : new LocalLadderCalibration {
-            Version = data.WildLadderCalibration.Version, MatchCount = data.WildLadderCalibration.MatchCount
+        ClassicLegendDeck = Copy(source.ClassicLegendDeck),
+        ClassicCasualRating = source.ClassicCasualRating,
+        WildLadderState = Copy(source.WildLadderState), WildLadderRuleVersion = source.WildLadderRuleVersion,
+        WildLadderCalibration = source.WildLadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = source.WildLadderCalibration.Version, MatchCount = source.WildLadderCalibration.MatchCount
         },
-        WildLegendDeck = Copy(data.WildLegendDeck),
-        WildCasualRating = data.WildCasualRating, CasualRating = data.CasualRating, PlayMode = data.PlayMode,
-        StandardSeason = data.StandardSeason, ClassicSeason = data.ClassicSeason, WildSeason = data.WildSeason,
-        StandardSeasonResetMatch = data.StandardSeasonResetMatch, ClassicSeasonResetMatch = data.ClassicSeasonResetMatch,
-        WildSeasonResetMatch = data.WildSeasonResetMatch,
-        SeasonCashIns = data.SeasonCashIns.Select(SeasonCopy).ToList(),
-        LadderCalibration = data.LadderCalibration == null ? null : new LocalLadderCalibration {
-            Version = data.LadderCalibration.Version, MatchCount = data.LadderCalibration.MatchCount
+        WildLegendDeck = Copy(source.WildLegendDeck),
+        WildCasualRating = source.WildCasualRating, CasualRating = source.CasualRating, PlayMode = source.PlayMode,
+        StandardSeason = source.StandardSeason, ClassicSeason = source.ClassicSeason, WildSeason = source.WildSeason,
+        StandardSeasonResetMatch = source.StandardSeasonResetMatch, ClassicSeasonResetMatch = source.ClassicSeasonResetMatch,
+        WildSeasonResetMatch = source.WildSeasonResetMatch,
+        SeasonCashIns = source.SeasonCashIns.Select(SeasonCopy).ToList(),
+        LadderCalibration = source.LadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = source.LadderCalibration.Version, MatchCount = source.LadderCalibration.MatchCount
         },
-        Achievements = Copy(data.Achievements), PendingNonMatchAchievementNoticeId = data.PendingNonMatchAchievementNoticeId,
-        DungeonRunFeatUnlocks = data.DungeonRunFeatUnlocks.Select(row => new LocalDungeonRunFeatUnlock {
+        Achievements = Copy(source.Achievements), PendingNonMatchAchievementNoticeId = source.PendingNonMatchAchievementNoticeId,
+        DungeonRunFeatUnlocks = source.DungeonRunFeatUnlocks.Select(row => new LocalDungeonRunFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        MonsterHuntFeatUnlocks = data.MonsterHuntFeatUnlocks.Select(row => new LocalMonsterHuntFeatUnlock {
+        MonsterHuntFeatUnlocks = source.MonsterHuntFeatUnlocks.Select(row => new LocalMonsterHuntFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        SoloBrawlFeatUnlocks = data.SoloBrawlFeatUnlocks.Select(row => new LocalSoloBrawlFeatUnlock {
+        SoloBrawlFeatUnlocks = source.SoloBrawlFeatUnlocks.Select(row => new LocalSoloBrawlFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        DalaranHeistFeatUnlocks = data.DalaranHeistFeatUnlocks.Select(row => new LocalDalaranHeistFeatUnlock {
+        DalaranHeistFeatUnlocks = source.DalaranHeistFeatUnlocks.Select(row => new LocalDalaranHeistFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        TombsOfTerrorFeatUnlocks = data.TombsOfTerrorFeatUnlocks.Select(row => new LocalTombsOfTerrorFeatUnlock {
+        TombsOfTerrorFeatUnlocks = source.TombsOfTerrorFeatUnlocks.Select(row => new LocalTombsOfTerrorFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        CoopStats = data.CoopStats.Select(row => new LocalCoopStats {
+        CoopStats = source.CoopStats.Select(row => new LocalCoopStats {
             Id = row.Id, Wins = row.Wins, DebugWins = row.DebugWins }).ToList(),
-        CoopFeatUnlocks = data.CoopFeatUnlocks.Select(row => new LocalCoopFeatUnlock {
+        CoopFeatUnlocks = source.CoopFeatUnlocks.Select(row => new LocalCoopFeatUnlock {
             Id = row.Id, UnlockedUtc = row.UnlockedUtc, Shown = row.Shown, Unclaimed = row.Unclaimed }).ToList(),
-        PendingAchievementToastMatchIds = AchievementToastIds(data).ToList(), PendingAchievementToastMatchIdsSpecified = true,
-        CardTokens = Copy(data.CardTokens), DeckKits = data.DeckKits.Select(Copy).ToList(), Trophies = data.Trophies.Select(Copy).ToList(),
-        LegendDeck = Copy(data.LegendDeck), MilestoneCatchUp = Copy(data.MilestoneCatchUp), Welcome = Copy(data.Welcome),
-        HiddenLoaners = (data.HiddenLoaners ?? new List<string>()).ToList(),
-        ClaimedStandardStarter = data.ClaimedStandardStarter, ClaimedClassicStarter = data.ClaimedClassicStarter,
-        SeenMassPackTooltip = data.SeenMassPackTooltip,
-        SeenDeathKnightTips = data.SeenDeathKnightTips,
-        SeenRemoveCardTip = data.SeenRemoveCardTip,
-        Runs = (data.Runs ?? new List<LocalRunSlot>()).Select(Copy).ToList(),
-        PurchaseSequence = data.PurchaseSequence, Purchases = data.Purchases.Select(Copy).ToList(),
-        OwnedCoins = data.OwnedCoins.ToList(), FavoriteCoins = data.FavoriteCoins.ToList(),
-        OwnedRecipes = data.OwnedRecipes.ToList(), OwnedCardBacks = data.OwnedCardBacks.ToList(),
-        OwnedHeroSkins = data.OwnedHeroSkins.ToList(), FavoriteCardBacks = data.FavoriteCardBacks.ToList(),
-        SandboxPortraitGrants = data.SandboxPortraitGrants.ToList(),
-        FavoriteHeroSkins = data.FavoriteHeroSkins.Select(Copy).ToList(),
-        OwnedHubThemes = data.OwnedHubThemes.ToList(), SelectedHubTheme = data.SelectedHubTheme,
-        OwnedBoards = data.OwnedBoards.ToList(), SelectedBoard = data.SelectedBoard,
-        OwnedPets = data.OwnedPets.ToList(), SelectedPet = data.SelectedPet,
-        PetProgress = CopyPetProgress(data).ToList(),
-        PackSeed = data.PackSeed,
-        PackSequence = data.PackSequence,
-        Collection = data.Collection.Select(Copy).ToList(),
-        CustomDecks = data.CustomDecks.Select(Copy).ToList(),
-        NextCustomDeckId = data.NextCustomDeckId,
-        LastPack = Copy(data.LastPack),
-        PackRevealPending = data.PackRevealPending,
-        PackBatch = (data.PackBatch ?? new List<LocalPackResult>()).Select(Copy).ToList(),
-        PendingRewardPresentationId = data.PendingRewardPresentationId,
+        PendingAchievementToastMatchIds = AchievementToastIds(source).ToList(), PendingAchievementToastMatchIdsSpecified = true,
+        CardTokens = Copy(source.CardTokens), DeckKits = source.DeckKits.Select(Copy).ToList(), Trophies = source.Trophies.Select(Copy).ToList(),
+        LegendDeck = Copy(source.LegendDeck), MilestoneCatchUp = Copy(source.MilestoneCatchUp), Welcome = Copy(source.Welcome),
+        HiddenLoaners = (source.HiddenLoaners ?? new List<string>()).ToList(),
+        ClaimedStandardStarter = source.ClaimedStandardStarter, ClaimedClassicStarter = source.ClaimedClassicStarter,
+        SeenMassPackTooltip = source.SeenMassPackTooltip,
+        SeenDeathKnightTips = source.SeenDeathKnightTips,
+        SeenRemoveCardTip = source.SeenRemoveCardTip,
+        Runs = (source.Runs ?? new List<LocalRunSlot>()).Select(Copy).ToList(),
+        PurchaseSequence = source.PurchaseSequence, Purchases = source.Purchases.Select(Copy).ToList(),
+        OwnedCoins = source.OwnedCoins.ToList(), FavoriteCoins = source.FavoriteCoins.ToList(),
+        OwnedRecipes = source.OwnedRecipes.ToList(), OwnedCardBacks = source.OwnedCardBacks.ToList(),
+        OwnedHeroSkins = source.OwnedHeroSkins.ToList(), FavoriteCardBacks = source.FavoriteCardBacks.ToList(),
+        SandboxPortraitGrants = source.SandboxPortraitGrants.ToList(),
+        FavoriteHeroSkins = source.FavoriteHeroSkins.Select(Copy).ToList(),
+        OwnedHubThemes = source.OwnedHubThemes.ToList(), SelectedHubTheme = source.SelectedHubTheme,
+        OwnedBoards = source.OwnedBoards.ToList(), SelectedBoard = source.SelectedBoard,
+        OwnedPets = source.OwnedPets.ToList(), SelectedPet = source.SelectedPet,
+        PetProgress = CopyPetProgress(source).ToList(),
+        PackSeed = source.PackSeed,
+        PackSequence = source.PackSequence,
+        Collection = source.Collection.Select(Copy).ToList(),
+        CustomDecks = source.CustomDecks.Select(Copy).ToList(),
+        NextCustomDeckId = source.NextCustomDeckId,
+        LastPack = Copy(source.LastPack),
+        PackRevealPending = source.PackRevealPending,
+        PackBatch = (source.PackBatch ?? new List<LocalPackResult>()).Select(Copy).ToList(),
+        PendingRewardPresentationId = source.PendingRewardPresentationId,
         // Viewed cards queued by MarkSeen fold in here, ahead of whatever the caller changes next: exactly the
         // order one commit per viewed card would have produced.
-        UnseenCards = (data.UnseenCards ?? new List<LocalCardSeen>()).Where(row => !pendingSeen.Contains(SeenKey(row.Id, row.Premium))).Select(Copy).ToList()
-    };
+        UnseenCards = (source.UnseenCards ?? new List<LocalCardSeen>()).Where(row => !pendingSeen.Contains(SeenKey(row.Id, row.Premium))).Select(Copy).ToList()
+        };
+    }
 
     internal Action<string> CommitFailure;
 
     internal T CommitChange<T>(Func<LocalProfileData, T> change)
     {
-        var next = Snapshot();
-        T result = change(next);
-        Commit(next);
-        return result;
+        var reservation = ReserveCommit();
+        try
+        {
+            var next = Snapshot();
+            T result = change(next);
+            var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
+            ApplyCommitted(written, null);
+            return result;
+        }
+        finally
+        {
+            ReleaseCommit(reservation);
+        }
     }
 
     internal sealed class CommitWriteResult
@@ -2691,13 +2708,15 @@ public sealed partial class LocalProfile : IDisposable
 
     private string[] SnapshotPendingSeen() => pendingSeen.Count == 0 ? Array.Empty<string>() : pendingSeen.ToArray();
 
-    private System.Threading.Tasks.TaskCompletionSource<bool> ReserveCommit(bool allowDuringDispose = false)
+    private System.Threading.Tasks.TaskCompletionSource<bool> ReserveCommit(bool allowDuringDispose = false, LocalProfileData expectedSource = null)
     {
         lock (commitGate)
         {
             if (disposing && !allowDuringDispose) throw new ObjectDisposedException(nameof(LocalProfile));
             if (commitInFlight) throw new InvalidOperationException("A profile save is already in progress.");
             if (commitDiverged) throw new InvalidOperationException("Profile disk state requires reload after an interrupted save.");
+            if (expectedSource != null && !ReferenceEquals(data, expectedSource))
+                throw new InvalidOperationException("Profile state changed before save reservation; retry.");
             commitInFlight = true;
             return activeFinalization = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -2720,7 +2739,8 @@ public sealed partial class LocalProfile : IDisposable
 
     private void Commit(LocalProfileData next, string backupReason = null, bool allowDuringDispose = false)
     {
-        var reservation = ReserveCommit(allowDuringDispose);
+        BeforeCommitReserveHook?.Invoke();
+        var reservation = ReserveCommit(allowDuringDispose, next.SourceLedger);
         try
         {
             var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
@@ -4030,6 +4050,11 @@ public sealed partial class LocalProfile : IDisposable
     internal static int CommitDrainWaitMilliseconds = 15000;
     private int leaseReleased;
     private int pendingFinalizations;
+
+    internal static bool IsRegisteredOpen(LocalProfile profile)
+    {
+        lock (OpenProfilesGate) return OpenProfiles.Contains(profile);
+    }
 
     internal static bool HasAnyPendingCommit
     {

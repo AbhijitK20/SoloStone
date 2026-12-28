@@ -3307,6 +3307,12 @@ internal static class NativeShop
         {
             if (transaction == null || __1 == null || __1.ID != transaction.ID || __1.PMTProductID != transaction.PMTProductID)
             { Refuse("foreign or duplicate acknowledgement"); return false; }
+            if (purchaseCommitTask != null)
+            {
+                Refuse("premature acknowledgement while commit is pending");
+                RecoverUI();
+                return false;
+            }
             purchaseWindowAt = Time.realtimeSinceStartup; // Pack-tile cooldown also restarts when the window closes.
             ((HashSet<long>)Read(__instance, "m_transactionIDsConclusivelyHandled")).Add(__1.ID);
             object bundle = FindInfo(__1.PMTProductID.GetValueOrDefault());

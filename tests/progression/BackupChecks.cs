@@ -112,6 +112,7 @@ internal static class BackupChecks
             Test("synchronous purchase holds lease through concurrent Dispose and rejects post-dispose commits", () => SyncDisposeReservation(root));
             Test("non-purchase commit keeps lock held through backup enqueue on concurrent Dispose", () => NonPurchaseBackupEnqueueRace(root));
             Test("worker started after Dispose self-finalizes, backs up and releases lease without polling", () => DelayedWorkerRegistration(root));
+            Test("stale snapshot and concurrent CommitChange cannot overwrite an async purchase", () => StaleSnapshotInterleaving(root));
             Test("deferred quit gate retries exit code 46, blocks on drain errors and expires cleanly", DeferredQuitGateTests);
             Console.WriteLine("PASS backups total: " + passed + " checks");
         }
@@ -122,6 +123,7 @@ internal static class BackupChecks
             LocalProfile.BeforePurchaseBackupHook = null;
             LocalProfile.BeforeCommitBackupHook = null;
             LocalProfile.BeforeStartPurchaseWorkerHook = null;
+            LocalProfile.BeforeCommitReserveHook = null;
             LocalProfileBackups.Log = null;
             LocalProfileBackups.BackgroundMatchBackups = false;
             LocalProfileBackups.BackgroundAutomatic = false;
@@ -572,13 +574,14 @@ internal static class BackupChecks
             bool unlocked = false;
             while (DateTime.UtcNow < deadline)
             {
-                if (!LocalProfile.HasAnyPendingCommit)
+                if (!LocalProfile.IsRegisteredOpen(profile))
                 {
                     try { using (new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { unlocked = true; break; } }
                     catch (IOException) { }
                 }
                 System.Threading.Thread.Sleep(10);
             }
+            Check(!LocalProfile.IsRegisteredOpen(profile), "Delayed post-dispose worker stayed registered in OpenProfiles");
             Check(unlocked, "Delayed post-dispose worker did not self-finalize and release lock lease");
             Check(LocalProfileBackups.List(path).Any(entry => entry.Reason == "purchase"),
                 "Delayed post-dispose worker did not enqueue and write purchase backup");
@@ -590,6 +593,57 @@ internal static class BackupChecks
         {
             LocalProfile.CommitDrainWaitMilliseconds = previousDrain;
             LocalProfileBackups.BackgroundAutomatic = previousBg;
+        }
+    }
+
+    static void StaleSnapshotInterleaving(string root)
+    {
+        string path = ProfilePath(root, "stale-snapshot-interleaving"); Seed(path);
+        var entered = new System.Threading.ManualResetEventSlim(false);
+        var release = new System.Threading.ManualResetEventSlim(false);
+        try
+        {
+            int goldBefore, packsBefore, purchasesBefore;
+            using (var profile = new LocalProfile(path))
+            {
+                goldBefore = profile.Gold; packsBefore = profile.UnopenedPacks; purchasesBefore = profile.Purchases.Count;
+                // (a) Snapshot taken before purchase commits is rejected once the purchase advances data.
+                LocalProfile.BeforeCommitReserveHook = () =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                };
+                string nextDifficulty = NpcDifficultyIds.All.First(id => id != profile.NpcDifficulty && NpcDifficultyIds.IsSelectable(id));
+                var staleWriter = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { profile.SetNpcDifficulty(nextDifficulty); return false; }
+                    catch (InvalidOperationException) { return true; }
+                });
+                Check(entered.Wait(TimeSpan.FromSeconds(5)), "Stale writer never paused before ReserveCommit");
+                var receipt = profile.Purchase("pack-standard", 1, 100, "interleave-buy");
+                release.Set();
+                Check(staleWriter.Wait(10000) && staleWriter.Result, "Stale snapshot commit was not rejected after purchase committed");
+                Check(profile.Gold == goldBefore - 100 && profile.UnopenedPacks == packsBefore + 1 && profile.Purchases.Any(p => p.Sequence == receipt.Sequence),
+                    "Stale snapshot overwrote purchase receipt, gold, or pack inventory");
+
+                // (b) CommitChange called while async purchase is in flight is rejected before invoking change callback.
+                var prepared = profile.PreparePurchase("pack-standard", 1, 100, "interleave-buy-2");
+                var commitTask = profile.BeginPreparedPurchaseCommit(prepared);
+                bool callbackRan = false, rejected = false;
+                try { profile.CommitChange(next => { callbackRan = true; return true; }); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected && !callbackRan, "CommitChange ran callback while async purchase reservation was active");
+                Check(commitTask.Wait(10000), "Async purchase worker did not complete");
+                profile.CompletePreparedPurchase(prepared, commitTask.Result);
+            }
+            using (var reopened = new LocalProfile(path))
+                Check(reopened.Gold == goldBefore - 200 && reopened.UnopenedPacks == packsBefore + 2 && reopened.Purchases.Count == purchasesBefore + 2,
+                    "Reopened profile lost interleaved purchase state");
+        }
+        finally
+        {
+            release.Set();
+            LocalProfile.BeforeCommitReserveHook = null;
         }
     }
 

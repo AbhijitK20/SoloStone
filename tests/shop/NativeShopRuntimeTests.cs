@@ -1262,6 +1262,73 @@ partial class NativeBundleHarness
                 var okTx = transaction;
                 auth.Response(true, okTx);
             }
+
+            // Premature Acknowledge while async worker is still blocked must defer via RecoverUI and deliver the real outcome once.
+            foreach (bool failWorker in new[] { false, true })
+            {
+                Time.realtimeSinceStartup += 1;
+                var premStore = StoreManager.Get();
+                int succBeforePrem = premStore.SuccessAcks, failBeforePrem = premStore.Acks;
+                var premCb = NativeShopPurchase.Products.First(p => p.Kind == "CardBack" && !Profile.OwnsCardBack(p.CardBack.Value));
+                var premPmt = NativeShopPurchase.PmtId(premCb);
+                var premPreview = new CardBackInfoManager { CardBack = premCb.CardBack.Value, Active = true };
+                CardBackInfoManager.Instance = premPreview;
+                HeroSkinInfoManager.Instance = null;
+                foreach (string listenerName in premStore.Listeners.Keys.ToArray())
+                    premStore.Listeners[listenerName] = Delegate.Combine(premStore.Listeners[listenerName], (Action<object, PaymentMethod>)premPreview.Ack);
+                Shop.Open = false;
+                var entered = new System.Threading.ManualResetEventSlim(false);
+                var release = new System.Threading.ManualResetEventSlim(false);
+                int goldBeforePrem = Profile.Gold, premPrice = Profile.PurchasePrice(premCb.Id);
+                LocalProfile.CommitFaultHook = at =>
+                {
+                    if (at != "replace") return;
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                    if (failWorker) throw new IOException("simulated premature-ack late failure");
+                };
+                try
+                {
+                    Buy(premStore, new BuyProductEventArgs(premPmt, CurrencyType.GOLD, 1, true));
+                    TickPurchase();
+                    check(entered.Wait(TimeSpan.FromSeconds(5)), "premature-ack worker reached replace hook (fail=" + failWorker + ")");
+                    auth.Response(false, transaction);
+                    check(transaction == null && auth == null && pendingAckTransaction != null
+                        && ReferenceEquals(pendingAckCollection, premPreview) && premPreview.Active
+                        && premStore.SuccessAcks == succBeforePrem && premStore.Acks == failBeforePrem,
+                        "premature Acknowledge deferred cleanly while commit worker was blocked (fail=" + failWorker + ")");
+                    release.Set();
+                    check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
+                        "premature-ack worker finished (fail=" + failWorker + ")");
+                    PollPendingCommit();
+                    if (!failWorker)
+                    {
+                        check(premStore.SuccessAcks == succBeforePrem + 1 && premStore.Acks == failBeforePrem
+                            && !premPreview.Active && pendingAckTransaction == null
+                            && Profile.Gold == goldBeforePrem - premPrice && Profile.OwnsCardBack(premCb.CardBack.Value),
+                            "premature failure ack before worker success still delivered one success ack and debited once");
+                    }
+                    else
+                    {
+                        check(premStore.SuccessAcks == succBeforePrem && premStore.Acks == failBeforePrem + 1
+                            && !premPreview.Active && pendingAckTransaction == null && !Profile.HasCommitDiverged
+                            && Profile.Gold == goldBeforePrem && !Profile.OwnsCardBack(premCb.CardBack.Value),
+                            "premature failure ack before worker failure delivered one failure ack without debit");
+                    }
+                }
+                finally
+                {
+                    release.Set();
+                    LocalProfile.CommitFaultHook = null;
+                    foreach (string listenerName in premStore.Listeners.Keys.ToArray())
+                        premStore.Listeners[listenerName] = Delegate.Remove(premStore.Listeners[listenerName], (Action<object, PaymentMethod>)premPreview.Ack);
+                    CardBackInfoManager.Instance = null;
+                    HeroSkinInfoManager.Instance = null;
+                    Shop.Open = true;
+                    pendingAckTransaction = null;
+                    pendingAckCollection = null;
+                }
+            }
             }
             finally
             {

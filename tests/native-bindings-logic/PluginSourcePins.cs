@@ -342,7 +342,7 @@ internal static class PluginSourcePins
             failures.Add("a refused Done must keep the draft editor open for correction");
         string profile = File.ReadAllText(Path.Combine(root, "plugin/LocalProfile.cs"));
         foreach (string required in new[] { "public bool SeenRemoveCardTip", "public bool MarkRemoveCardTipSeen()",
-            "SeenRemoveCardTip = data.SeenRemoveCardTip" })
+            "SeenRemoveCardTip = source.SeenRemoveCardTip" })
             if (!profile.Contains(required)) failures.Add("remove-card tip flag lost its save plumbing: " + required);
         string projection = File.ReadAllText(Path.Combine(root, "plugin/NativeUIProjection.cs"));
         foreach (string required in new[] { "case \"HAS_REMOVED_CARD_FROM_DECK\":", "internal static bool MergesIntoCoreReprint(",
