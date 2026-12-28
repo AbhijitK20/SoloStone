@@ -935,7 +935,7 @@ static partial class Program
         ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.NotIdle, Version = "0.8.1", IsStableReturn = true, Message = "Hearthstone is running." };
         runner.RestoreBackupAndContinue("b-v29", returnStable: true);
         Check(!m.OffersBackup && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("Hearthstone is running."), "RestoreBackupAndContinue clears offer and reports both restored saves and NotIdle");
-        // 1-click restore-and-continue: restore succeeds, ReturnToStable returns NotIdle AND Status throws -> still clears offer and reports both.
+        // 1-click restore-and-continue: restore succeeds, ReturnToStable returns NotIdle AND Status throws -> clears offer, gates mutations, and asks to reopen.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
         ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
@@ -943,7 +943,7 @@ static partial class Program
         ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.NotIdle, Version = "0.8.1", IsStableReturn = true, Message = "Hearthstone is running." };
         ops.StatusFails = new IOException("status unreadable");
         runner.RestoreBackupAndContinue("b-v29", returnStable: true);
-        Check(!m.OffersBackup && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("Hearthstone is running."), "RestoreBackupAndContinue clears offer even when post-restore Status throws");
+        Check(!m.OffersBackup && !m.Idle && !m.CanPlay && !m.CanRestoreSaves && m.RestartRequired && m.CanClose && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("reopen SoloStone") && m.Notice.Contains("Hearthstone is running."), "RestoreBackupAndContinue gates mutations and asks to reopen when post-restore Status throws");
         // 1-click restore-and-continue: helper launch throws Win32Exception with Undoing journal -> clears offer, blocks Play, sets RestartRequired.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.PreviousVersion = "0.9.0-playtest.1";
         ops.RolledBack = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.9.0-playtest.1", Backup = new SaveBackupInfo { Id = "b-rb", Utc = "2026-12-01T00:00:00Z", From = "0.9.0-playtest.1" }, Message = "Restore first." };
@@ -978,9 +978,26 @@ static partial class Program
         runner.RollBack();
         Check(m.RestartRequired && !m.Idle && !m.CanPlay && !m.CanRestoreSaves && m.CanClose && m.NoticeIsProblem && m.Notice.Contains("reopen SoloStone"), "failed Restart after Done gates mutations and asks user to reopen");
         // Health-pending Swapped journal stays playable and idle.
-        ops = new FakeLauncherOps(); ops.Report.JournalPhase = SwapJournal.Swapped;
+        ops = new FakeLauncherOps(); ops.Report.JournalActive = true; ops.Report.JournalPhase = SwapJournal.Swapped;
         m = Started(ops);
         Check(!m.SwapInProgress && m.Idle && m.CanPlay && m.CanRestoreSaves, "Swapped health-pending journal keeps Play and saves enabled");
+        // Unreadable active journal (JournalActive=true, JournalPhase=null) blocks Idle, Play, and mutations.
+        ops = new FakeLauncherOps(); ops.Report.JournalActive = true; ops.Report.JournalPhase = null;
+        m = Started(ops);
+        Check(m.SwapInProgress && !m.Idle && !m.CanPlay && !m.CanRestoreSaves && m.CanClose, "unreadable active journal blocks Play and mutations while allowing Close");
+        // Delayed retry recovery after blocked RestoreBackupAndContinue completes and clears the offer.
+        ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
+        ops.ReturnedToStable = new RollbackResult { Outcome = RollbackOutcome.SaveSchemaTooNew, Version = "0.8.1", IsStableReturn = true, Backup = new SaveBackupInfo { Id = "b-v29", Utc = "2026-12-01T00:00:00Z", From = "0.8.1" }, Message = "Restore backup first." };
+        m = Started(ops); runner = new LauncherRunner(m, ops, Inline);
+        runner.ReturnToStable();
+        ops.RestoreFails = new IOException("interrupted after journal");
+        ops.RecoverRestore = () => throw new IOException("save folder locked");
+        runner.RestoreBackupAndContinue("b-v29", returnStable: true);
+        Check(m.PendingRestoreContinuation && m.RestoreRecoveryProblem != null && !m.Idle && m.ShouldRetryStatus, "blocked post-restore recovery keeps pending continuation and schedules retry");
+        ops.RecoverRestore = null;
+        ops.RestoreRecovered = true;
+        m.ApplyReport(runner.RefreshStatus());
+        Check(!m.PendingRestoreContinuation && !m.OffersBackup && m.RestoreRecoveryProblem == null && m.Idle && m.NoticeIsProblem && m.Notice.Contains("Your saves were restored") && m.Notice.Contains("switching versions did not finish"), "delayed retry recovery clears offer and reports restored saves plus unfinished switch");
         // Direct RestoreBackup(returnStable: true) still works cleanly.
         ops = new FakeLauncherOps(); ops.Report.ReleaseVersion = "0.9.0-playtest.3"; ops.Report.PreviousVersion = "0.9.0-playtest.2"; ops.Report.StableReturnVersion = "0.8.1";
         m = Started(ops); runner = new LauncherRunner(m, ops, Inline);

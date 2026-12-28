@@ -208,6 +208,8 @@ namespace SoloStone
         [DataMember(Name="heldVersion")] public string HeldVersion;
         [DataMember(Name="heldReason")] public string HeldReason;
         [DataMember(Name="journalPhase")] public string JournalPhase;
+        internal bool JournalActive { get; set; }
+        internal bool RestoreRecovered { get; set; }
         [DataMember(Name="backups")] public string[] Backups;
         internal string[] RetainedBackupIds;
         internal string RestoreRecoveryProblem { get; set; }
@@ -238,6 +240,7 @@ namespace SoloStone
             report.UpdateNote=engine.LastNote()?.Message;
             var held=engine.Held();
             report.HeldVersion=held?.Version; report.HeldReason=held?.Reason;
+            report.JournalActive=engine.JournalActive;
             report.JournalPhase=engine.Journal?.Phase; report.PreviousVersion=engine.PreviousVersion();
             report.StableReturnVersion=engine.StableReturnVersion();
             report.Backups=engine.ListSaveBackups().Select(b=>b.Id).ToArray();
