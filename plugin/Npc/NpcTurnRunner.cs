@@ -40,12 +40,19 @@ internal interface INpcBackgroundSearch
     void PollBackground();
     void StopBackground();
 }
+internal interface INpcBackgroundExtension
+{
+    bool BackgroundPartitionsActive { get; }
+    long LastPartitionFinishedTimestamp { get; }
+    void ExtendBackground(double milliseconds);
+}
 // Single-worker off-thread execution of a decision job (desktop 60 FPS path), kept separate from INpcBackgroundSearch
 // (Steam Deck parallel lethal workers) so ordinary planning never reports as lethal workers or spends the late-lethal pool.
 internal interface INpcOffloadSearch
 {
     bool OffloadRunning { get; }
     bool HasInnerBackground { get; }
+    bool InnerBackgroundActive { get; }
     bool HasInnerLethalSearch { get; }
     bool LethalActive { get; }
     bool NeedsPlanCap { get; }
@@ -271,7 +278,8 @@ public sealed class NpcTurnRunner
         (job as INpcBackgroundSearch)?.StopBackground();
         if (job is INpcOffloadSearch offload)
         {
-            bool innerWasActive = offload.OffloadRunning || offload.LethalActive;
+            double cancelPool = decision == null ? LatePoolLeft() : 0;
+            bool innerWasActive = offload.OffloadRunning || offload.InnerBackgroundActive;
             offload.StopOffload();
             SyncOffload(offload);
             if (decision == null && offloadBilledUntil >= 0)
@@ -279,6 +287,11 @@ public sealed class NpcTurnRunner
                 double activeEnd = innerWasActive ? clock() : offload.WorkerFinishedAt;
                 double extra = activeEnd >= 0 ? Math.Max(0, Math.Min(clock(), activeEnd) - offloadBilledUntil) : 0;
                 SearchMilliseconds += extra; decisionSearch += extra;
+            }
+            if (decision == null && !decisionExtended && cancelPool > 0 && decisionSearch > NominalWindow(true))
+            {
+                decisionExtended = true;
+                decisionPoolNominal = NominalWindow(true);
             }
             offloadBilledUntil = -1;
             workersSince = -1;
@@ -392,7 +405,7 @@ public sealed class NpcTurnRunner
         Func<string, GoldenDecision> chooseFallback = reason => { selectingFallback = true; return fallback(reason); };
         if (job is INpcOffloadSearch offloadGap && offloadBilledUntil >= 0)
         {
-            double activeEnd = (offloadGap.OffloadRunning || offloadGap.LethalActive) ? start : offloadGap.WorkerFinishedAt;
+            double activeEnd = (offloadGap.OffloadRunning || offloadGap.InnerBackgroundActive) ? start : offloadGap.WorkerFinishedAt;
             sliceGap = activeEnd >= 0 ? Math.Max(0, Math.Min(start, activeEnd) - offloadBilledUntil) : 0;
         }
         else
@@ -647,7 +660,7 @@ public sealed class NpcTurnRunner
             if (decision == null && job is INpcOffloadSearch runningOffload)
             {
                 workersSince = -1;
-                bool running = runningOffload.OffloadRunning || runningOffload.LethalActive;
+                bool running = runningOffload.OffloadRunning || runningOffload.InnerBackgroundActive;
                 double finishedAt = running ? -1 : runningOffload.WorkerFinishedAt;
                 offloadBilledUntil = running || finishedAt > now
                     ? (offloadBilledUntil >= 0 ? Math.Max(offloadBilledUntil, now) : now)

@@ -287,7 +287,7 @@ public sealed class GoldenPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
     }
 }
 
-public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch, INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap, INpcPreparedDecision, INpcBackgroundSearch, INpcLethalBound, INpcSearchDepth
+public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch, INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap, INpcPreparedDecision, INpcBackgroundSearch, INpcBackgroundExtension, INpcLethalBound, INpcSearchDepth
 {
     private readonly GoldenPilot pilot;
     private readonly FairBotState view;
@@ -308,7 +308,9 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     public bool BackgroundClock => parallel != null;
     public bool BackgroundRunning => parallel != null && !parallel.IsDone;
     public void LimitBackground(double milliseconds) { parallel?.LimitMilliseconds(milliseconds); }
-    internal void ExtendBackgroundDeadline(double milliseconds) { parallel?.ExtendMilliseconds(milliseconds); }
+    public bool BackgroundPartitionsActive => parallel?.PartitionsActive == true;
+    public long LastPartitionFinishedTimestamp => parallel?.LastPartitionFinishedTimestamp ?? -1;
+    public void ExtendBackground(double milliseconds) { parallel?.ExtendMilliseconds(milliseconds); }
     public bool Waiting => parallel != null && !parallel.IsDone
         && (planner != null && planner.IsDone || !Preparing && cap <= (minimum?.Nodes ?? 0));
     public void PollBackground() { parallel?.Poll(); }

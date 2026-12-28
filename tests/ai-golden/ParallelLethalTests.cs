@@ -209,4 +209,44 @@ public static class ParallelLethalTests
                 "non-blocking Poll did not complete with Found after partition 1 exited");
         }
     }
+
+    public static void TestExtendMillisecondsResumesExitedPartitions()
+    {
+        var game = LethalTests.Fixture("volcano");
+        var state = LethalTests.View(game);
+        string expected = Signature(Run(state, 4000).Result);
+        int initCalls = 0;
+        var job = new ParallelLethalSearch(state, 4000, beforeWorker: i => Interlocked.Increment(ref initCalls));
+        // Deadline already expired: both partitions exit immediately, leaving !PartitionsActive && !IsDone.
+        job.LimitMilliseconds(0);
+        job.Poll();
+        var wait = Stopwatch.StartNew();
+        while (job.PartitionsActive && wait.ElapsedMilliseconds < 5000) Thread.Sleep(1);
+        Check(!job.PartitionsActive && job.LastPartitionFinishedTimestamp >= 0,
+            "exited partitions did not clear PartitionsActive or record LastPartitionFinishedTimestamp");
+        int nodesBeforeExtend = job.Nodes;
+        // Poll sees both exited incomplete (never finishes because ResumeUnfinishedLocked only runs if deadline is in the future).
+        job.Poll();
+        Check(job.IsDone && job.Result.Outcome == LethalOutcome.Incomplete,
+            "expected incomplete finish when Poll runs after expired deadline without extension");
+
+        // Now test extension BEFORE Poll finalizes: restart unfinished partitions preserving state, node count, and initial-only callback.
+        initCalls = 0;
+        var extendable = new ParallelLethalSearch(state, 4000, beforeWorker: i => Interlocked.Increment(ref initCalls));
+        extendable.LimitMilliseconds(0);
+        extendable.Poll();
+        wait.Restart();
+        while (extendable.PartitionsActive && wait.ElapsedMilliseconds < 5000) Thread.Sleep(1);
+        Check(!extendable.PartitionsActive && !extendable.IsDone && initCalls == 2,
+            "expected both partitions exited incomplete after initial wave");
+        int nodesAtPause = extendable.Nodes;
+        extendable.ExtendMilliseconds(5000);
+        wait.Restart();
+        while (!extendable.IsDone && wait.ElapsedMilliseconds < 10000) { extendable.Poll(); Thread.Yield(); }
+        Check(extendable.IsDone && Signature(extendable.Result) == expected,
+            "ExtendMilliseconds did not resume exited partitions to exact unsplit outcome: " + Signature(extendable.Result) + " vs " + expected);
+        Check(extendable.Nodes >= nodesAtPause && extendable.Nodes > 0 && initCalls == 2,
+            "ExtendMilliseconds lost node accounting or re-ran beforeWorker: nodes=" + extendable.Nodes + " initCalls=" + initCalls);
+        Check(!extendable.PartitionsActive, "PartitionsActive remained true after completion");
+    }
 }

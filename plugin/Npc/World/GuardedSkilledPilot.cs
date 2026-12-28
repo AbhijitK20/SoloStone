@@ -84,7 +84,7 @@ public sealed class GuardedSkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotH
     // Forwards to the skilled job until it throws a disabling exception, then to a fresh plain job for the same decision.
     // The runner re-enqueues this forwarder when a replacement revives a completed lethal search.
     private sealed class GuardedJob : IGoldenDecisionJob, INpcThinkingCandidates, INpcLethalSearch, INpcSearchContinuation, INpcPassValidation, INpcPlanNodeCap,
-        INpcBackgroundSearch, INpcLethalBound
+        INpcBackgroundSearch, INpcBackgroundExtension, INpcLethalBound
     {
         private readonly GuardedSkilledPilot owner;
         private readonly FairBotState view;
@@ -188,6 +188,14 @@ public sealed class GuardedSkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotH
         {
             deadline.Limit(milliseconds);
             try { (current as INpcBackgroundSearch)?.LimitBackground(milliseconds); }
+            catch (Exception error) { if (!Recover(error)) throw; }
+        }
+        public bool BackgroundPartitionsActive => Guard(j => (j as INpcBackgroundExtension)?.BackgroundPartitionsActive == true);
+        public long LastPartitionFinishedTimestamp => Guard(j => (j as INpcBackgroundExtension)?.LastPartitionFinishedTimestamp ?? -1);
+        public void ExtendBackground(double milliseconds)
+        {
+            deadline.Extend(milliseconds);
+            try { (current as INpcBackgroundExtension)?.ExtendBackground(milliseconds); }
             catch (Exception error) { if (!Recover(error)) throw; }
         }
         public void PollBackground()

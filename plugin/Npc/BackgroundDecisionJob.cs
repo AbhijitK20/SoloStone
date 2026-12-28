@@ -52,6 +52,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     private long deadlineBits = BitConverter.DoubleToInt64Bits(double.PositiveInfinity);
     private long nominalDeadlineBits = BitConverter.DoubleToInt64Bits(double.PositiveInfinity);
     private long workerFinishedAtBits = BitConverter.DoubleToInt64Bits(-1.0);
+    private long workerFinishedTicks = -1;
     private bool runValidationMode;
     private bool bgDeadlineSet;
 
@@ -356,6 +357,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         finally
         {
             // Publish worker finish timestamp and all snapshots BEFORE releasing workerState.
+            Interlocked.Exchange(ref workerFinishedTicks, System.Diagnostics.Stopwatch.GetTimestamp());
             Interlocked.Exchange(ref workerFinishedAtBits, BitConverter.DoubleToInt64Bits(clock()));
             Volatile.Write(ref workerState, finalState);
         }
@@ -418,6 +420,7 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     // INpcOffloadSearch
     public bool OffloadRunning => Volatile.Read(ref workerState) == StateRunning;
     public bool HasInnerBackground => hasInnerBackground;
+    public bool InnerBackgroundActive => hasInnerBackground && (inner as INpcBackgroundExtension)?.BackgroundPartitionsActive == true;
     public bool HasInnerLethalSearch => hasInnerLethalSearch;
     public bool LethalActive => Volatile.Read(ref publishedLethalActive);
     public bool NeedsPlanCap => Volatile.Read(ref workerState) == StatePaused
@@ -430,7 +433,21 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
     public int WorkerLethalNodes => Volatile.Read(ref workerLethalNodes);
     public int WorkerValidationNodes => Volatile.Read(ref workerValidationNodes);
     public int InnerBackgroundNodes => Volatile.Read(ref publishedBackgroundNodes);
-    public double WorkerFinishedAt => BitConverter.Int64BitsToDouble(Volatile.Read(ref workerFinishedAtBits));
+    public double WorkerFinishedAt
+    {
+        get
+        {
+            double at = BitConverter.Int64BitsToDouble(Volatile.Read(ref workerFinishedAtBits));
+            if (at >= 0 && hasInnerBackground && inner is INpcBackgroundExtension ext)
+            {
+                long workerTicks = Interlocked.Read(ref workerFinishedTicks);
+                long partTicks = ext.LastPartitionFinishedTimestamp;
+                if (workerTicks >= 0 && partTicks > workerTicks)
+                    at += (partTicks - workerTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            }
+            return at;
+        }
+    }
 
     // Telemetry / tests: total worker steps executed on the background thread.
     internal int WorkerNodes => WorkerOwnerNodes + WorkerLethalNodes + WorkerValidationNodes;
@@ -466,11 +483,12 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
         runValidationMode = validationMode;
         Volatile.Write(ref pauseReason, PauseNone);
         Interlocked.Exchange(ref cancelled, 0);
+        Interlocked.Exchange(ref workerFinishedTicks, -1);
         Interlocked.Exchange(ref workerFinishedAtBits, BitConverter.DoubleToInt64Bits(-1.0));
         if (!validationMode && inner is INpcBackgroundSearch bg && bg.BackgroundClock)
         {
-            if (bgDeadlineSet && windowMilliseconds > nominalWindowMilliseconds && inner is GoldenDecisionJob golden)
-                golden.ExtendBackgroundDeadline(windowMilliseconds);
+            if (bgDeadlineSet && windowMilliseconds > nominalWindowMilliseconds && inner is INpcBackgroundExtension ext)
+                ext.ExtendBackground(windowMilliseconds);
             else
             {
                 bg.LimitBackground(windowMilliseconds);
