@@ -96,6 +96,7 @@ partial class NativeBundleHarness
     private sealed class Service {
         internal readonly Dictionary<long, ProductInfo> Infos = new();
         internal readonly Dictionary<long, ProductDataModel> Models = new();
+        internal ProductCatalog Catalog => new();
         internal ProductDataModel GetProductDataModel(long pmt) => Models.TryGetValue(pmt, out var model) ? model : null;
         internal void UpdateProductStatus() => UpdateAvailability(new ProductCatalog());
         internal void SetProduct(Network.Bundle bundle) {
@@ -276,6 +277,7 @@ partial class NativeBundleHarness
     private static bool asyncPurchaseCommit;
     private static System.Threading.Tasks.Task<LocalProfile.CommitWriteResult> purchaseCommitTask;
     private static LocalProfile.PreparedPurchase preparedPurchase;
+    private static LocalProfile preparedProfile;
     private static object purchasePreviousLedger;
     private static readonly NativeShopPurchase purchases = new();
     private static readonly HashSet<BuyProductEventArgs> requests = new();
@@ -977,10 +979,17 @@ partial class NativeBundleHarness
                 int goldAfterExpected = goldBeforeAsync - Profile.PurchasePrice(pack.Id);
                 Click(pack);
                 TickPurchase(); // Prepares & starts worker task.
-                check(purchaseCommitTask != null && !committed && !successSent, "async purchase starts worker commit before completing");
+                check(purchaseCommitTask != null && preparedProfile == Profile && !committed && !successSent && Profile.HasCommitInFlight,
+                    "async purchase reserves exclusive commit ownership before completing");
+                bool competingRejected = false;
+                try { Profile.CommitChange(next => true); }
+                catch (InvalidOperationException) { competingRejected = true; }
+                check(competingRejected, "competing synchronous commit refused while async purchase is in flight");
+                check(!Profile.FlushSeen(), "FlushSeen defers while async purchase is in flight");
                 check(purchaseCommitTask.Wait(10000), "async purchase worker finished");
                 TickPurchase(); // Applies committed result; harness Method() throws before successSent.
-                check(committed && !successSent && purchaseCommitTask == null && preparedPurchase == null
+                check(committed && !successSent && purchaseCommitTask == null && preparedPurchase == null && preparedProfile == null
+                    && !Profile.HasCommitInFlight
                     && Profile.Gold == goldAfterExpected
                     && Profile.UnopenedPacks == packsBeforeAsync + 1
                     && Profile.PurchaseSequence == seqBeforeAsync + 1,
@@ -992,12 +1001,76 @@ partial class NativeBundleHarness
                     "async purchase retry after commit does not double-debit");
                 var asyncTx = transaction;
                 auth.Response(true, asyncTx);
+
+                // Pre-swap File.Replace failure leaves old bytes on disk: async purchase fails cleanly without divergence.
+                Time.realtimeSinceStartup += 1;
+                int goldBeforePreSwap = Profile.Gold, packsBeforePreSwap = Profile.UnopenedPacks;
+                byte[] bytesBeforePreSwap = File.ReadAllBytes(Profile.FilePath);
+                LocalProfile.CommitFaultHook = at => { if (at == "replace") throw new IOException("simulated pre-swap failure"); };
+                try
+                {
+                    Click(pack);
+                    TickPurchase();
+                    check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
+                        "pre-swap failed async purchase worker finished");
+                    TickPurchase();
+                    check(!committed && !Profile.HasCommitInFlight && !Profile.HasCommitDiverged
+                        && Profile.Gold == goldBeforePreSwap && Profile.UnopenedPacks == packsBeforePreSwap
+                        && bytesBeforePreSwap.SequenceEqual(File.ReadAllBytes(Profile.FilePath))
+                        && auth != null && transaction != null,
+                        "pre-swap File.Replace failure leaves profile unchanged and retryable without divergence");
+                    var failTx = transaction;
+                    auth.Response(false, failTx);
+                }
+                finally { LocalProfile.CommitFaultHook = null; }
+
+                // Partial File.Replace recovery on async purchase verifies recovered bytes and applies cleanly without divergence.
+                Time.realtimeSinceStartup += 1;
+                string livePath = Profile.FilePath;
+                int goldBeforeFault = Profile.Gold, packsBeforeFault = Profile.UnopenedPacks;
+                LocalProfile.CommitFaultHook = at => {
+                    if (at != "replace") return;
+                    File.Delete(livePath);
+                    throw new IOException("simulated partial replace");
+                };
+                try
+                {
+                    Click(pack);
+                    TickPurchase();
+                    check(purchaseCommitTask != null && purchaseCommitTask.Wait(10000), "recovered async purchase worker finished");
+                    TickPurchase();
+                    check(committed && !Profile.HasCommitInFlight && !Profile.HasCommitDiverged
+                        && Profile.Gold == goldBeforeFault - Profile.PurchasePrice(pack.Id)
+                        && Profile.UnopenedPacks == packsBeforeFault + 1,
+                        "partial File.Replace recovery verifies bytes and applies async purchase without divergence");
+                    var recTx = transaction;
+                    auth.Response(true, recTx);
+                }
+                finally { LocalProfile.CommitFaultHook = null; }
             }
             finally
             {
                 asyncPurchaseCommit = false;
                 purchaseCommitTask = null;
                 preparedPurchase = null;
+                preparedProfile = null;
+            }
+
+            // Async prepare with empty pendingSeen must not clear a card marked seen after PreparePurchase.
+            {
+                var seenProfilePath = fresh("native-async-seen", 10000);
+                using var seenProfile = new LocalProfile(seenProfilePath);
+                seenProfile.BuyPack();
+                var drawn = seenProfile.OpenPack(FairPackRules.Standard);
+                string unseenId = drawn.Cards[0].Id;
+                int unseenPremium = drawn.Cards[0].Premium;
+                check(seenProfile.UnseenCards.Any(c => c.Id == unseenId && c.Premium == unseenPremium), "pack card starts unseen");
+                var prep = seenProfile.PreparePurchase("pack-standard", 1, seenProfile.PurchasePrice("pack-standard"), "async-seen-1");
+                check(prep.FoldedSeen != null && prep.FoldedSeen.Length == 0, "empty pendingSeen snapshot is non-null empty array");
+                check(seenProfile.MarkSeen(unseenId, unseenPremium) && seenProfile.PendingSeenCount == 1, "mark seen while async purchase prepared");
+                var written = seenProfile.ExecutePreparedPurchase(prep);
+                seenProfile.CompletePreparedPurchase(prep, written);
+                check(seenProfile.PendingSeenCount == 1, "async commit with empty FoldedSeen preserves later MarkSeen");
             }
 
             // A pack tile opens the native page (its stepper buys); the tile itself never orders.

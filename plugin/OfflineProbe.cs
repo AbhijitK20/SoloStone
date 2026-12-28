@@ -208,7 +208,26 @@ public sealed class OfflineProbe : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
         harmony.Patch(AccessTools.Method(typeof(Hearthstone.HearthstoneApplication), "Exit", Type.EmptyTypes),
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
-        Application.wantsToQuit += () => { TraceExit(); try { LocalProfileBackups.WaitForBackground(); } catch (Exception) { } try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { } return true; };
+        Application.wantsToQuit += () => {
+            TraceExit();
+            try
+            {
+                if (!LocalProfile.WaitForAllPendingCommits())
+                {
+                    Logger.LogWarning("Quit deferred: profile save still running");
+                    return false;
+                }
+                NativeCollectionStatus.FlushPendingSeen(true, true);
+                if (!LocalProfileBackups.WaitForBackground())
+                {
+                    Logger.LogWarning("Quit deferred: background backup still running");
+                    return false;
+                }
+            }
+            catch (Exception error) { Logger.LogWarning("Quit drain warning: " + error.Message); }
+            try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { }
+            return true;
+        };
         StartupTiming.Mark("login-guard-patches");
         Network.SetShouldBeConnectedToAurora(false);
 #if SOLOSTONE_INSTALLER

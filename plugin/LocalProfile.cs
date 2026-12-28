@@ -907,6 +907,15 @@ public sealed partial class LocalProfile : IDisposable
     private readonly ProfileOptions profileOptions;
     private LocalProfileData data;
     private byte[] lastCommittedBytes;
+    private static readonly object OpenProfilesGate = new object();
+    private static readonly HashSet<LocalProfile> OpenProfiles = new HashSet<LocalProfile>();
+    private readonly object commitGate = new object();
+    private bool commitInFlight, commitDiverged;
+    private System.Threading.Tasks.Task<CommitWriteResult> activeCommitTask;
+    private Action<CommitWriteResult> activeCommitApply;
+    private Action activeCommitAbort;
+    internal bool HasCommitInFlight { get { lock (commitGate) return commitInFlight; } }
+    internal bool HasCommitDiverged { get { lock (commitGate) return commitDiverged; } }
     // True only when this instance started from a missing profile.xml (NewProfile in memory, nothing written yet).
     private readonly bool bornMissing;
     internal static Action<string> CommitFaultHook = null;
@@ -1010,6 +1019,7 @@ public sealed partial class LocalProfile : IDisposable
         this.backups = backups && !snapshot;
         Directory.CreateDirectory(Path.GetDirectoryName(this.path));
         lease = new FileStream(this.path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        lock (OpenProfilesGate) OpenProfiles.Add(this);
         try
         {
             if (!File.Exists(this.path))
@@ -2598,8 +2608,10 @@ public sealed partial class LocalProfile : IDisposable
         ClassicLegendDeck = Copy(data.ClassicLegendDeck),
         ClassicCasualRating = data.ClassicCasualRating,
         WildLadderState = Copy(data.WildLadderState), WildLadderRuleVersion = data.WildLadderRuleVersion,
-        WildLadderCalibration = data.WildLadderCalibration == null ? null : Clone(data.WildLadderCalibration),
-        WildLegendDeck = data.WildLegendDeck == null ? null : Clone(data.WildLegendDeck),
+        WildLadderCalibration = data.WildLadderCalibration == null ? null : new LocalLadderCalibration {
+            Version = data.WildLadderCalibration.Version, MatchCount = data.WildLadderCalibration.MatchCount
+        },
+        WildLegendDeck = Copy(data.WildLegendDeck),
         WildCasualRating = data.WildCasualRating, CasualRating = data.CasualRating, PlayMode = data.PlayMode,
         StandardSeason = data.StandardSeason, ClassicSeason = data.ClassicSeason, WildSeason = data.WildSeason,
         StandardSeasonResetMatch = data.StandardSeasonResetMatch, ClassicSeasonResetMatch = data.ClassicSeasonResetMatch,
@@ -2674,15 +2686,28 @@ public sealed partial class LocalProfile : IDisposable
         internal List<string> Reprints;
     }
 
-    private string[] SnapshotPendingSeen() => pendingSeen.Count == 0 ? null : pendingSeen.ToArray();
+    private string[] SnapshotPendingSeen() => pendingSeen.Count == 0 ? Array.Empty<string>() : pendingSeen.ToArray();
 
     private void Commit(LocalProfileData next)
     {
-        var written = ExecuteCommitOnDisk(next, data);
-        ApplyCommitted(written, null);
+        lock (commitGate)
+        {
+            if (commitInFlight) throw new InvalidOperationException("A profile save is already in progress.");
+            if (commitDiverged) throw new InvalidOperationException("Profile disk state requires reload after an interrupted save.");
+            commitInFlight = true;
+        }
+        try
+        {
+            var written = ExecuteCommitOnDisk(next, data, allowRecoveredResult: false);
+            ApplyCommitted(written, null);
+        }
+        finally
+        {
+            lock (commitGate) commitInFlight = false;
+        }
     }
 
-    internal CommitWriteResult ExecuteCommitOnDisk(LocalProfileData next, LocalProfileData previous)
+    internal CommitWriteResult ExecuteCommitOnDisk(LocalProfileData next, LocalProfileData previous, bool allowRecoveredResult = false)
     {
         if (next.Version != CurrentVersion) throw new InvalidOperationException("Only V" + CurrentVersion + " profiles can be committed.");
         bool formatDefaulted = false;
@@ -2720,9 +2745,16 @@ public sealed partial class LocalProfile : IDisposable
                 stream.Flush(true);
             }
             CommitFailure?.Invoke("replace");
+            bool existedBefore = File.Exists(path);
+            string previousHash = null;
+            if (allowRecoveredResult && existedBefore)
+            {
+                if (lastCommittedBytes != null) previousHash = LocalProfileBackups.Hash(lastCommittedBytes);
+                else { try { previousHash = LocalProfileBackups.Hash(File.ReadAllBytes(path)); } catch { } }
+            }
             try
             {
-                if (File.Exists(path)) { CommitFaultHook?.Invoke("replace"); File.Replace(temporary, path, null); }
+                if (existedBefore) { CommitFaultHook?.Invoke("replace"); File.Replace(temporary, path, null); }
                 else File.Move(temporary, path);
             }
             catch
@@ -2734,7 +2766,22 @@ public sealed partial class LocalProfile : IDisposable
                     preserveTemporary = true;
                     try { File.Move(temporary, path); } catch { }
                 }
-                // Recovery may leave next on disk; data stays unchanged because the commit still throws.
+                if (allowRecoveredResult)
+                {
+                    string currentHash = null;
+                    bool existsAfter = false;
+                    try
+                    {
+                        existsAfter = File.Exists(path);
+                        if (existsAfter) currentHash = LocalProfileBackups.Hash(File.ReadAllBytes(path));
+                    }
+                    catch { }
+                    if (existsAfter && currentHash == LocalProfileBackups.Hash(bytes))
+                        return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
+                    bool unchanged = (!existedBefore && !existsAfter) || (existedBefore && existsAfter && previousHash != null && currentHash == previousHash);
+                    if (!unchanged) lock (commitGate) commitDiverged = true;
+                }
+                // Recovery may leave next on disk; synchronous commits keep data unchanged because the commit still throws.
                 throw;
             }
             return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
@@ -3879,7 +3926,7 @@ public sealed partial class LocalProfile : IDisposable
     /// <summary>Writes the queued viewed versions in one commit; false when none were pending.</summary>
     public bool FlushSeen()
     {
-        if (pendingSeen.Count == 0) return false;
+        if (pendingSeen.Count == 0 || HasCommitInFlight || HasCommitDiverged) return false;
         return CommitChange(next => true);
     }
 
@@ -3908,15 +3955,61 @@ public sealed partial class LocalProfile : IDisposable
         using (var profile = new LocalProfile(path, false, false, null, options)) { }
     }
 
+    internal bool WaitForPendingCommit(int timeoutMilliseconds = 15000)
+    {
+        System.Threading.Tasks.Task<CommitWriteResult> task;
+        Action<CommitWriteResult> apply;
+        Action abort;
+        lock (commitGate)
+        {
+            task = activeCommitTask;
+            apply = activeCommitApply;
+            abort = activeCommitAbort;
+        }
+        if (task == null) return true;
+        bool finished;
+        try { finished = task.Wait(timeoutMilliseconds); } catch { finished = task.IsCompleted; }
+        if (!finished) return false;
+        if (task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) apply?.Invoke(task.Result);
+        else abort?.Invoke();
+        return true;
+    }
+
+    internal static bool WaitForAllPendingCommits(int timeoutMilliseconds = 15000)
+    {
+        LocalProfile[] snapshot;
+        lock (OpenProfilesGate) snapshot = OpenProfiles.ToArray();
+        foreach (var profile in snapshot)
+            if (!profile.WaitForPendingCommit(timeoutMilliseconds)) return false;
+        return true;
+    }
+
     private void ReleaseLease()
     {
+        lock (OpenProfilesGate) OpenProfiles.Remove(this);
         if (LocalProfileBackups.WaitForBackground()) lease.Dispose();
         else LocalProfileBackups.AfterBackground(lease.Dispose);
     }
 
     public void Dispose()
     {
-        try { FlushSeen(); } catch { } // Best effort: a lost write only brings NEW markers back.
+        bool drained = WaitForPendingCommit();
+        if (drained && !HasCommitDiverged)
+        {
+            try { FlushSeen(); } catch { } // Best effort: a lost write only brings NEW markers back.
+        }
+        if (!drained)
+        {
+            lock (OpenProfilesGate) OpenProfiles.Remove(this);
+            System.Threading.Tasks.Task pending;
+            lock (commitGate) pending = activeCommitTask;
+            if (pending != null)
+            {
+                pending.ContinueWith(_ => LocalProfileBackups.AfterBackground(lease.Dispose),
+                    System.Threading.Tasks.TaskScheduler.Default);
+                return;
+            }
+        }
         ReleaseLease();
     }
 }
@@ -4203,12 +4296,17 @@ internal static class LocalProfileBackups
         WriteVerified(manifest + ".tmp", metadata, true);
         FaultHook?.Invoke("manifest-written");
         File.Move(manifest + ".tmp", manifest);
-        valid.Add(new Entry { Id = id, Seq = seq, CreatedUtc = now, Reason = reason, ProfileVersion = version,
-            Bytes = bytes.LongLength, Sha256 = hash });
-        valid.Sort((a, b) => {
-            int cmp = b.Seq.CompareTo(a.Seq);
-            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(b.Id, a.Id);
-        });
+        Entry writtenEntry = null;
+        try { writtenEntry = ReadEntry(directory, id); }
+        catch (Exception) { /* Do not let a corrupted newly published pair evict a valid backup. */ }
+        if (writtenEntry != null)
+        {
+            valid.Add(writtenEntry);
+            valid.Sort((a, b) => {
+                int cmp = b.Seq.CompareTo(a.Seq);
+                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(b.Id, a.Id);
+            });
+        }
         Rotate(directory, valid, id, protectedIds);
         return id;
     }
@@ -4246,7 +4344,8 @@ internal static class LocalProfileBackups
         bool replacing = false, replaced = false;
         try
         {
-            WaitForBackground();
+            if (!WaitForBackground())
+                throw new InvalidOperationException("A background backup is still running; try restoring again shortly.");
             profilePath = Path.GetFullPath(profilePath);
             options = options ?? ProfileCatalog.OptionsBeside(profilePath);
             string directory = DirectoryFor(profilePath);

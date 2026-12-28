@@ -252,6 +252,31 @@ internal static class BackupChecks
             LocalProfileBackups.FaultHook = null;
             LocalProfileBackups.BackgroundAutomatic = false;
         }
+
+        // Corrupted newly published pair (at manifest-written) must not count toward retention or evict a valid backup.
+        string corruptPath = ProfilePath(root, "corrupt-published"); Seed(corruptPath);
+        var ids = new List<string>();
+        for (int i = 0; i < 10; i++)
+        {
+            var d = Read(corruptPath); d.GoldBalance++; Write(corruptPath, d);
+            ids.Add(LocalProfileBackups.Create(corruptPath, File.ReadAllBytes(corruptPath), "match", LocalProfile.SaveVersion));
+        }
+        string oldestValid = ids[0];
+        var nextData = Read(corruptPath); nextData.GoldBalance++; Write(corruptPath, nextData);
+        try
+        {
+            LocalProfileBackups.FaultHook = stage => {
+                if (stage == "data-renamed")
+                {
+                    foreach (string xml in Directory.GetFiles(DirectoryFor(corruptPath), "*.xml"))
+                        if (!ids.Contains(Path.GetFileNameWithoutExtension(xml))) File.WriteAllText(xml, "corrupt");
+                }
+            };
+            LocalProfileBackups.Create(corruptPath, File.ReadAllBytes(corruptPath), "match", LocalProfile.SaveVersion);
+        }
+        finally { LocalProfileBackups.FaultHook = null; }
+        Check(LocalProfileBackups.List(corruptPath).Any(entry => entry.Id == oldestValid),
+            "Corrupted newly published backup evicted an existing valid backup");
     }
 
     static void CommitReplaceFault(string root)

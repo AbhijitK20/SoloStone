@@ -358,6 +358,12 @@ internal static partial class NativeUIProbe
     {
         RefreshPets(notifyPetXp);
         RefreshCoins();
+        RefreshHeroSkins();
+        RefreshCardBacks();
+    }
+
+    internal static void RefreshHeroSkins()
+    {
         var manager = CollectionManager.Get() ?? throw new InvalidOperationException("Native collection unavailable during cosmetics refresh");
         var collection = (NetCache.NetCacheCollection)cache[typeof(NetCache.NetCacheCollection)];
         var heroes = NativeUIProjection.CosmeticHeroes(Profile).ToArray();
@@ -388,14 +394,34 @@ internal static partial class NativeUIProbe
             }
         }
         Publish(collection);
-        var oldBacks = cache.TryGetValue(typeof(NetCache.NetCacheCardBacks), out object previousBacks)
-            ? ((NetCache.NetCacheCardBacks)previousBacks).FavoriteCardBacks.ToArray() : new int[0];
         var oldHeroes = cache.TryGetValue(typeof(NetCache.NetCacheFavoriteHeroes), out object previousHeroes)
             ? ((NetCache.NetCacheFavoriteHeroes)previousHeroes).FavoriteHeroes.ToArray()
             : new (TAG_CLASS, NetCache.CardDefinition)[0];
-        if (previousBacks is NetCache.NetCacheCardBacks ownership)
+        var favorites = CosmeticFavorites();
+        Publish(favorites);
+        foreach (var old in oldHeroes.Where(old => !favorites.FavoriteHeroes.Any(f => f.Item1 == old.Item1
+            && f.Item2.Name == old.Item2.Name && f.Item2.Premium == old.Item2.Premium)))
+            manager.UpdateFavoriteHero(old.Item1, old.Item2.Name, old.Item2.Premium, false);
+        foreach (var favorite in favorites.FavoriteHeroes)
+            manager.UpdateFavoriteHero(favorite.Item1, favorite.Item2.Name, favorite.Item2.Premium, true);
+    }
+
+    internal static void RefreshCardBacks()
+    {
+        var previous = cache.TryGetValue(typeof(NetCache.NetCacheCardBacks), out object previousBacks)
+            ? (NetCache.NetCacheCardBacks)previousBacks : null;
+        if (previous != null)
         {
-            var added = Profile.OwnedCardBacks.Except(ownership.CardBacks).ToArray();
+            var owned = Profile.OwnedCardBacks;
+            var favs = Profile.FavoriteCardBacks;
+            if (previous.CardBacks.Count == owned.Count && previous.FavoriteCardBacks.Count == favs.Count
+                && previous.CardBacks.SetEquals(owned) && previous.FavoriteCardBacks.SetEquals(favs))
+                return;
+        }
+        var oldBacks = previous != null ? previous.FavoriteCardBacks.ToArray() : new int[0];
+        if (previous != null)
+        {
+            var added = Profile.OwnedCardBacks.Except(previous.CardBacks).ToArray();
             if (added.Length != 0)
             {
                 var backManager = CardBackManager.Get() ?? throw new InvalidOperationException("Native card-back manager unavailable");
@@ -409,18 +435,11 @@ internal static partial class NativeUIProbe
             }
         }
         var backs = CosmeticCardBacks();
-        var favorites = CosmeticFavorites();
         Publish(backs);
-        Publish(favorites);
         // Use native notifications after replacing snapshots; no additive grant replay.
         foreach (int back in oldBacks.Where(id => !Profile.FavoriteCardBacks.Contains(id)))
             NetCache.Get().ProcessNewFavoriteCardBack(back, false);
         foreach (int back in Profile.FavoriteCardBacks) NetCache.Get().ProcessNewFavoriteCardBack(back, true);
-        foreach (var old in oldHeroes.Where(old => !favorites.FavoriteHeroes.Any(f => f.Item1 == old.Item1
-            && f.Item2.Name == old.Item2.Name && f.Item2.Premium == old.Item2.Premium)))
-            manager.UpdateFavoriteHero(old.Item1, old.Item2.Name, old.Item2.Premium, false);
-        foreach (var favorite in favorites.FavoriteHeroes)
-            manager.UpdateFavoriteHero(favorite.Item1, favorite.Item2.Name, favorite.Item2.Premium, true);
     }
 
     private static bool ToggleLocalCardBack(int __0) => SelectLocalCardBack(__0, Profile == null || !Profile.FavoriteCardBacks.Contains(__0));

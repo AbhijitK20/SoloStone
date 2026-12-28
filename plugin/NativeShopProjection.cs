@@ -9,12 +9,13 @@ internal static partial class NativeUIProbe
         if (receipt.Granted.Packs.Count != 0) PublishBoosters();
         if (receipt.Granted.Cards.Count != 0)
         {
+            var collection = Profile.Collection;
             var visibleGrants = receipt.Granted.Cards.Select(card => card.CardId)
-                .Where(id => Profile.Collection.ContainsKey(id)).ToArray();
+                .Where(id => collection.ContainsKey(id)).ToArray();
             if (visibleGrants.Length != 0)
             {
                 var manager = CollectionManager.Get() ?? throw new InvalidOperationException("Native collection unavailable during shop commit");
-                AddNativeGrants(NativeUIProjection.ShopGrantCounts(Profile.Collection, visibleGrants,
+                AddNativeGrants(NativeUIProjection.ShopGrantCounts(collection, visibleGrants,
                     id => manager.GetOwnedCount(id, TAG_PREMIUM.NORMAL)));
             }
         }
@@ -29,7 +30,8 @@ internal static partial class NativeUIProbe
         }
         if (receipt.Granted.Pet != null) RefreshPets();
         if (receipt.Granted.Coin.HasValue) RefreshCoins();
-        if (receipt.Granted.CardBack.HasValue || receipt.Granted.HeroSkin != null) RefreshCosmetics();
+        if (receipt.Granted.CardBack.HasValue || receipt.Granted.Cards.Count != 0) RefreshCardBacks();
+        if (receipt.Granted.HeroSkin != null) RefreshHeroSkins();
     }
 
     internal static void ProjectNewPersonalDeck(LocalCustomDeck saved)
