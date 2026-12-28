@@ -238,6 +238,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                         // Completing a proven lethal is bookkeeping, even after owner allocation is exhausted.
                         if ((hasInnerLethalSearch || hasInnerBackground) && inner.LethalResult == "found" && !inner.IsDone)
                         {
+                            if (clock() >= nominalDeadlineMs)
+                                Interlocked.Exchange(ref usedLatePool, 1);
                             inner.StepNode();
                             if (needsPlanCap)
                             {
@@ -245,6 +247,8 @@ internal sealed class BackgroundDecisionJob : IGoldenDecisionJob, INpcThinkingCa
                                 localPause = PauseNeedsPlanCap;
                                 break;
                             }
+                            if (clock() >= nominalDeadlineMs)
+                                Interlocked.Exchange(ref usedLatePool, 1);
                             stepsInThisRun++;
                             if ((inner as INpcPassValidation)?.Validating == true)
                             {

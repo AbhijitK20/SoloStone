@@ -411,7 +411,7 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
         if (Lethal.Outcome == LethalOutcome.Found && Lethal.Line.Count > 0) { FinishWin(Lethal.Line); return; }
         if (Preparing) { minimum.StepNode(); return; }
         if (recheck != null && !recheck.IsDone) { recheck.StepNode(); return; }
-        if (parallel != null && !externalBackgroundPoll) parallel.Poll();
+        if (parallel != null) { if (!externalBackgroundPoll) parallel.Poll(); }
         else if (!serialLethal.IsDone) { serialLethal.StepNode(); return; }
         if (Lethal.Outcome == LethalOutcome.Found && Lethal.Line.Count > 0) { FinishWin(Lethal.Line); return; }
         if (planner != null && planner.IsDone) {

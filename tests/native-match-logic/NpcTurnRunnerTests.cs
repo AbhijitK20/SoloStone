@@ -2119,13 +2119,14 @@ internal static class NpcTurnRunnerTests
                         lastBg = wrapped as BackgroundDecisionJob;
                         return wrapped;
                     },
-                    reason => new GoldenDecision(BotAction.From(EndTurnTask.Any(game.CurrentPlayer)), 0, 0, 1, "Fallback", reason, null),
+                    reason => throw new Exception("unexpected Steam Deck offload fallback: " + reason),
                     d => acted++, () => true, line => log.Add(line));
                 runner.Start();
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 while (runner.Active && sw.ElapsedMilliseconds < 15000) { runner.Tick(); System.Threading.Thread.Sleep(2); }
-                Check(acted == 1 && lastBg != null && lastBg.HasInnerBackground && lastBg.WorkerNodes > 0,
-                    $"Steam Deck parallel job should run off-thread inside BackgroundDecisionJob: acted={acted} bg={(lastBg != null)} hasInnerBg={lastBg?.HasInnerBackground} workerNodes={lastBg?.WorkerNodes} innerBgNodes={lastBg?.InnerBackgroundNodes} log={string.Join(" | ", log)}");
+                Check(acted == 1 && lastBg != null && lastBg.HasInnerBackground && lastBg.WorkerOwnerNodes > 0
+                    && log.Any(l => l.Contains("fallback=none")),
+                    $"Steam Deck parallel job should run off-thread without fallback inside BackgroundDecisionJob: acted={acted} bg={(lastBg != null)} hasInnerBg={lastBg?.HasInnerBackground} ownerNodes={lastBg?.WorkerOwnerNodes} workerNodes={lastBg?.WorkerNodes} innerBgNodes={lastBg?.InnerBackgroundNodes} log={string.Join(" | ", log)}");
                 Check(log.Any(l => l.Contains("lethalWorkers=2")),
                     "Steam Deck offloaded decision must log lethalWorkers=2: " + string.Join(" | ", log));
 
@@ -2726,7 +2727,54 @@ internal static class NpcTurnRunnerTests
             Check(!bg.OffloadRunning && bg.WorkerOwnerNodes == 0,
                 "resumed worker ran an ordinary planner step past zero nominal after lethal finished: ownerNodes=" + bg.WorkerOwnerNodes);
         }
-        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, final-poll pool debit, paused bg node refresh, delayed-resume hold, and zero-nominal post-lethal pause");
+        // 18. Proven-lethal trim crossing nominal deadline and completing before next runner tick still debits late-lethal pool.
+        {
+            var profile = WithLiveBudget(NpcCatalog.All[0], 45, 1); // 1000 ms wall
+            var clock = new FakeClock();
+            int acted = 0;
+            BackgroundDecisionJob bgJob = null;
+            var runner = new NpcTurnRunner(profile, "bg-trim-overtime-bill", () => clock.Now, () => acted < 1,
+                () => new GoldenContext(2, 1, 71, profile),
+                c => bgJob = new BackgroundDecisionJob(new TrimOvertimeLethalJob(end, clock), null, null),
+                reason => new GoldenDecision(end, 0, 0, 0, "Clock", reason, null, "fallback"),
+                d => acted++, () => true);
+            runner.Start();
+            for (int i = 0; runner.State != NpcTurnState.Thinking && i < 200; i++) { clock.Advance(100); runner.Tick(); }
+            double pastWall = Math.Max(clock.Now, 1500);
+            clock.Set(pastWall);
+            runner.Tick(); // launches worker with pool authorized
+            var spin = System.Diagnostics.Stopwatch.StartNew();
+            while (bgJob.OffloadRunning && spin.ElapsedMilliseconds < 5000) System.Threading.Thread.Sleep(1);
+            while (runner.Active && spin.ElapsedMilliseconds < 5000) { runner.Tick(); System.Threading.Thread.Sleep(1); }
+            Check(acted == 1 && bgJob.UsedLatePool && runner.LatePoolSpentMilliseconds > 0 && runner.LateExtendedDecisions == 1,
+                "proven-lethal trim crossing nominal missed late-lethal pool debit: used=" + bgJob.UsedLatePool + " spent=" + runner.LatePoolSpentMilliseconds);
+        }
+        Console.WriteLine("PASS BackgroundDecisionJob adversarial regressions: StopValidation race, monotonic DeferPlanCap, overflow lethal pool, expired begin, real SkilledPilot parity, post-IsDone sync, hard-deadline clamp, wrapper extension, inactive-lethal gap, cancel late-pool, pool-exhaust cutoff, fault-getter cleanup, endless-trim cap, final-poll pool debit, paused bg node refresh, delayed-resume hold, zero-nominal post-lethal pause, and trim-overtime debit");
+    }
+
+    private sealed class TrimOvertimeLethalJob : IGoldenDecisionJob, INpcBackgroundSearch, INpcLethalBound
+    {
+        private readonly BotAction action;
+        private readonly FakeClock clock;
+        private bool done;
+        internal TrimOvertimeLethalJob(BotAction action, FakeClock clock) { this.action = action; this.clock = clock; }
+        public bool LethalPlausible => true;
+        public int BackgroundNodes => 1;
+        public bool Waiting => false;
+        public bool BackgroundClock => true;
+        public bool BackgroundRunning => !done;
+        public void LimitBackground(double milliseconds) { }
+        public void PollBackground() { }
+        public void StopBackground() { }
+        public bool IsDone => done;
+        public GoldenDecision Result => done ? new GoldenDecision(action, 1000000, 1, 1, "Terminal", null, null) : null;
+        public string LethalResult => "found";
+        public bool PlanReused => false;
+        public void StepNode()
+        {
+            clock.Advance(350); // crosses nominal (~200 ms) and finishes trim before next runner tick
+            done = true;
+        }
     }
 
     private sealed class EndlessTrimLethalStub : IGoldenDecisionJob, INpcSearchContinuation, INpcLethalBound, INpcBackgroundSearch
