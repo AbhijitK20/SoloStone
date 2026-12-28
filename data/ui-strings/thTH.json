@@ -201,7 +201,7 @@
   "tracker.kept.none": "ไม่เคยถูกเสนอ",
   "tracker.left-unseen.one": "ออกจากเด็คแบบไม่เปิดเผย {0} ใบ",
   "tracker.left-unseen.other": "ออกจากเด็คแบบไม่เปิดเผย {0} ใบ",
-  "tracker.mulligan-win-rate": "อัตราชนะเมื่อเก็บ {0}",
+  "tracker.mulligan-win-rate": "อัตราชนะเมื่ออยู่ในมือเริ่มต้น {0}",
   "tracker.no-cards-seen": "ยังไม่เห็นการ์ด",
   "tracker.no-games": "ยังไม่มีเกม",
   "tracker.opponent": "คู่แข่ง",
