@@ -488,6 +488,11 @@ var hooks = new[] {
     ("DeckRule_IsClassCardOrNeutral", "IsDeckValid", "NativeTouristDeckRules", "LocalClassRuleDeckValid"),
     ("DeckRule_TouristLimit", "CanAddToDeck", "NativeTouristDeckRules", "LocalTouristLimitCanAdd"),
     ("DeckRule_TouristLimit", "IsDeckValid", "NativeTouristDeckRules", "LocalTouristLimitDeckValid"),
+    ("DeckRuleset", "Filter", "NativeTouristDeckRules", "LocalRulesetFilter"),
+    ("DeckRuleset", "CanAddToDeck", "NativeTouristDeckRules", "LocalRulesetCanAddSingle"),
+    ("DeckRuleset", "CanAddToDeck", "NativeTouristDeckRules", "LocalRulesetCanAddList"),
+    ("DeckRuleset", "IsDeckValid", "NativeTouristDeckRules", "LocalRulesetDeckValid"),
+    ("CollectionDeck", "CanAddCard", "NativeUIProbe", "EnforcePersonalCopyLimit"),
     ("CollectionManager", "StartEditingDeck", "NativeTouristDeckRules", "LogEditingDeckRuleset"),
     ("BnetBarMenuButton", "UpdateHighlight", "NativeUIProbe", "HiddenMenuHighlight"),
     ("Options", "GetBoolImpl", "NativeUIProbe", "OnboardingOption"),
@@ -789,6 +794,16 @@ foreach (var (typeName, methodName, patchType, patchName) in hooks)
             Variant(2, "EntityDef", "TAG_PREMIUM"), "CanCraftCardResult", signatures),
         ("CraftingUI", "IsCraftingEventForCardActive") => MethodSignature(gameMetadata, typeName, methodName,
             Variant(2, "String", "TAG_PREMIUM", "Boolean&"), "Boolean", signatures),
+        ("DeckRuleset", "Filter") => MethodSignature(gameMetadata, typeName, methodName,
+            new[] { "EntityDef", "CollectionDeck", "DeckRule&", "RuleType[]" }, "Boolean", signatures),
+        ("DeckRuleset", "CanAddToDeck") when patchName == "LocalRulesetCanAddSingle" => MethodSignature(gameMetadata, typeName, methodName,
+            Variant(2, "EntityDef", "TAG_PREMIUM", "CollectionDeck", "RuleInvalidReason&", "DeckRule&", "RuleType[]"), "Boolean", signatures),
+        ("DeckRuleset", "CanAddToDeck") when patchName == "LocalRulesetCanAddList" => MethodSignature(gameMetadata, typeName, methodName,
+            Variant(2, "EntityDef", "TAG_PREMIUM", "CollectionDeck", "List`1<RuleInvalidReason>&", "List`1<DeckRule>&", "RuleType[]"), "Boolean", signatures),
+        ("DeckRuleset", "IsDeckValid") => MethodSignature(gameMetadata, typeName, methodName,
+            new[] { "CollectionDeck", "IList`1<DeckRuleViolation>&", "RuleType[]" }, "Boolean", signatures),
+        ("CollectionDeck", "CanAddCard") => MethodSignature(gameMetadata, typeName, methodName,
+            Variant(2, "EntityDef", "TAG_PREMIUM", "RuleType[]"), "Boolean", signatures),
         // #185: the idle-kick patch selects the parameterless overload with Type.EmptyTypes, so the pinned client
         // must keep exactly instance void CheckInactivity() — a new overload or a signature change is a drift this
         // check names, not a silent patch onto whatever still matches the bare name.
@@ -2246,8 +2261,22 @@ try
 catch (Exception error) { failures.Add("Dungeon Run: the plugin's run mode glue changed: " + error.Message); }
 PackHookIlChecks.Run(gameReferences, (ok, message) => { if (!ok) failures.Add(message); });
 TouchUiTranspilerChecks.Run(gameReferences, (ok, message) => { if (!ok) failures.Add(message); });
+using (var imgui = new PEReader(File.OpenRead(Path.Combine(gameReferences, "UnityEngine.IMGUIModule.dll"))))
+{
+    var imguiMetadata = imgui.GetMetadataReader();
+    foreach (string accessor in new[] { "get_font", "set_font" })
+    {
+        var method = imguiMetadata.TypeDefinitions.Select(imguiMetadata.GetTypeDefinition)
+            .Single(t => imguiMetadata.GetString(t.Namespace) == "UnityEngine" && imguiMetadata.GetString(t.Name) == "GUISkin")
+            .GetMethods().Select(imguiMetadata.GetMethodDefinition)
+            .SingleOrDefault(m => imguiMetadata.GetString(m.Name) == accessor);
+        if (method.Equals(default(MethodDefinition)) || method.RelativeVirtualAddress == 0
+            || (method.Attributes & MethodAttributes.MemberAccessMask) != MethodAttributes.Public)
+            failures.Add("UnityEngine.GUISkin." + accessor + " must be a public method with a body for CJK/Thai IMGUI font borrowing");
+    }
+}
 if (failures.Count != 0) throw new Exception(string.Join("\n", failures));
-Console.WriteLine("PASS native pack, deck, reward, crafting and onboarding hooks, scoped login sites, card audit APIs and reconcile contract against pinned metadata");
+Console.WriteLine("PASS native pack, deck, reward, crafting and onboarding hooks, scoped login sites, card audit APIs, GUISkin font accessors and reconcile contract against pinned metadata");
 
 static IEnumerable<MethodDefinitionHandle> CallHandles(PEReader pe, MethodDefinition method) =>
     Instructions(pe, method).Where(instruction => (instruction.Op == OpCodes.Call || instruction.Op == OpCodes.Callvirt)

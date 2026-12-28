@@ -24,6 +24,7 @@ internal static class NativeCrafting
     private static ManualLogSource log;
     private static Action<object> publish;
     private static BatchCompletion batch;
+    internal static bool Suspended;
     private static bool closing;
     private static bool closingHadPending;
     private static string closingPendingCardId;
@@ -532,6 +533,11 @@ internal static class NativeCrafting
     private static bool CommitBatch(CraftingPendingTransaction __0, int __2, int __3, int __4, int __5)
     {
         if (!NativeUIProbe.Active) return true;
+        if (Suspended)
+        {
+            log?.LogWarning("NATIVE_CRAFT blocked crafting transaction while suspended.");
+            return false;
+        }
         if (!Enabled)
         {
             log.LogWarning("NATIVE_CRAFT blocked transport without a crafting ledger.");
@@ -802,6 +808,11 @@ internal static class NativeCrafting
     private static bool CommitMass()
     {
         if (!NativeUIProbe.Active) return true;
+        if (Suspended)
+        {
+            log?.LogWarning("NATIVE_CRAFT blocked mass disenchant while suspended.");
+            return false;
+        }
         if (!Enabled)
         {
             log.LogWarning("NATIVE_CRAFT blocked transport without a crafting ledger.");
