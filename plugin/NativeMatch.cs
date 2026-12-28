@@ -1387,8 +1387,11 @@ public sealed class NativeMatch
         // Rewind's own timeline cards belong to RewindUIManager and the reset graph.
         if (rewind != null) { retainedPicks.Add(rewind.RewindEntityId); retainedPicks.Add(rewind.KeepEntityId); }
         var proxyPicks = new HashSet<int>(picks.Where(deckChoiceOriginals.ContainsKey));
-        AnswerDecision(humanDecisionId, humanDecisionController,
-            picks.Select(p => deckChoiceOriginals.TryGetValue(p, out int original) ? original : p).ToList());
+        var resolvedPicks = picks.Select(p => deckChoiceOriginals.TryGetValue(p, out int original) ? original : p).ToList();
+        // Capture guess result before AnswerDecision: post-Battlecry triggers (e.g. Knife Juggler -> Acolyte of Pain)
+        // can mutate the opponent's hand after EnvoyResolve has already checked it.
+        var resolvedGuess = GetGuessResult(choices, choices.Entities, ChoiceEngineId, resolvedPicks);
+        AnswerDecision(humanDecisionId, humanDecisionController, resolvedPicks);
         deckChoiceOriginals.Clear();
         // Preserve gift visibility for recorded hand deliveries (including Sweet Dreams), never burns.
         privateDeckOffers.IntersectWith(Game.PowerHistory.Last.OfType<PowerHistoryShowEntity>()
@@ -1405,7 +1408,7 @@ public sealed class NativeMatch
 #endif
         humanChoices = null;
 #if ENGINE_SOURCE
-        guessResult = GetGuessResult(choices, choices.Entities, ChoiceEngineId, picks);
+        guessResult = resolvedGuess;
 #endif
         SendChosen(choices, acknowledged);
 

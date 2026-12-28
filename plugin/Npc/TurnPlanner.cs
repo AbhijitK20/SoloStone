@@ -454,11 +454,14 @@ internal sealed class TurnBeam : INodeJob
     {
         string cardId = inputs.Offered.FirstOrDefault(o => o.Key == chosenId).Value;
         if (string.IsNullOrEmpty(cardId)) return 0;
-        bool deckGuess = inputs.DiscoverSource is "UNG_035" or "CORE_UNG_035";
+        bool startingDeckGuess = inputs.DiscoverSource is "UNG_035" or "CORE_UNG_035";
+        bool holmes = inputs.DiscoverSource == "REV_022";
+        bool currentHandGuess = inputs.DiscoverSource is "DRG_306" or "TIME_041" || (holmes && inputs.GuessClueStage == 2);
+        bool remainingDeckGuess = holmes && inputs.GuessClueStage == 3;
         int playedCopies = inputs.OpponentPlayed.Count(id => string.Equals(id, cardId, StringComparison.Ordinal));
-        if (deckGuess && playedCopies > 0) return 10.0;
-        if (!deckGuess && state.Facts.Opponent.Hand.Any(h => !h.Unknown && string.Equals(h.CardId, cardId, StringComparison.Ordinal)))
-            return 10.0;
+        if (startingDeckGuess && playedCopies > 0) return 10.0;
+        int knownHandCopies = state.Facts.Opponent.Hand.Count(h => !h.Unknown && string.Equals(h.CardId, cardId, StringComparison.Ordinal));
+        if (currentHandGuess && knownHandCopies > 0) return 10.0;
         var card = Cards.FromId(cardId);
         var table = arena != null
             ? ArenaReplyTable.For(state.ReplyClass)
@@ -466,9 +469,17 @@ internal sealed class TurnBeam : INodeJob
         double weight = 0;
         for (int i = 0; i < table.Count; i++)
             if (string.Equals(table[i].CardId, cardId, StringComparison.Ordinal)) { weight = table[i].Weight; break; }
-        double expected = deckGuess
-            ? weight
-            : Math.Max(0, weight - playedCopies) + (playedCopies > 0 && card?.Rarity != Rarity.LEGENDARY ? 0.05 * weight : 0);
+        double expected;
+        if (startingDeckGuess)
+            expected = weight;
+        else if (remainingDeckGuess)
+            expected = Math.Max(0, weight - playedCopies - knownHandCopies);
+        else if (currentHandGuess)
+            expected = Math.Max(0, weight - playedCopies) + (playedCopies > 0 && card?.Rarity != Rarity.LEGENDARY ? 0.05 * weight : 0);
+        else
+            // REV_022 Clue 1 (opening hand) or unspecified clue stage: never boost revealed generated/late-drawn hand cards;
+            // prefer cards supported by deck inference and confirmed started-in-deck plays.
+            expected = weight + (playedCopies > 0 ? 0.5 : 0);
         double classPrior = card != null && card.Class == state.ReplyClass ? 0.05 : 0;
         double valueTie = card != null ? 0.001 * Math.Min(10, Math.Max(0, card.Cost)) : 0;
         return expected * 0.5 + classPrior + valueTie;

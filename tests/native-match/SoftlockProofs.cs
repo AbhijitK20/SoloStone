@@ -770,7 +770,108 @@ internal static partial class Program
         Check(blindJob.Result.Line[0].ToString().EndsWith(":" + decoyClass.Id, StringComparison.Ordinal),
             "#787 AI: unrevealed DRG_306 breaks tie toward opponent-class card over lower-ID neutral decoy (" + blindJob.Result.Line[0] + ")");
 
-        Console.WriteLine($"PASS #787 Envoy of Lazul (DRG_306): NPC default conceal (DRG_306 + REV_022), {humanCases} human TARGET picks, and fair AI guess scoring");
+        // 4. DRG_306 post-Battlecry hand mutation guard: if Knife Juggler -> Acolyte of Pain draws the chosen
+        // decoy into the opponent's hand AFTER EnvoyResolve ran, META_DATA TARGET must still name the pre-answer
+        // real hand card (wrong guess) matching EnvoyResolve (no copy awarded).
+        {
+            bool exercisedDrawRace = false;
+            for (int seed = 8427; seed < 8460 && !exercisedDrawRace; seed++)
+            {
+                var raceCapture = new Capture();
+                var raceScenario = DebugScenario.Parse("humanHand=DRG_306\nnpcHand=CS2_029\nhumanSeat=first");
+                var raceMatch = new NativeMatch(raceCapture.Send, "priest", "mage", seed) {
+                    DebugScenario = raceScenario, StartingPlayer = raceScenario.FirstPlayer };
+                raceMatch.Start();
+                raceMatch.SendChoices(raceCapture.Last<EntityChoices>(17).Id, new List<int>());
+                var g = raceMatch.Game; var p1 = g.Player1; var p2 = g.Player2;
+                p1.BaseMana = 10; p1.UsedMana = 0;
+                // Place friendly Knife Jugglers and opposing Acolytes of Pain so after-summon knives trigger a draw.
+                for (int i = 0; i < 3; i++)
+                    SabberStoneCore.Model.Entities.Entity.FromCard(p1, Cards.FromId("NEW1_019"), zone: p1.BoardZone);
+                for (int i = 0; i < 5; i++)
+                    SabberStoneCore.Model.Entities.Entity.FromCard(p2, Cards.FromId("EX1_007"), zone: p2.BoardZone);
+                var envoyCard = p1.HandZone.Single(c => c.Card.Id == "DRG_306");
+                FlushFieldHistory(raceMatch); Invoke0(raceMatch, "SendHumanOptions");
+                var opts = raceCapture.Last<AllOptions>(14);
+                int playIdx = opts.Options.FindIndex(o => o.MainOption?.Id == raceMatch.WireReturnId(envoyCard.Id));
+                raceMatch.SendOption(opts.Id, playIdx, 0, -1, 1);
+                var offer = raceCapture.Last<EntityChoices>(17);
+                int decoyId = offer.Entities.First(id => !p2.HandZone.Any(h => h.Card.IsSameCardAs(g.IdEntityDic[id].Card)));
+                int realId = offer.Entities.First(id => p2.HandZone.Any(h => h.Card.IsSameCardAs(g.IdEntityDic[id].Card)));
+                var decoyCard = g.IdEntityDic[decoyId].Card;
+                // Replace opponent deck entirely with copies of the chosen decoy so any Acolyte draw adds decoyCard to hand.
+                foreach (var old in p2.DeckZone.ToArray()) p2.SetasideZone.Add(p2.DeckZone.Remove(old));
+                for (int i = 0; i < 6; i++)
+                    SabberStoneCore.Model.Entities.Entity.FromCard(p2, decoyCard, zone: p2.DeckZone);
+                int handBefore = p1.HandZone.Count;
+                int cursor = raceCapture.Packets.Count;
+                raceMatch.SendChoices(offer.Id, new List<int> { decoyId });
+                if (!p2.HandZone.Any(h => h.Card.IsSameCardAs(decoyCard))) continue;
+                exercisedDrawRace = true;
+                Check(p1.HandZone.Count == handBefore, "DRG_306 draw race: EnvoyResolve awarded no copy for wrong pre-draw pick");
+                var targets = DeckDiscoverWireHistory(raceCapture, cursor)
+                    .Where(r => r.HasMetaData && r.MetaData.Type == HistoryMeta.Type.TARGET && r.MetaData.Info.Count == 1
+                        && offer.Entities.Contains(r.MetaData.Info[0])).ToList();
+                Check(targets.Count == 1 && targets[0].MetaData.Info[0] == realId,
+                    "DRG_306 draw race: META_DATA TARGET still names pre-answer real card (" + realId + "), not post-draw decoy (" + decoyId + ")");
+            }
+            Check(exercisedDrawRace, "DRG_306 draw race: Knife Juggler -> Acolyte draw was exercised");
+        }
+
+        // 5. REV_022 Murloc Holmes clue-stage scoring:
+        // - Clue 2 (current hand) boosts a revealed hand card over an inferred deck card.
+        // - Clue 1 (opening hand) and Clue 3 (remaining deck) do NOT blindly boost a revealed non-deck hand card over a plausible deck card.
+        // - Verify real REV_022 Resolution.SuspendedStep maps Clue 1 -> 2, Clue 2 -> 4, Clue 3 -> 6.
+        {
+            var revealedDecoy = SabberStoneCore.Model.Entities.Entity.FromCard(aiHuman, Cards.FromId("TIME_434"), zone: aiHuman.HandZone);
+            revealedDecoy[GameTag.REVEALED] = 1;
+            var holmesOfferDecoy = decoyNeutral; // TIME_434 (neutral, revealed in current hand, not in Mage deck)
+            var holmesOfferDeck = decoyClass;    // CS2_023 (Mage class card)
+            aiBot.Choice.Choices = new List<int> { holmesOfferDecoy.Id, holmesOfferDeck.Id };
+            var holmesOffers = new[] {
+                new KeyValuePair<int, string>(holmesOfferDecoy.Id, "TIME_434"),
+                new KeyValuePair<int, string>(holmesOfferDeck.Id, "CS2_023")
+            };
+            // Clue 2 (current hand): revealed TIME_434 wins.
+            var clue2Inputs = new GoldenPublicInputs(Array.Empty<string>(), "REV_022", holmesOffers, guessClueStage: 2);
+            var clue2View = FairBotState.Create(aiGame, aiBot.PlayerId, 11, DeckStyle.Control);
+            var clue2Job = TurnPlanner.Job(clue2View, profile, plan, 11, 200, inputs: clue2Inputs);
+            while (!clue2Job.IsDone) clue2Job.StepNode();
+            Check(clue2Job.Result.Line[0].ToString().EndsWith(":" + holmesOfferDecoy.Id, StringComparison.Ordinal),
+                "#787 AI: REV_022 Clue 2 (current hand) prefers revealed hand card (" + clue2Job.Result.Line[0] + ")");
+            // Clue 1 (opening hand) and Clue 3 (remaining deck): Mage deck card CS2_023 beats revealed non-deck neutral TIME_434.
+            foreach (int stage in new[] { 1, 3 })
+            {
+                var stageInputs = new GoldenPublicInputs(Array.Empty<string>(), "REV_022", holmesOffers, guessClueStage: stage);
+                var stageView = FairBotState.Create(aiGame, aiBot.PlayerId, 11, DeckStyle.Control);
+                var stageJob = TurnPlanner.Job(stageView, profile, plan, 11, 200, inputs: stageInputs);
+                while (!stageJob.IsDone) stageJob.StepNode();
+                Check(stageJob.Result.Line[0].ToString().EndsWith(":" + holmesOfferDeck.Id, StringComparison.Ordinal),
+                    "#787 AI: REV_022 Clue " + stage + " prefers plausible deck/class card over revealed non-deck hand card (" + stageJob.Result.Line[0] + ")");
+            }
+            // Verify live REV_022 SuspendedStep progression across all 3 clues (2 -> 4 -> 6).
+            var holmesCapture = new Capture();
+            var holmesScenario = DebugScenario.Parse("humanHand=REV_022\nhumanSeat=first");
+            var holmesMatch = new NativeMatch(holmesCapture.Send, "priest", "mage", 8427) {
+                DebugScenario = holmesScenario, StartingPlayer = holmesScenario.FirstPlayer };
+            holmesMatch.Start();
+            holmesMatch.SendChoices(holmesCapture.Last<EntityChoices>(17).Id, new List<int>());
+            var hg = holmesMatch.Game; var hp = hg.Player1; hp.BaseMana = 10; hp.UsedMana = 0;
+            var holmesCard = hp.HandZone.Single(c => c.Card.Id == "REV_022");
+            FlushFieldHistory(holmesMatch); Invoke0(holmesMatch, "SendHumanOptions");
+            var hOpts = holmesCapture.Last<AllOptions>(14);
+            holmesMatch.SendOption(hOpts.Id, hOpts.Options.FindIndex(o => o.MainOption?.Id == holmesMatch.WireReturnId(holmesCard.Id)), 0, -1, 1);
+            foreach (int expectedStep in new[] { 2, 4, 6 })
+            {
+                Check(hg.Resolution.SuspendedStep == expectedStep, "REV_022 SuspendedStep == " + expectedStep + ", got " + hg.Resolution.SuspendedStep);
+                var hOffer = holmesCapture.Last<EntityChoices>(17);
+                int correctOffer = hOffer.Entities.First(id => hg.IdEntityDic[id][DiscoverRealRules.CorrectAnswer] == 1);
+                holmesMatch.SendChoices(hOffer.Id, new List<int> { correctOffer });
+            }
+            Check(hp.Choice == null && hg.Resolution.SuspendedStep == 0, "REV_022 settled cleanly after 3 clues");
+        }
+
+        Console.WriteLine($"PASS #787 Envoy of Lazul (DRG_306): NPC default conceal (DRG_306 + REV_022), {humanCases} human TARGET picks, draw-race guard, and fair DRG_306/REV_022 AI scoring");
 
         // #785: Night Prowler (GIL_624) dropped onto an empty board completing Storm the Gates (TLC_EVENT_400)
         // alongside a second active Quest (TLC_830) via real SendOption predicted drop (pos = 1).
