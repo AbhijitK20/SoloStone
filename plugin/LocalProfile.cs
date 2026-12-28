@@ -2094,17 +2094,17 @@ public sealed partial class LocalProfile : IDisposable
         premium >= 1 && premium <= 3 && LocalClassRewards.IsAvailable(id)
             ? LocalCrafting.SalePrintings(id, premium).Sum(printing => DisenchantablePremiumCount(data, printing, premium)) : 0;
     private LocalProfileData totalOwnedLedger;
+    private bool totalOwnedAllCosmetics;
     private IReadOnlyDictionary<string, int> totalOwnedSnapshot;
     internal IReadOnlyDictionary<string, int> TotalOwnedSnapshot()
     {
         var current = data;
+        bool allCosmetics = profileOptions.AllCosmetics;
         var cached = totalOwnedSnapshot;
-        if (cached != null && ReferenceEquals(totalOwnedLedger, current)) return cached;
-        var totals = new Dictionary<string, int>(current.Collection.Count + current.PremiumCollection.Count, StringComparer.Ordinal);
-        foreach (var card in OwnedCards)
-            totals[card.Id] = (totals.TryGetValue(card.Id, out int count) ? count : 0) + card.Count;
-        var snapshot = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(totals);
+        if (cached != null && ReferenceEquals(totalOwnedLedger, current) && totalOwnedAllCosmetics == allCosmetics) return cached;
+        var snapshot = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(OwnedAnyVersion(current, allCosmetics));
         totalOwnedLedger = current;
+        totalOwnedAllCosmetics = allCosmetics;
         totalOwnedSnapshot = snapshot;
         return snapshot;
     }
