@@ -257,12 +257,12 @@ public sealed class OfflineProbe : BaseUnityPlugin
                     canaryResults[i] = e.SocketErrorCode;
                 }
             }
-            var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+            var canaryWatch = System.Diagnostics.Stopwatch.StartNew();
             for (int i = 0; i < canaryAddresses.Length; i++)
             {
                 var attempt = canaryAttempts[i];
                 if (attempt == null) continue;
-                int remainingMs = (int)Math.Max(0, (deadline - DateTime.UtcNow).TotalMilliseconds);
+                int remainingMs = (int)Math.Max(0L, Math.Min(1500L, 1500L - canaryWatch.ElapsedMilliseconds));
                 try
                 {
                     if (attempt.AsyncWaitHandle.WaitOne(remainingMs))
