@@ -89,7 +89,7 @@
   "pace.summary.relaxed-6x": "Classement plus rapide, récompenses ×6 et XP de classe ×3.",
   "pace.summary.retail": "Récompenses et XP de classe ×0,4 : proche du jeu officiel gratuit à ~2 h/jour.",
   "pace.summary.standard-2x": "Classement officiel, récompenses et XP de classe ×2.",
-  "pace.tip": "{0}\nEstimation : un deck méta précis acheté en boutique par un nouveau joueur (médiane).\nInclut le coût de recette et les cartes Fondamentales verrouillées ; sans dons uniques.\nExclut les cartes prérequises offertes uniquement en cadeau.\n50 % de victoires, 6 parties/h ; la poussière vaut la moitié de l'or.\nModifiable dans Options > Rythme ; la progression est conservée.",
+  "pace.tip": "{0}\nEstimation : un deck méta précis acheté en boutique par un nouveau joueur (médiane).\nInclut le coût de recette et les cartes Fondamentales verrouillées ; uniquement l’or et la poussière des parties, sans dons uniques.\nExclut les cartes prérequises offertes uniquement en cadeau.\n50 % de victoires, 6 parties/h ; la poussière vaut la moitié de l'or.\nModifiable dans Options > Rythme ; la progression est conservée.",
   "report.app.fallback": "votre gestionnaire de fichiers",
   "report.app.macos": "Finder",
   "report.app.windows": "Explorateur",
@@ -210,6 +210,6 @@
   "tracker.stats.played": "Jouée",
   "tracker.unknown-card": "Carte inconnue",
   "tracker.win-rates.none": "Stats dès la prochaine partie",
-  "tracker.win-rates.one": "Victoires sur {0} partie ({1} les masque)",
-  "tracker.win-rates.other": "Victoires sur {0} parties ({1} les masque)"
+  "tracker.win-rates.one": "Taux de victoire sur {0} partie ({1} le masque)",
+  "tracker.win-rates.other": "Taux de victoire sur {0} parties ({1} le masque)"
 }

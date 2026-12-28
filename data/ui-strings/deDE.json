@@ -141,7 +141,7 @@
   "save.error.duplicate": "Ein Spielstand mit diesem Namen existiert bereits.",
   "save.error.full": "Maximum von 20 Spielständen erreicht.",
   "save.error.name": "Name muss 1–32 einfache Zeichen lang sein.",
-  "save.error.open": "Öffnen nicht abgeschlossen. Wiederherstellung evtl. aktiv; wiederholen oder anderen wählen. {0}",
+  "save.error.open": "Öffnen nicht abgeschlossen. Der Spielstand wurde möglicherweise repariert; wiederholen oder anderen wählen. {0}",
   "save.error.reward": "Schließe zuerst die offene Belohnung ab.",
   "save.error.title": "SPIELSTAND NICHT VERFÜGBAR",
   "save.error.unknown": "Unbekannte Spielstandauswahl.",

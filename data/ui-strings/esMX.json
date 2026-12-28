@@ -66,7 +66,7 @@
   "options.opponent-pets": "Ver mascotas del rival",
   "options.opponent-tracker": "Rastreador del rival",
   "options.pace": "Ritmo: {0}",
-  "options.plain-cards": "Mostrar cartas básicas",
+  "options.plain-cards": "Mostrar cartas normales",
   "options.restart": "{0} (reiniciar)",
   "options.restore-starters": "Restaurar mazos iniciales",
   "options.secret-helper": "Ayuda de secretos",
@@ -210,6 +210,6 @@
   "tracker.stats.played": "Jugadas",
   "tracker.unknown-card": "Carta desconocida",
   "tracker.win-rates.none": "El porcentaje inicia en tu próxima partida",
-  "tracker.win-rates.one": "Victorias en {0} juego ({1} las oculta)",
-  "tracker.win-rates.other": "Victorias en {0} juegos ({1} las oculta)"
+  "tracker.win-rates.one": "Porcentaje de victorias en {0} juego ({1} lo oculta)",
+  "tracker.win-rates.other": "Porcentaje de victorias en {0} juegos ({1} lo oculta)"
 }

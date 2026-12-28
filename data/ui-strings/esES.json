@@ -210,6 +210,6 @@
   "tracker.stats.played": "Jugadas",
   "tracker.unknown-card": "Carta desconocida",
   "tracker.win-rates.none": "El porcentaje empieza en tu próxima partida",
-  "tracker.win-rates.one": "Victorias en {0} partida ({1} las oculta)",
-  "tracker.win-rates.other": "Victorias en {0} partidas ({1} las oculta)"
+  "tracker.win-rates.one": "Porcentaje de victorias en {0} partida ({1} lo oculta)",
+  "tracker.win-rates.other": "Porcentaje de victorias en {0} partidas ({1} lo oculta)"
 }
