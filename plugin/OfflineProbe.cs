@@ -55,6 +55,10 @@ public sealed class OfflineProbe : BaseUnityPlugin
     private double previousUpdateEnd;
     private OfflineLaunchContext launchContext;
 
+    private static readonly DeferredQuitGate quitGate = new DeferredQuitGate();
+    internal static void RequestQuit(int exitCode, Action<string> onFailure = null) =>
+        quitGate.Request(exitCode, Time.realtimeSinceStartup, 30.0, onFailure, Application.Quit);
+
     private void Awake()
     {
         StartupTiming.Begin(message => Logger.LogInfo(message), Time.realtimeSinceStartup);
@@ -210,21 +214,14 @@ public sealed class OfflineProbe : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(TraceExit)));
         Application.wantsToQuit += () => {
             TraceExit();
-            try
-            {
-                if (!LocalProfile.WaitForAllPendingCommits())
-                {
-                    Logger.LogWarning("Quit deferred: profile save still running");
-                    return false;
-                }
-                NativeCollectionStatus.FlushPendingSeen(true, true);
-                if (!LocalProfileBackups.WaitForBackground())
-                {
-                    Logger.LogWarning("Quit deferred: background backup still running");
-                    return false;
-                }
-            }
-            catch (Exception error) { Logger.LogWarning("Quit drain warning: " + error.Message); }
+            bool allow = quitGate.EvaluateWantsToQuit(
+                Time.realtimeSinceStartup,
+                30.0,
+                () => LocalProfile.WaitForAllPendingCommits(),
+                () => NativeCollectionStatus.FlushPendingSeen(true, true),
+                () => LocalProfileBackups.WaitForBackground(),
+                message => Logger.LogWarning(message));
+            if (!allow) return false;
             try { ClientBridge.ConfirmStartupOnQuit(); } catch (Exception) { }
             return true;
         };
@@ -511,7 +508,10 @@ public sealed class OfflineProbe : BaseUnityPlugin
     {
 #if !STANDARD_PROOF
         TickSaveHold();
+        quitGate.Tick(Time.realtimeSinceStartup, () => LocalProfile.HasAnyPendingCommit || LocalProfileBackups.HasBackgroundWork, Application.Quit);
         if (!enabled || initializeGameplay != null) return;
+#else
+        quitGate.Tick(Time.realtimeSinceStartup, () => LocalProfile.HasAnyPendingCommit || LocalProfileBackups.HasBackgroundWork, Application.Quit);
 #endif
         NativeReportUI.Update();
         if (startupMilestones) TraceStartupMilestones();

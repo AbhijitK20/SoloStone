@@ -1071,7 +1071,8 @@ public sealed partial class LocalProfile : IDisposable
                     Commit(loaded);
                     LogDeckRepairs(classicMigration);
                 }
-                if (this.backups) LocalProfileBackups.Automatic(this.path, "startup", loaded.Version);
+                if (lastCommittedBytes == null) lastCommittedBytes = File.ReadAllBytes(this.path);
+                if (this.backups) LocalProfileBackups.Automatic(this.path, lastCommittedBytes, "startup", loaded.Version);
                 var successor = GrindTiers.Successor(loaded.GrindTier);
                 bool paceChanged = successor.Id != loaded.GrindTier;
                 if (paceChanged && !snapshot) loaded.GrindTier = successor.Id;
@@ -2747,10 +2748,9 @@ public sealed partial class LocalProfile : IDisposable
             CommitFailure?.Invoke("replace");
             bool existedBefore = File.Exists(path);
             string previousHash = null;
-            if (allowRecoveredResult && existedBefore)
+            if (existedBefore && lastCommittedBytes == null)
             {
-                if (lastCommittedBytes != null) previousHash = LocalProfileBackups.Hash(lastCommittedBytes);
-                else { try { previousHash = LocalProfileBackups.Hash(File.ReadAllBytes(path)); } catch { } }
+                try { previousHash = LocalProfileBackups.Hash(File.ReadAllBytes(path)); } catch { }
             }
             try
             {
@@ -2766,22 +2766,22 @@ public sealed partial class LocalProfile : IDisposable
                     preserveTemporary = true;
                     try { File.Move(temporary, path); } catch { }
                 }
-                if (allowRecoveredResult)
+                string currentHash = null;
+                bool existsAfter = false;
+                try
                 {
-                    string currentHash = null;
-                    bool existsAfter = false;
-                    try
-                    {
-                        existsAfter = File.Exists(path);
-                        if (existsAfter) currentHash = LocalProfileBackups.Hash(File.ReadAllBytes(path));
-                    }
-                    catch { }
-                    if (existsAfter && currentHash == LocalProfileBackups.Hash(bytes))
-                        return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
-                    bool unchanged = (!existedBefore && !existsAfter) || (existedBefore && existsAfter && previousHash != null && currentHash == previousHash);
-                    if (!unchanged) lock (commitGate) commitDiverged = true;
+                    existsAfter = File.Exists(path);
+                    if (existsAfter) currentHash = LocalProfileBackups.Hash(File.ReadAllBytes(path));
                 }
-                // Recovery may leave next on disk; synchronous commits keep data unchanged because the commit still throws.
+                catch { }
+                if (allowRecoveredResult && existsAfter && currentHash == LocalProfileBackups.Hash(bytes))
+                    return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
+                string expectedPreviousHash = previousHash ?? (lastCommittedBytes != null ? LocalProfileBackups.Hash(lastCommittedBytes) : null);
+                bool unchanged = (!existedBefore && !existsAfter)
+                    || (existedBefore && existsAfter && expectedPreviousHash != null && currentHash == expectedPreviousHash);
+                if (!unchanged) lock (commitGate) commitDiverged = true;
+                // Recovery may leave next on disk; synchronous commits keep data unchanged because the commit still throws,
+                // while commitDiverged prevents subsequent commits from overwriting the recovered bytes.
                 throw;
             }
             return new CommitWriteResult { Next = next, Bytes = bytes, Repaired = repaired, Reprints = reprints };
@@ -3970,9 +3970,40 @@ public sealed partial class LocalProfile : IDisposable
         bool finished;
         try { finished = task.Wait(timeoutMilliseconds); } catch { finished = task.IsCompleted; }
         if (!finished) return false;
-        if (task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) apply?.Invoke(task.Result);
-        else abort?.Invoke();
+        FinalizeCommitTask(task, apply, abort);
         return true;
+    }
+
+    internal static int CommitDrainWaitMilliseconds = 15000;
+    private int leaseReleased;
+    private int pendingFinalizations;
+
+    internal static bool HasAnyPendingCommit
+    {
+        get
+        {
+            LocalProfile[] snapshot;
+            lock (OpenProfilesGate) snapshot = OpenProfiles.ToArray();
+            foreach (var profile in snapshot)
+                if (profile.HasCommitInFlight || System.Threading.Volatile.Read(ref profile.pendingFinalizations) > 0)
+                    return true;
+            return false;
+        }
+    }
+
+    private static void FinalizeCommitTask(System.Threading.Tasks.Task<CommitWriteResult> task, Action<CommitWriteResult> apply, Action abort)
+    {
+        try
+        {
+            if (task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) apply?.Invoke(task.Result);
+            else abort?.Invoke();
+        }
+        catch { abort?.Invoke(); }
+    }
+
+    private void ReleaseLeaseOnce()
+    {
+        if (System.Threading.Interlocked.Exchange(ref leaseReleased, 1) == 0) lease.Dispose();
     }
 
     internal static bool WaitForAllPendingCommits(int timeoutMilliseconds = 15000)
@@ -3987,26 +4018,41 @@ public sealed partial class LocalProfile : IDisposable
     private void ReleaseLease()
     {
         lock (OpenProfilesGate) OpenProfiles.Remove(this);
-        if (LocalProfileBackups.WaitForBackground()) lease.Dispose();
-        else LocalProfileBackups.AfterBackground(lease.Dispose);
+        if (LocalProfileBackups.WaitForBackground()) ReleaseLeaseOnce();
+        else LocalProfileBackups.AfterBackground(ReleaseLeaseOnce);
     }
 
     public void Dispose()
     {
-        bool drained = WaitForPendingCommit();
+        bool drained = WaitForPendingCommit(CommitDrainWaitMilliseconds);
         if (drained && !HasCommitDiverged)
         {
             try { FlushSeen(); } catch { } // Best effort: a lost write only brings NEW markers back.
         }
         if (!drained)
         {
-            lock (OpenProfilesGate) OpenProfiles.Remove(this);
-            System.Threading.Tasks.Task pending;
-            lock (commitGate) pending = activeCommitTask;
+            System.Threading.Tasks.Task<CommitWriteResult> pending;
+            Action<CommitWriteResult> apply;
+            Action abort;
+            lock (commitGate)
+            {
+                pending = activeCommitTask;
+                apply = activeCommitApply;
+                abort = activeCommitAbort;
+            }
             if (pending != null)
             {
-                pending.ContinueWith(_ => LocalProfileBackups.AfterBackground(lease.Dispose),
-                    System.Threading.Tasks.TaskScheduler.Default);
+                System.Threading.Interlocked.Increment(ref pendingFinalizations);
+                pending.ContinueWith(completed =>
+                {
+                    try { FinalizeCommitTask(completed, apply, abort); }
+                    finally { System.Threading.Interlocked.Decrement(ref pendingFinalizations); }
+                    LocalProfileBackups.AfterBackground(() =>
+                    {
+                        lock (OpenProfilesGate) OpenProfiles.Remove(this);
+                        ReleaseLeaseOnce();
+                    });
+                }, System.Threading.Tasks.TaskScheduler.Default);
                 return;
             }
         }
@@ -4198,6 +4244,11 @@ internal static class LocalProfileBackups
             }, System.Threading.Tasks.TaskScheduler.Default);
     }
 
+    internal static bool HasBackgroundWork
+    {
+        get { lock (BackgroundGate) return !background.IsCompleted; }
+    }
+
     // After a timeout, the worker still owns the queued writes and the caller can continue.
     internal static bool WaitForBackground()
     {
@@ -4296,17 +4347,13 @@ internal static class LocalProfileBackups
         WriteVerified(manifest + ".tmp", metadata, true);
         FaultHook?.Invoke("manifest-written");
         File.Move(manifest + ".tmp", manifest);
-        Entry writtenEntry = null;
-        try { writtenEntry = ReadEntry(directory, id); }
-        catch (Exception) { /* Do not let a corrupted newly published pair evict a valid backup. */ }
-        if (writtenEntry != null)
-        {
-            valid.Add(writtenEntry);
-            valid.Sort((a, b) => {
-                int cmp = b.Seq.CompareTo(a.Seq);
-                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(b.Id, a.Id);
-            });
-        }
+        // Fail closed before rotation or returning an ID: a corrupt backup must never evict valid backups or satisfy pre-restore.
+        Entry writtenEntry = ReadEntry(directory, id);
+        valid.Add(writtenEntry);
+        valid.Sort((a, b) => {
+            int cmp = b.Seq.CompareTo(a.Seq);
+            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(b.Id, a.Id);
+        });
         Rotate(directory, valid, id, protectedIds);
         return id;
     }
@@ -4503,4 +4550,118 @@ internal static class LocalProfileBackups
         finally { if (temporary != null && File.Exists(temporary)) DeleteBestEffort(temporary); }
     }
 #endif
+}
+
+// Tracks deferred quit requests (including profile-switch exit code 46) across main-thread ticks.
+// Never allows exit when a commit or backup drain throws or times out.
+internal sealed class DeferredQuitGate
+{
+    private readonly object gate = new object();
+    private bool active;
+    private int exitCode;
+    private double deadline;
+    private double nextRetryAt;
+    private string lastError;
+    private Action<string> onFailure;
+
+    internal void Request(int code, double now, double timeoutSeconds, Action<string> failureCallback, Action<int> quit)
+    {
+        lock (gate)
+        {
+            active = true;
+            exitCode = code;
+            deadline = now + Math.Max(0.0, timeoutSeconds);
+            nextRetryAt = now + 1.0;
+            lastError = null;
+            onFailure = failureCallback;
+        }
+        quit?.Invoke(code);
+    }
+
+    internal bool EvaluateWantsToQuit(double now, double timeoutSeconds,
+        Func<bool> waitCommits, Action flushSeen, Func<bool> waitBackups, Action<string> warn)
+    {
+        bool commitsDrained = false;
+        string error = null;
+        try { commitsDrained = waitCommits(); }
+        catch (Exception ex) { error = ex.Message; warn?.Invoke("Quit deferred: profile save drain failed: " + ex.Message); }
+        if (commitsDrained)
+        {
+            try { flushSeen?.Invoke(); }
+            catch (Exception ex) { warn?.Invoke("Quit seen-flush warning: " + ex.Message); }
+        }
+        bool backupsDrained = false;
+        if (commitsDrained)
+        {
+            try { backupsDrained = waitBackups(); }
+            catch (Exception ex) { error = ex.Message; warn?.Invoke("Quit deferred: background backup drain failed: " + ex.Message); }
+        }
+        if (commitsDrained && backupsDrained)
+        {
+            lock (gate)
+            {
+                active = false;
+                onFailure = null;
+                lastError = null;
+            }
+            return true;
+        }
+        lock (gate)
+        {
+            if (!active)
+            {
+                active = true;
+                exitCode = 0;
+                deadline = now + Math.Max(0.0, timeoutSeconds);
+                onFailure = null;
+            }
+            lastError = error ?? (commitsDrained ? "background backup still running" : "profile save still running");
+            nextRetryAt = error != null ? now + 1.0 : now;
+        }
+        if (error == null)
+            warn?.Invoke("Quit deferred: " + (commitsDrained ? "background backup still running" : "profile save still running"));
+        return false;
+    }
+
+    internal void Tick(double now, Func<bool> isBusy, Action<int> quit)
+    {
+        Action<string> failCallback = null;
+        string failReason = null;
+        int codeToQuit;
+        lock (gate)
+        {
+            if (!active) return;
+            if (now >= deadline)
+            {
+                failCallback = onFailure;
+                failReason = lastError ?? "timed out waiting for profile save or backup";
+                active = false;
+                onFailure = null;
+                lastError = null;
+            }
+            else if (now < nextRetryAt) return;
+            else codeToQuit = exitCode;
+        }
+        if (failCallback != null)
+        {
+            failCallback(failReason);
+            return;
+        }
+        if (failReason != null) return;
+        bool busy;
+        try { busy = isBusy(); }
+        catch (Exception ex)
+        {
+            lock (gate) { lastError = ex.Message; nextRetryAt = now + 1.0; }
+            return;
+        }
+        if (busy) return;
+        lock (gate)
+        {
+            if (!active) return;
+            nextRetryAt = now + 1.0;
+            codeToQuit = exitCode;
+        }
+        quit?.Invoke(codeToQuit);
+    }
 }

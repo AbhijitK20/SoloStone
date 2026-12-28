@@ -96,9 +96,10 @@ partial class NativeBundleHarness
     private sealed class Service {
         internal readonly Dictionary<long, ProductInfo> Infos = new();
         internal readonly Dictionary<long, ProductDataModel> Models = new();
+        internal int ModelLookups, StatusCalls;
         internal ProductCatalog Catalog => new();
-        internal ProductDataModel GetProductDataModel(long pmt) => Models.TryGetValue(pmt, out var model) ? model : null;
-        internal void UpdateProductStatus() => UpdateAvailability(new ProductCatalog());
+        internal ProductDataModel GetProductDataModel(long pmt) { ModelLookups++; return Models.TryGetValue(pmt, out var model) ? model : null; }
+        internal void UpdateProductStatus() { StatusCalls++; UpdateAvailability(new ProductCatalog()); }
         internal void SetProduct(Network.Bundle bundle) {
             long pmt = bundle.PMTProductID.Value;
             if (!Infos.TryGetValue(pmt, out var info)) Infos[pmt] = info = new ProductInfo { Description = bundle.DisplayDescription };
@@ -138,10 +139,19 @@ partial class NativeBundleHarness
     private sealed class Tab { internal string Id; }
     private static object Read(ProductInfo info, string name) => name == "m_vcPrices" ? info.Prices : throw new Exception(name);
     private static NativeShopConfirmation confirmation = null; // Fallback local confirmation never opens in the click flow.
+    private static AlertPopup.PopupInfo localConfirmation;
     // #57 deck kit question: production AskDeckKit raises a native AlertPopup; the double records the question.
     private static readonly NativeShopKitChoice kits = new();
     private static AlertPopup.PopupInfo kitQuestion;
+    private static object kitHooked;
+    private static ProductDataModel kitProduct;
+    private static readonly NativeShopKitRelease kitRelease = new();
     private static string purchaseKit;
+    private static bool opening;
+    private static Box openingBox;
+    private static Box.State previousBoxState;
+    private static Transaction pendingAckTransaction;
+    private static object pendingAckCollection;
     private static readonly List<(long Pmt, string Kit, int Price)> kitQuestions = new();
     private static void AskDeckKit(ProductDataModel product, LocalShopProduct local, LocalDeckKit kit, int price)
     { kits.Ask(product.PmtId, price, kit); kitQuestions.Add((product.PmtId, kit.Id, price)); }
@@ -208,6 +218,7 @@ partial class NativeBundleHarness
         internal readonly List<AlertPopup.PopupInfo> Shown = new();
         internal Action BeforeShow;
         internal bool ShowUniquePopup(AlertPopup.PopupInfo info) { BeforeShow?.Invoke(); Shown.Add(info); return true; }
+        internal void DismissAlertOrRemoveFromQueue(string id) { }
     }
     private static class GameStrings { internal static string Get(string key) => key; }
     // Production ThemeNotice asks HubTheme whether the box takes the theme live; here it only records the request.
@@ -260,10 +271,6 @@ partial class NativeBundleHarness
     private static void Refuse(string reason) => refusals.Add(reason);
     private static void Trace(string reason) { }
     private static void RecoverStep(string name, Action action) { try { action(); } catch (Exception e) { Fail(name, e); } }
-    private static void RecoverUI() {
-        auth?.Hide(); auth = null; transaction = null; collectionPurchase = null;
-        var store = StoreManager.Get(); store.Active = null; store.Pending = null; store.Blocked = false;
-    }
     private static void RefreshWallet() { }
     private static bool ready = true, seeded = true, committed, successSent, resultShown;
     private static long sequence, purchasePrice;
@@ -298,18 +305,24 @@ partial class NativeBundleHarness
         internal long PmtProductId; internal CurrencyType PaymentCurrency; internal int Quantity;
         internal BuyProductEventArgs(long id, CurrencyType currency, int quantity, bool show) { PmtProductId = id; PaymentCurrency = currency; Quantity = quantity; }
     }
+    private enum ShopType { GENERAL_STORE }
+    private sealed class Box { internal enum State { CLOSED } }
     private sealed class Shop { internal static bool Open = true; internal static Shop Get() => new(); internal bool IsOpen() => Open; }
     private sealed class StoreManager {
         internal static readonly StoreManager Instance = new();
         internal static StoreManager Get() => Instance;
         internal Transaction Active; internal object Pending;
         internal bool Blocked, ThrowOnBlock;
-        internal int OrphanPopups, Failures, Acks;
+        internal int OrphanPopups, Failures, Acks, SuccessAcks;
         internal readonly Dictionary<string, Delegate> Listeners = new() {
             ["OnSuccessfulPurchase"] = null, ["OnSuccessfulPurchaseAck"] = null, ["OnFailedPurchaseAck"] = null };
-        internal StoreManager() { Listeners["OnFailedPurchaseAck"] = (Action<object, PaymentMethod>)((_, _) => Acks++); }
+        internal StoreManager() {
+            Listeners["OnFailedPurchaseAck"] = (Action<object, PaymentMethod>)((_, _) => Acks++);
+            Listeners["OnSuccessfulPurchaseAck"] = (Action<object, PaymentMethod>)((_, _) => SuccessAcks++);
+        }
         internal void BlockStoreInterface() { Blocked = true; if (ThrowOnBlock) throw new IOException("start failed"); }
         internal void UnblockStoreInterface() => Blocked = false;
+        internal void HideStore(ShopType type) { }
     }
     private sealed class PurchaseAuthWindow {
         internal bool IsLoaded = true, IsShown;
@@ -1047,6 +1060,77 @@ partial class NativeBundleHarness
                     auth.Response(true, recTx);
                 }
                 finally { LocalProfile.CommitFaultHook = null; }
+
+                // Finding #4: production RecoverUI while async collection purchase worker is blocked preserves tx/collection
+                // and delivers exactly one terminal ack (success OR failure) after worker completes.
+                foreach (bool failWorker in new[] { false, true })
+                {
+                    Time.realtimeSinceStartup += 1;
+                    var recStore = StoreManager.Get();
+                    int succBefore = recStore.SuccessAcks, failBefore = recStore.Acks;
+                    var cardBackProduct = NativeShopPurchase.Products.First(p => p.Kind == "CardBack" && !Profile.OwnsCardBack(p.CardBack.Value));
+                    var cbPmt = NativeShopPurchase.PmtId(cardBackProduct);
+                    var preview = new CardBackInfoManager { CardBack = cardBackProduct.CardBack.Value, Active = true };
+                    CardBackInfoManager.Instance = preview;
+                    HeroSkinInfoManager.Instance = null;
+                    foreach (string listenerName in recStore.Listeners.Keys.ToArray())
+                        recStore.Listeners[listenerName] = Delegate.Combine(recStore.Listeners[listenerName], (Action<object, PaymentMethod>)preview.Ack);
+                    Shop.Open = false;
+                    var entered = new System.Threading.ManualResetEventSlim(false);
+                    var release = new System.Threading.ManualResetEventSlim(false);
+                    int goldBeforeRec = Profile.Gold;
+                    int cbPrice = Profile.PurchasePrice(cardBackProduct.Id);
+                    LocalProfile.CommitFaultHook = at =>
+                    {
+                        if (at != "replace") return;
+                        entered.Set();
+                        release.Wait(TimeSpan.FromSeconds(10));
+                        if (failWorker) throw new IOException("simulated late failure");
+                    };
+                    try
+                    {
+                        Buy(recStore, new BuyProductEventArgs(cbPmt, CurrencyType.GOLD, 1, true));
+                        TickPurchase();
+                        check(entered.Wait(TimeSpan.FromSeconds(5)), "blocked collection worker reached replace hook (fail=" + failWorker + ")");
+                        RecoverUI();
+                        check(transaction == null && pendingAckTransaction != null && ReferenceEquals(pendingAckCollection, preview)
+                            && recStore.SuccessAcks == succBefore && recStore.Acks == failBefore,
+                            "RecoverUI deferred ack while worker was blocked (fail=" + failWorker + ")");
+                        release.Set();
+                        check(purchaseCommitTask != null && Task.WhenAny(purchaseCommitTask, Task.Delay(10000)).GetAwaiter().GetResult() == purchaseCommitTask,
+                            "blocked collection worker finished (fail=" + failWorker + ")");
+                        PollPendingCommit();
+                        if (!failWorker)
+                        {
+                            check(recStore.SuccessAcks == succBefore + 1 && recStore.Acks == failBefore
+                                && !preview.Active && preview.Visible && preview.Failures == 0
+                                && pendingAckTransaction == null && pendingAckCollection == null
+                                && Profile.Gold == goldBeforeRec - cbPrice && Profile.OwnsCardBack(cardBackProduct.CardBack.Value),
+                                "late success after RecoverUI delivered one success ack and cleared collection controller");
+                        }
+                        else
+                        {
+                            check(recStore.SuccessAcks == succBefore && recStore.Acks == failBefore + 1
+                                && !preview.Active && preview.Visible && preview.Failures == 0
+                                && pendingAckTransaction == null && pendingAckCollection == null
+                                && !Profile.HasCommitInFlight && !Profile.HasCommitDiverged
+                                && Profile.Gold == goldBeforeRec && !Profile.OwnsCardBack(cardBackProduct.CardBack.Value),
+                                "late failure after RecoverUI delivered one failure ack without debit or divergence");
+                        }
+                    }
+                    finally
+                    {
+                        release.Set();
+                        LocalProfile.CommitFaultHook = null;
+                        foreach (string listenerName in recStore.Listeners.Keys.ToArray())
+                            recStore.Listeners[listenerName] = Delegate.Remove(recStore.Listeners[listenerName], (Action<object, PaymentMethod>)preview.Ack);
+                        CardBackInfoManager.Instance = null;
+                        HeroSkinInfoManager.Instance = null;
+                        Shop.Open = true;
+                        pendingAckTransaction = null;
+                        pendingAckCollection = null;
+                    }
+                }
             }
             finally
             {
@@ -1054,6 +1138,32 @@ partial class NativeBundleHarness
                 purchaseCommitTask = null;
                 preparedPurchase = null;
                 preparedProfile = null;
+                pendingAckTransaction = null;
+                pendingAckCollection = null;
+            }
+
+            // Finding #6: cold-cache closed-shop collection purchase refreshes only purchased subset and keeps priceRefresh stale.
+            {
+                priceRefresh.Invalidate();
+                Shop.Open = false;
+                var prevLedger = Profile.LedgerIdentity;
+                var coldCb = NativeShopPurchase.Products.First(p => p.Kind == "CardBack" && !Profile.OwnsCardBack(p.CardBack.Value));
+                var coldReceipt = Profile.Purchase(coldCb.Id, 1, Profile.PurchasePrice(coldCb.Id), "cold-cache-cb");
+                products.ModelLookups = 0;
+                products.StatusCalls = 0;
+                RefreshAfterPurchase(coldReceipt, prevLedger);
+                check(products.ModelLookups >= 1 && products.ModelLookups <= 3 && products.StatusCalls == 0 && RefreshNeeded(),
+                    "cold-cache closed-shop purchase refreshes one product, skips UpdateProductStatus, and stays stale");
+                Shop.Open = true;
+            }
+
+            // Finding #7: fractional float quote drift (100.5 vs 100) is detected and repaired by RefreshProduct.
+            {
+                var packModel = products.GetProductDataModel(NativeShopPurchase.PmtId(pack));
+                int exactQuote = Quote(pack);
+                packModel.Prices[0].Amount = exactQuote + 0.5f;
+                RefreshProduct(pack);
+                check(packModel.Prices[0].Amount == exactQuote, "fractional float quote drift repaired by RefreshProduct");
             }
 
             // Async prepare with empty pendingSeen must not clear a card marked seen after PreparePurchase.
