@@ -1784,7 +1784,8 @@ namespace SabberStoneCore.CardSets.Standard
 			cards.Add("TRL_352", new CardDef(new Power
 			{
 				Aura = new AdaptiveEffect(GameTag.ATK, EffectOperator.ADD,
-					p => p.Controller.OverloadLocked > 0 || p.Controller.OverloadOwed > 0 ? 2 : 0)
+					p => p.Controller.OverloadLocked > 0 || p.Controller.OverloadOwed > 0 ? 2 : 0,
+					applyAttackToWeapon: true)
 			}));
 
 		}
