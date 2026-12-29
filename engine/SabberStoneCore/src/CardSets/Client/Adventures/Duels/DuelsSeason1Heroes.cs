@@ -979,9 +979,10 @@ namespace SabberStoneCore.CardSets.Client.Adventures.Duels
                         TriggerSource = TriggerSource.HERO,
                         SingleTask = new CustomTask((g, c, s, t, stack) => {
                             if (s.Zone != c.BoardZone || c.BoardZone.IsFull) return;
+                            var target = g.CurrentEventData?.EventTarget as ICharacter;
                             string id = DemonCompanions[DuelsCards.Pick(g, DemonCompanions.Length)];
                             var comp = DuelsCards.Summon(c, Cards.FromId(id), s);
-                            if (comp != null && g.CurrentEventData?.EventTarget is ICharacter target && !target.IsDead)
+                            if (comp != null && target != null && !target.IsDead)
                                 Sets.Wild.BlackTemple.BlackTempleCards.ForceAttack(g, comp, target);
                         })
                     }

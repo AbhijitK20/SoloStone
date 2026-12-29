@@ -49,6 +49,7 @@ if (args.Contains("--duels-primitives")) { DuelsEnginePrimitivesProof.Run(); ret
 if (args.Contains("--duels-heroes")) { DuelsHeroesProof.Run(); return; }
 if (args.Contains("--duels-treasures")) { DuelsTreasuresProof.Run(); return; }
 if (args.Contains("--duels-season1")) { DuelsSeason1Proof.Run(); return; }
+if (args.Contains("--duels-combos")) { DuelsCombosProof.Run(); return; }
 if (args.Contains("--darkmoon")) { DarkmoonFaireProof.Run(); return; }
 if (args.Contains("--dragons")) { DragonsProof.Run(); return; }
 if (args.Contains("--wild-quick-wins")) { WildQuickWinsProof.Run(); return; }

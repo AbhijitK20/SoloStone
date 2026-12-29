@@ -386,8 +386,20 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
                 && view.Actions.All(a => a.Type == PlayerTaskType.END_TURN || a.Source == best.Source);
             mistakes = new MistakeContext(context.Turn, false, 0, false, facts.Opponent.Hero.EntityId,
                 facts.Opponent.Board.Select(c => c.EntityId), null, owner.held, onlyHeld,
-                facts.Own.Hand.Any(c => c.EntityId == best.Source && c.Cost <= 0), facts);
+                facts.Own.Hand.Any(c => c.EntityId == best.Source && c.Cost <= 0), facts)
+                .WithBlockedAlternatives(NoPayoffAlternatives(view, ranked));
             Select();
+        }
+        private static HashSet<BotAction> NoPayoffAlternatives(FairBotState view, IReadOnlyList<KeyValuePair<BotAction, double>> ranked)
+        {
+            HashSet<BotAction> blocked = null;
+            for (int i = 1; i < ranked.Count; i++)
+            {
+                var action = ranked[i].Key;
+                if (TurnManaSetup.IsNoPayoffUntargetedSpell(view, action))
+                    (blocked ?? (blocked = new HashSet<BotAction>())).Add(action);
+            }
+            return blocked;
         }
         private void Select()
         {
@@ -598,7 +610,11 @@ public sealed class MistakeContext
     public IReadOnlyList<BotAction> PlanLine { get; }            // the search's own line when known (Misorder), else null
     public IReadOnlyCollection<int> HeldSources { get; }         // cards this turn's HoldTooLong already kept back
     private readonly MistakeTargetGuard targets;
-    internal bool AllowsTarget(BotAction best, BotAction alternative) => targets == null || targets.Allows(best, alternative);
+    private HashSet<BotAction> blockedAlternatives;
+    internal MistakeContext WithBlockedAlternatives(HashSet<BotAction> blocked) { blockedAlternatives = blocked; return this; }
+    internal bool AllowsTarget(BotAction best, BotAction alternative) =>
+        (blockedAlternatives == null || !blockedAlternatives.Contains(alternative))
+        && (targets == null || targets.Allows(best, alternative));
     public bool FreeBestCard { get; }
     public bool EndTurnDropsOnlyHeld { get; }                    // every non-END_TURN legal action plays the best's card
     public MistakeContext(int turn, bool lethalFound, int lethalActions, bool humanMisplayDetected = false,

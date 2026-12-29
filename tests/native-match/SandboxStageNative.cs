@@ -15,6 +15,7 @@ internal static partial class Program
     {
         SandboxStageSuppressesPlayerTimer();
         SandboxStageOmitsZeroSpellPowerOnReset();
+        SandboxStageAppliesLoadoutAndScriptData();
         using var fixture = new LikeMatchFixture(begin: true, PetFamilyWithNative(4));
         var packets = new Capture();
         var recorder = new DecisionKinds();
@@ -326,5 +327,27 @@ internal static partial class Program
         Check(!match.SnapshotVisibleTransportTags(drawn).ContainsKey((int)GameTag.SPELLPOWER),
             "post-reset drawn minion omits zero SPELLPOWER in visible transport snapshot");
         Console.WriteLine("PASS sandbox SPELLPOWER reset: omits zero SPELLPOWER, preserves nonzero, and stays clean after Trade draw");
+    }
+
+    private static void SandboxStageAppliesLoadoutAndScriptData()
+    {
+        var packets = new Capture();
+        var match = new NativeMatch(packets.Send, "mage", "showcase-demon-hunter-outcast", 7) {
+            StartingPlayer = 1, SynchronousNpc = true
+        };
+        match.Start();
+        match.SendChoices(packets.Last<EntityChoices>(17).Id, new List<int>());
+        const string stage = "humanLoadout=PVPDR_SCH_Passive09\nhumanHandClear=1\nhumanHand=PVPDR_SCH_Active26\nhumanScriptData=PVPDR_SCH_Active26:5\nhumanMana=10";
+        var parsed = DebugScenario.ParseSandboxStage(stage, match.FirstPlayer);
+        Check(parsed.Canonical().Contains("humanLoadout=PVPDR_SCH_Passive09", StringComparison.Ordinal)
+            && parsed.Canonical().Contains("humanScriptData=PVPDR_SCH_Active26:5", StringComparison.Ordinal),
+            "sandbox-stage canonical text round-trips humanLoadout and humanScriptData");
+        match.SandboxStage(parsed, () => { });
+        Check(match.Game.Player1[GameTag.SPELLPOWER] >= 1,
+            "humanLoadout passive PVPDR_SCH_Passive09 grants Spell Damage +1 after sandbox-stage");
+        var sidekick = match.Game.Player1.HandZone.Single(c => c.Card.Id == "PVPDR_SCH_Active26");
+        Check(sidekick[GameTag.TAG_SCRIPT_DATA_NUM_1] == 5,
+            "humanScriptData stamps TAG_SCRIPT_DATA_NUM_1=5 on staged PVPDR_SCH_Active26");
+        Console.WriteLine("PASS sandbox loadout + scriptData: passive aura and ScriptDataNum1 apply cleanly");
     }
 }
