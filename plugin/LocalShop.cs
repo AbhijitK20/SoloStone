@@ -1470,7 +1470,7 @@ public sealed partial class LocalProfile
             : packCardIds.Value[pack.PackType];
         if (pack.Cards.Any(c => c == null || !eligible.Contains(c.Id) || c.DuplicateGold != 0 || c.AcquiredBefore < 0 || c.AcquiredBefore > MaximumPlayset
                 || (c.Premium != 0 && (pack.PackRuleVersion == 1 || c.Premium != 1 && c.Premium != 3))
-                || (c.Premium == 3 && (Cards.FromId(c.Id).Rarity != Rarity.LEGENDARY || !LocalCardPremium.HasPackSignature(c.Id))))
+                || (c.Premium == 3 && (Cards.FromId(c.Id).Rarity != Rarity.LEGENDARY || !LocalCardPremium.HasPackSignature(c.Id, pack.PackRuleVersion))))
             || pack.Cards.GroupBy(c => c.Id).Any(g => g.Count() > MaximumPlayset)
             || pack.Cards.GroupBy(c => c.Key).Any(g => g.Count() > MaximumPlayset || g.Select(c => c.AcquiredBefore).Distinct().Count() != 1))
             throw new InvalidOperationException("Invalid fair pack card.");
