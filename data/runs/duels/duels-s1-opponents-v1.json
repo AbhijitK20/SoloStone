@@ -230,15 +230,24 @@
     ],
     "PVPDR_SCH_Passive10": [
       "duels-hunter-deathrattle",
+      "duels-hunter-darkmoon",
+      "duels-hunter-beasts",
+      "duels-warlock-darkmoon",
       "duels-warrior-scholomance",
-      "duels-priest-scholomance",
-      "duels-warlock-scholomance"
+      "duels-warrior-taunt",
+      "duels-rogue-darkmoon",
+      "duels-rogue-stealth"
     ],
     "LOOTA_845": [
       "duels-hunter-deathrattle",
+      "duels-hunter-darkmoon",
+      "duels-hunter-beasts",
+      "duels-warlock-darkmoon",
       "duels-warrior-scholomance",
-      "duels-priest-scholomance",
-      "duels-warlock-scholomance"
+      "duels-warrior-taunt",
+      "duels-rogue-darkmoon",
+      "duels-rogue-stealth",
+      "duels-warrior-weapons"
     ],
     "PVPDR_SCH_Passive16": [
       "duels-warrior-weapons",

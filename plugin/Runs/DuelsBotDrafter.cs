@@ -23,7 +23,7 @@ public static class DuelsBotDrafter
     private struct DeckProfile
     {
         public int Count, Spells, DamageSpells, Minions, CheapMinions, OneHpMinions, DivineShieldMinions;
-        public int DeckWeapons, TotalWeapons, Deathrattles, Battlecries, Discovers, Secrets;
+        public int DeckWeapons, TotalWeapons, Deathrattles, DeathrattleMinions, Battlecries, Discovers, Secrets;
         public int Beasts, Demons, Dragons, HighCost;
         public double AvgCost, AvgSpellCost;
     }
@@ -57,7 +57,11 @@ public static class DuelsBotDrafter
         for (int i = 0; i < scores.Length; i++)
             if (scores[i] > HardBrickScore) eligible.Add(i);
         if (eligible.Count == 0)
-            for (int i = 0; i < scores.Length; i++) eligible.Add(i);
+        {
+            double bestBrick = scores.Max();
+            for (int i = 0; i < scores.Length; i++)
+                if (Math.Abs(scores[i] - bestBrick) < 1e-6) eligible.Add(i);
+        }
         if (eligible.Count == 1) return eligible[0];
 
         // Layer 3: Sharpness scaling (survivorship bias: high-win / Heroic / Hard decks draft tightly).
@@ -164,13 +168,13 @@ public static class DuelsBotDrafter
                 if (d.Beasts < 3) return -100.0;
                 score += Math.Min(24, (d.Beasts - 2) * 7);
                 break;
-            case "PVPDR_SCH_Passive10": // Lunar Band (Deathrattle)
-                if (d.Deathrattles < 3) return -100.0;
-                score += Math.Min(28, (d.Deathrattles - 2) * 7) + (hasDTotem && d.Deathrattles >= 4 ? 25 : 0);
+            case "PVPDR_SCH_Passive10": // Lunar Band (Deathrattle minion)
+                if (d.DeathrattleMinions < 3) return -100.0;
+                score += Math.Min(28, (d.DeathrattleMinions - 2) * 7) + (hasDTotem && d.DeathrattleMinions >= 4 ? 25 : 0);
                 break;
-            case "LOOTA_845": // Totem of the Dead (Deathrattle x2)
+            case "LOOTA_845": // Totem of the Dead (Deathrattle x2, minions + weapons)
                 if (d.Deathrattles < 3) return -100.0;
-                score += Math.Min(32, (d.Deathrattles - 2) * 8) + (hasLunar && d.Deathrattles >= 4 ? 25 : 0);
+                score += Math.Min(32, (d.Deathrattles - 2) * 8) + (hasLunar && d.DeathrattleMinions >= 4 ? 25 : 0);
                 break;
             case "PVPDR_SCH_Passive16": // Pillage the Fallen (Weapon broken)
                 if (d.TotalWeapons < 2) return -100.0;
@@ -301,8 +305,8 @@ public static class DuelsBotDrafter
                 score = -45; break;
 
             // Deck-dependent actives
-            case "PVPDR_SCH_Active59": // Jaws
-                score = d.Deathrattles < 3 ? -80 : 18 + Math.Min(20, d.Deathrattles * 3); break;
+            case "PVPDR_SCH_Active59": // Jaws (minion Deathrattles only)
+                score = d.DeathrattleMinions < 3 ? -80 : 18 + Math.Min(20, d.DeathrattleMinions * 3); break;
             case "PVPDR_SCH_Active45": // Butch
                 score = d.Beasts < 3 ? -80 : 20 + Math.Min(20, d.Beasts * 3); break;
             case "PVPDR_SCH_Active48": // Clockwork Assistant
@@ -319,14 +323,16 @@ public static class DuelsBotDrafter
             case "LOOTA_837": // Horn of Cenarius
                 score = d.Minions < 5 ? -20 : (hasManastorm ? 30 : 24); break;
 
-            // Scaling actives
+            // Scaling actives (only PVPDR_SCH_Active26 receives NPC ScriptDataNum1 in DuelsOpponent.BuildScriptDataNum1;
+            // Dungeon Run LOOTA_829/830/817 do not get RunProgressRules for Player 2 in Game.cs)
             case "PVPDR_SCH_Active26": // Loyal Sidekick (Duels)
-            case "LOOTA_829": // Loyal Sidekick
                 score = 16 + Math.Min(20, wins * 2.5); break;
-            case "LOOTA_830": // Shifting Hourglass
-                score = 14 + Math.Min(28, wins * 3.5); break;
-            case "LOOTA_817": // Primordial Wand
-                score = (aggro ? 18 : 12) + Math.Min(18, wins * 2); break;
+            case "LOOTA_829": // Loyal Sidekick (Dungeon Run)
+                score = 10; break;
+            case "LOOTA_830": // Shifting Hourglass (Dungeon Run)
+                score = 12; break;
+            case "LOOTA_817": // Primordial Wand (Dungeon Run)
+                score = aggro ? 14 : 10; break;
 
             // Universally premium Pool 2 & Pool 1 actives
             case "PVPDR_SCH_Active54": // Book of the Dead
@@ -434,8 +440,10 @@ public static class DuelsBotDrafter
                         case "PVPDR_SCH_Passive30": // Plaguebringer
                             if (card.Type == CardType.SPELL && card.Cost >= 3) score += 8.0;
                             break;
-                        case "PVPDR_SCH_Passive10": // Lunar Band
-                        case "LOOTA_845": // Totem of the Dead
+                        case "PVPDR_SCH_Passive10": // Lunar Band (minion Deathrattle only)
+                            if (card.Type == CardType.MINION && card[GameTag.DEATHRATTLE] > 0) score += 11.0;
+                            break;
+                        case "LOOTA_845": // Totem of the Dead (all Deathrattles)
                             if (card[GameTag.DEATHRATTLE] > 0) score += 11.0;
                             break;
                         case "PVPDR_SCH_Passive16": // Pillage the Fallen
@@ -519,7 +527,11 @@ public static class DuelsBotDrafter
                     d.DeckWeapons++;
                     d.TotalWeapons++;
                 }
-                if (c[GameTag.DEATHRATTLE] > 0) d.Deathrattles++;
+                if (c[GameTag.DEATHRATTLE] > 0)
+                {
+                    d.Deathrattles++;
+                    if (c.Type == CardType.MINION) d.DeathrattleMinions++;
+                }
                 if (c[GameTag.BATTLECRY] > 0) d.Battlecries++;
                 if (HasDiscover(c)) d.Discovers++;
                 if (c.IsRace(Race.BEAST)) d.Beasts++;
@@ -527,10 +539,9 @@ public static class DuelsBotDrafter
                 if (c.IsRace(Race.DRAGON)) d.Dragons++;
             }
         }
-        EngineCard sig = TryGetCard(state.SignatureTreasure);
-        if (sig != null && sig.Type == CardType.WEAPON) d.TotalWeapons++;
+        // Signature treasures are already included in state.Deck by RunEngine.StartDuels, so do not double-count weapons.
         EngineCard hp = TryGetCard(state.HeroPower);
-        if (hp != null && (hp.Id == "PVPDR_SCH_Roguep1" || hp.Id == "PVPDR_DMF_Warriorp1")) d.TotalWeapons++;
+        if (hp != null && hp.Id == "PVPDR_SCH_Roguep1") d.TotalWeapons++;
 
         d.AvgCost = d.Count > 0 ? totalCost / d.Count : 0.0;
         d.AvgSpellCost = d.Spells > 0 ? totalSpellCost / d.Spells : 0.0;
@@ -538,10 +549,10 @@ public static class DuelsBotDrafter
     }
 
     private static bool IsDamageSpell(EngineCard card) =>
-        card.Type == CardType.SPELL && card.Text != null && card.Text.IndexOf('$') >= 0;
+        card.Type == CardType.SPELL && card.IsAffectedBySpellDamage;
 
     private static bool HasDiscover(EngineCard card) =>
-        card[GameTag.DISCOVER] > 0 || (card.Text != null && card.Text.IndexOf("Discover", StringComparison.OrdinalIgnoreCase) >= 0);
+        card[GameTag.DISCOVER] == 1;
 
     private static EngineCard TryGetCard(string id)
     {
