@@ -808,5 +808,6 @@ ShadowTrialProof.Run();
 AiFrontierProof.Run();
 PinnedReplayEngineProof.Run();
 PinnedReplayEngineProof.RenewSelfTest();
+ElekkAndWeaponDeathProof.Run();
 ClientExport.PrintSkips();
 Console.WriteLine("engine-proof: PASS");

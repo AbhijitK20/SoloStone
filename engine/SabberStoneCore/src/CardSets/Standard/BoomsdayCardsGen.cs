@@ -3209,7 +3209,12 @@ namespace SabberStoneCore.CardSets.Standard
 				Trigger = new Trigger(TriggerType.SHUFFLE_INTO_DECK)
 				{
 					TriggerSource = TriggerSource.FRIENDLY_EVENT_SOURCE,
-					SingleTask = new CopyTask(EntityType.TARGET, Zone.DECK)
+					SingleTask = new CustomTask((g, c, s, t, stack) =>
+					{
+						if (t == null) return;
+						new CopyTask(EntityType.TARGET, Zone.DECK, toOpponent: t.Controller != c)
+							.Process(g, c, s, t, new TaskStack());
+					})
 				}
 			}));
 
