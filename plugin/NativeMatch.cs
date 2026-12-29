@@ -3979,7 +3979,7 @@ public sealed class NativeMatch
         if (marked.Count == 0) return;
         foreach (var full in entries.OfType<PowerHistoryFullEntity>())
             if (marked.Contains(full.Entity.Id) &&
-                (TagValue(full.Entity.Tags, GameTag.ZONE) == (int)EngineZone.INVALID || TagValue(full.Entity.Tags, GameTag.ZONE) == (int)EngineZone.SETASIDE))
+                TagValue(full.Entity.Tags, GameTag.ZONE) is (int)EngineZone.INVALID or (int)EngineZone.SETASIDE or (int)EngineZone.HAND)
                 temporaryHandOrigins[full.Entity.Id] = TagValue(full.Entity.Tags, GameTag.CONTROLLER);
     }
 #endif
@@ -6753,7 +6753,7 @@ public sealed class NativeMatch
                     }
                     return;
                 }
-                if (next.Tag == GameTag.ZONE || next.Tag == GameTag.CONTROLLER) return;
+                if (next.Tag == GameTag.ZONE && next.Value != zone || next.Tag == GameTag.CONTROLLER) return;
             }
         }
     }
@@ -7230,7 +7230,9 @@ public sealed class NativeMatch
             };
             bool Known(int id) => revealedEntities.Contains(id) && !IsHiddenFromHuman(id, null);
             bool publicOrigin = visualBlockSources.Count > 0 && Known(visualBlockSources.Peek());
-            bool visible = (subSpell.Source == 0 ? publicOrigin : Known(subSpell.Source)) && subSpell.Targets.All(Known);
+            // A card on its way to the opponent's hand flies face down: the ZONE move in this scope names the same anonymous entity.
+            bool FacesDown(int id) => historicalZones.TryGetValue(id, out var zone) && zone is EngineZone.SETASIDE or EngineZone.INVALID;
+            bool visible = (subSpell.Source == 0 ? publicOrigin : Known(subSpell.Source)) && subSpell.Targets.All(id => Known(id) || FacesDown(id));
             int returnOwner = 0;
             if (subSpell.SpellPrefabGuid == SabberStoneCore.Actions.DrawReplacementRules.ReturnPrefab)
                 visible = Known(subSpell.Source) && subSpell.Targets.Count == 1
