@@ -49,6 +49,21 @@ internal static class B15CombatContextNativeProof
             var snap3=f.Match.SnapshotVisibleTransportTags(shield);
             Check(snap3[(int)GameTag.DIVINE_SHIELD]==0 && snap3[(int)DeathContextRules.DivineShieldDamage]==0,
                 "Toreth break resets snapshot DIVINE_SHIELD and DIVINE_SHIELD_DAMAGE to 0");
+            // Unchanged empowered shield must emit zero DIVINE_SHIELD updates on subsequent refreshes.
+            var intact=f.Summon("CS2_182",owner); intact.HasDivineShield=true;
+            f.Game.DeathProcessingAndAuraUpdate(); f.Flush();
+            int refreshCursor=f.Entries.Count();
+            f.Flush();
+            var redundantDs=f.Entries.Skip(refreshCursor).Where(e=>e.HasTagChange && e.TagChange.Entity==intact.Id && e.TagChange.Tag==(int)GameTag.DIVINE_SHIELD).ToArray();
+            Check(redundantDs.Length==0,"unchanged empowered shield emits no redundant DIVINE_SHIELD updates on refresh");
+            // Same-packet summon and hit must publish DIVINE_SHIELD=3 before DIVINE_SHIELD_DAMAGE=1.
+            int samePacketCursor=f.Entries.Count();
+            var sniped=f.Summon("CS2_182",owner); sniped.HasDivineShield=true;
+            sniped.TakeDamage(owner.Opponent.Hero,1); f.Game.DeathProcessingAndAuraUpdate(); f.Flush();
+            var snipedTags=f.Entries.Skip(samePacketCursor).Where(e=>e.HasTagChange && e.TagChange.Entity==sniped.Id).Select(e=>(e.TagChange.Tag,e.TagChange.Value)).ToArray();
+            int ds3=Array.FindIndex(snipedTags,t=>t.Tag==(int)GameTag.DIVINE_SHIELD && t.Value==3);
+            int dmg1=Array.FindIndex(snipedTags,t=>t.Tag==(int)DeathContextRules.DivineShieldDamage && t.Value==1);
+            Check(ds3>=0 && dmg1>ds3,"same-packet summon+hit emits DIVINE_SHIELD=3 before DIVINE_SHIELD_DAMAGE=1");
             // Removing Toreth reverts a surviving empowered shield back to DIVINE_SHIELD=1 and damage 0.
             shield.HasDivineShield=true; f.Game.DeathProcessingAndAuraUpdate(); f.Flush();
             shield.TakeDamage(owner.Opponent.Hero,1); f.Game.DeathProcessingAndAuraUpdate(); f.Flush();

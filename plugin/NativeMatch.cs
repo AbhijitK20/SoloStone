@@ -4969,8 +4969,8 @@ public sealed class NativeMatch
         foreach (GameTag tag in PrintedDefinitionTags)
         {
 #if ENGINE_SOURCE
-            // Card text counters below own their derived values.
-            if (CardTextTags.Contains(tag)) continue;
+            // Card text counters and character DIVINE_SHIELD below own their derived values.
+            if (CardTextTags.Contains(tag) || (entity is Character && tag == GameTag.DIVINE_SHIELD)) continue;
 #endif
             yield return new KeyValuePair<GameTag, int>(NativeStatTag(entity, tag), PrintedTagValue(entity, tag));
         }
@@ -7527,8 +7527,50 @@ public sealed class NativeMatch
                 Type = HistoryMeta.Type.SLUSH_TIME, Data = 0 } });
 #endif
         NormalizeDormantVisuals(packet);
+#if ENGINE_SOURCE
+        NormalizeEmpoweredDivineShield(packet);
+#endif
         if (packet.List.Count > 0) send(19, packet);
     }
+
+#if ENGINE_SOURCE
+    private readonly Dictionary<int, int> wireDivineShield = new Dictionary<int, int>();
+
+    // Ensure empowered shield capacity (DIVINE_SHIELD=3) reaches the wire before any Toreth crack/break tag
+    // even when a minion is summoned and damaged inside the same packet before endpoint refresh.
+    private void NormalizeEmpoweredDivineShield(NativePowerHistory packet)
+    {
+        var rows = packet.List;
+        for (int index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (row.HasCreateGame || row.HasResetGame) wireDivineShield.Clear();
+            var snapshot = row.FullEntity ?? row.ShowEntity ?? row.ChangeEntity;
+            if (snapshot != null)
+            {
+                if (row.HasFullEntity) wireDivineShield.Remove(snapshot.Entity);
+                var ds = snapshot.Tags.LastOrDefault(t => t.Name == (int)GameTag.DIVINE_SHIELD);
+                if (ds != null) wireDivineShield[snapshot.Entity] = ds.Value;
+                continue;
+            }
+            if (!row.HasTagChange) continue;
+            int id = row.TagChange.Entity, tag = row.TagChange.Tag, value = row.TagChange.Value;
+            if (tag == (int)GameTag.DIVINE_SHIELD)
+            {
+                wireDivineShield[id] = value;
+                continue;
+            }
+            if (tag == (int)SabberStoneCore.Actions.DeathContextRules.DivineShieldDamage && value > 0
+                && (!wireDivineShield.TryGetValue(id, out int current) || current != 3))
+            {
+                rows.Insert(index, new PowerHistoryData { TagChange = new PegasusGame.PowerHistoryTagChange {
+                    Entity = id, Tag = (int)GameTag.DIVINE_SHIELD, Value = 3 } });
+                wireDivineShield[id] = 3;
+                index++;
+            }
+        }
+    }
+#endif
 
 #if ENGINE_SOURCE
     // Board initialization records sleep after insertion. Put it in the entry task list before the client places the actor.
