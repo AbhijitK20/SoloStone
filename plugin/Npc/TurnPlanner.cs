@@ -445,7 +445,7 @@ internal sealed class TurnBeam : INodeJob
     }
 
     private static bool IsGuessChoiceSource(string source) =>
-        source is "DRG_306" or "TIME_041" or "UNG_035" or "CORE_UNG_035" or "REV_022";
+        source == "DRG_306" || source == "TIME_041" || source == "UNG_035" || source == "CORE_UNG_035" || source == "REV_022";
 
     // Strictly fair belief preference for opponent hand/deck guess choices (#787):
     // uses only publicly known opponent hand cards, publicly played opponent deck cards,
@@ -454,9 +454,9 @@ internal sealed class TurnBeam : INodeJob
     {
         string cardId = inputs.Offered.FirstOrDefault(o => o.Key == chosenId).Value;
         if (string.IsNullOrEmpty(cardId)) return 0;
-        bool startingDeckGuess = inputs.DiscoverSource is "UNG_035" or "CORE_UNG_035";
+        bool startingDeckGuess = inputs.DiscoverSource == "UNG_035" || inputs.DiscoverSource == "CORE_UNG_035";
         bool holmes = inputs.DiscoverSource == "REV_022";
-        bool currentHandGuess = inputs.DiscoverSource is "DRG_306" or "TIME_041" || (holmes && inputs.GuessClueStage == 2);
+        bool currentHandGuess = inputs.DiscoverSource == "DRG_306" || inputs.DiscoverSource == "TIME_041" || (holmes && inputs.GuessClueStage == 2);
         bool remainingDeckGuess = holmes && inputs.GuessClueStage == 3;
         int playedCopies = inputs.OpponentPlayed.Count(id => string.Equals(id, cardId, StringComparison.Ordinal));
         if (startingDeckGuess && playedCopies > 0) return 10.0;
