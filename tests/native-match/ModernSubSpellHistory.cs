@@ -473,9 +473,12 @@ internal static partial class Program
                 "CATA_586" => "ReuseFX_Missile_Fire_Fireball_Small_Super:b8e7bb6e0944d204297efdc937967085",
                 _ => "ReuseFX_Fire_Missile_Fireball_Medium_Super_Simultaneous:161d5760bd9de1e41baf4c5611e61eed" };
             bool quarantined = FireQuarantined(id);
+            bool zeroTarget = id == "TLC_401";
             Check(damage.Length > 0 && shots.Length == (quarantined ? 0 : group ? 1 : damage.Length), id + " Deathrattle cue count");
             if (!quarantined) Check(shots.All(s => s.SourceEntityId == dead.Id && s.SpellPrefabGuid == prefab)
-                && (group ? shots[0].TargetEntityIds.Count == 0 : shots.Select(s => s.TargetEntityIds.Single()).SequenceEqual(damage)),
+                && (group ? shots[0].TargetEntityIds.Count == 0
+                    : zeroTarget ? shots.All(s => s.TargetEntityIds.Count == 0)
+                    : shots.Select(s => s.TargetEntityIds.Single()).SequenceEqual(damage)),
                 id + " Deathrattle starts at the dying minion and keeps target order");
             Check(body.Count(e => e.HasSubSpellStart) == body.Count(e => e.HasSubSpellEnd), id + " Deathrattle scopes balanced");
             if (!group && !quarantined) Check(match.Game.PowerHistory.Full.OfType<SabberStoneCore.Kettle.PowerHistorySubSpellStart>()
@@ -1167,7 +1170,7 @@ internal static partial class Program
                 : id == "CATA_526" ? "ReuseFX_Fel_DemonHunter_AE_Shockwave_Small_BothSides_Super:8d7d4fcf0635dbb46be3326b4df922e9"
                 : "ReuseFX_Physical_DemonHunter_AE_Whirlwind_BothSides_Small_Super_Quick:bc23f3d70f7ba4a4aa4ec2f8b4163e46";
             foreach (var shot in starts.Take(waves))
-                Check(shot.entry.SubSpellStart.SourceEntityId == source.Id && shot.entry.SubSpellStart.TargetEntityIds.Count == 0
+                Check(shot.entry.SubSpellStart.SourceEntityId == (id == "CATA_491" ? owner.Hero.Id : source.Id) && shot.entry.SubSpellStart.TargetEntityIds.Count == 0
                     && shot.entry.SubSpellStart.SpellPrefabGuid == prefab && entries[shot.index + 1].HasSubSpellEnd, id + " emits a source-only pulse");
             if (!immune && waves > 1)
                 Check(entries.Skip(starts[0].index + 1).Take(starts[1].index - starts[0].index - 1)
@@ -1464,8 +1467,8 @@ internal static partial class Program
                 {
                     Check(powerDepth > 0, card + " scope belongs to causal POWER");
                     scopes.Push(entry.SubSpellStart);
-                    // Sylvanas's area volley comes from the card, as her CardDef authors it; the rest from the hero.
-                    Check(entry.SubSpellStart.SourceEntityId == (card == "TIME_609" ? source.Id : owner.Hero.Id), card + " public visual origin");
+                    // Sylvanas's area volley comes from the card, Soulrest Ceremony from source 0 (retail b258741); the rest from the hero.
+                    Check(entry.SubSpellStart.SourceEntityId == (card == "TIME_609" ? source.Id : card == "DINO_417" ? 0 : owner.Hero.Id), card + " public visual origin");
                     if (card is "TIME_601" or "CATA_556" or "JAIL_454" or "TIME_609")
                         Check(entry.SubSpellStart.TargetEntityIds.Count == 0,
                             card + " future/private targets omitted; no invented origin target");
