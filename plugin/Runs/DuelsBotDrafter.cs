@@ -206,15 +206,15 @@ public static class DuelsBotDrafter
                 else score += Math.Min(22, (d.Spells - 4) * 3.0);
                 break;
             case "PVPDR_SCH_Passive30": // Plaguebringer (spells -2, Overload 1)
-                if (d.Spells < 7 || d.AvgSpellCost < 2.5) score -= 70.0;
-                else score += Math.Min(26, (d.Spells - 6) * 4.0 + (d.AvgSpellCost - 2.5) * 6.0);
+                if (d.Spells < 7 || d.AvgSpellCost < 2.5) return -100.0;
+                score += Math.Min(26, (d.Spells - 6) * 4.0 + (d.AvgSpellCost - 2.5) * 6.0);
                 break;
             case "LOOTA_846": // Battle Totem (double Battlecries)
                 if (d.Battlecries < 4) score -= 45.0;
                 else score += Math.Min(32, (d.Battlecries - 3) * 6.0);
                 break;
             case "PVPDR_SCH_Passive28": // Manastorm (start at 10 mana)
-                if (d.AvgCost <= 2.6) score -= 70.0;
+                if (d.AvgCost <= 2.6) return -100.0;
                 else if (d.AvgCost >= 3.6 || d.HighCost >= 5) score += 26.0;
                 else score -= 12.0;
                 break;

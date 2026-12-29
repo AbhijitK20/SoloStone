@@ -177,9 +177,10 @@ internal static class DuelsBotDraftingTests
         sdState.DeckSlots.Clear();
         sdState.AddCard("EX1_410"); // Shield Slam
         sdState.AddCard("BT_354");  // Blade Dance
-        check(DuelsBotDrafter.ScoreOption(catalog, ById("mage-spell-tempo"), sdState,
-            RunRewardKind.PassiveTreasure, CardOpt("PVPDR_SCH_Passive09"), 5) > DuelsBotDrafter.HardBrickScore,
-            "duels-draft: Shield Slam + Blade Dance satisfy Robe of the Apprentice via IsAffectedBySpellDamage");
+        double sdScore = DuelsBotDrafter.ScoreOption(catalog, ById("mage-spell-tempo"), sdState,
+            RunRewardKind.PassiveTreasure, CardOpt("PVPDR_SCH_Passive09"), 5);
+        check(sdScore >= 40.0,
+            "duels-draft: Shield Slam + Blade Dance satisfy Robe of the Apprentice via IsAffectedBySpellDamage (got " + sdScore + ")");
 
         // 8f. Verify passiveBuckets for Lunar Band and Totem of the Dead contain actual Deathrattle cards.
         foreach (string p in new[] { "PVPDR_SCH_Passive10", "LOOTA_845" })
@@ -200,7 +201,7 @@ internal static class DuelsBotDraftingTests
         DuelsOpponentCatalog catalog,
         Action<bool, string> check)
     {
-        int deadDragons = 0, deadDrMinions = 0, deadDrAll = 0, deadDemons = 0, deadBeasts = 0, deadWeapons = 0, deadDiscovers = 0, totalPassivePicks = 0;
+        int deadDragons = 0, deadDrMinions = 0, deadDrAll = 0, deadDemons = 0, deadBeasts = 0, deadWeapons = 0, deadDiscovers = 0, deadManastorm = 0, deadPlague = 0, otherBricks = 0, totalPassivePicks = 0;
         string[] dragonPassives = { "PVPDR_SCH_Passive20", "PVPDR_SCH_Passive21", "PVPDR_SCH_Passive22" };
 
         bool IsRealPassiveBrick(RunState st, string pid)
@@ -254,6 +255,9 @@ internal static class DuelsBotDraftingTests
                             else if (chosenId == "PVPDR_SCH_Passive36") deadBeasts++;
                             else if (chosenId == "PVPDR_SCH_Passive16" || chosenId == "PVPDR_DMF_Passive01") deadWeapons++;
                             else if (chosenId == "PVPDR_SCH_Passive34") deadDiscovers++;
+                            else if (chosenId == "PVPDR_SCH_Passive28") deadManastorm++;
+                            else if (chosenId == "PVPDR_SCH_Passive30") deadPlague++;
+                            else otherBricks++;
                         }
                     }
                     engine.Choose(state, pick);
@@ -262,7 +266,8 @@ internal static class DuelsBotDraftingTests
         }
         check(totalPassivePicks >= 900, "duels-draft soak: observed " + totalPassivePicks + " passive picks across 500 runs");
         check(deadDragons == 0 && deadDrMinions == 0 && deadDrAll == 0 && deadDemons == 0
-            && deadBeasts == 0 && deadWeapons == 0 && deadDiscovers == 0,
-            $"duels-draft soak: 0 independent hard bricks (dragon={deadDragons}, drMin={deadDrMinions}, drAll={deadDrAll}, demon={deadDemons}, beast={deadBeasts}, wpn={deadWeapons}, disc={deadDiscovers})");
+            && deadBeasts == 0 && deadWeapons == 0 && deadDiscovers == 0
+            && deadManastorm == 0 && deadPlague == 0 && otherBricks == 0,
+            $"duels-draft soak: 0 independent hard bricks (dragon={deadDragons}, drMin={deadDrMinions}, drAll={deadDrAll}, demon={deadDemons}, beast={deadBeasts}, wpn={deadWeapons}, disc={deadDiscovers}, mana={deadManastorm}, plague={deadPlague}, other={otherBricks})");
     }
 }
