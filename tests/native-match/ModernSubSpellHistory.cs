@@ -465,7 +465,7 @@ internal static partial class Program
                 "CAP_803" => "ReuseFX_Necrotic_Missile_Bone_Small_Super:d25c28f8f4b12964d8ab765bac643495",
                 "EDR_110" => "ReuseFX_Decay_Missile_AcidGlob_Super_Simultaneous:1e8b03e89cf4f7a4d8dc823cf8132ad1",
                 "EDR_421" => "ReuseFX_Shadow_Missile_Blast_Small_Super_Simultaneous:e39b07044149c034d9b1d70182afe5b0",
-                "TLC_401" => "ReuseFX_Frost_Missile_Snowball_Medium_Fast_Super_Simultaneous:4fecda861d7d78b4186c3a3c3091c1e5",
+                "TLC_401" => "ReuseFX_Frost_DeathKnight_Missile_VerySmall_Super_Simultaneous:829c6e1a69a97a845a7b4812a15bb366",
                 "FIR_778" or "JAIL_007" or "CORE_WC_701" => "ReuseFX_Fire_AE_Flood_OpponentSide_Super:0b9b3e4ef9b62a240b4cbf362c0511b4",
                 "JAIL_398" => "ReuseFX_Fire_AE_Flood_BothSides_Super:1d77444aaeef20d4494e2ad82c551341",
                 // Owner 2026-11-16: the client authors no Cinder / Destructive Blaze effect; a small Fireblast missile per hit.
@@ -1163,7 +1163,7 @@ internal static partial class Program
             // CATA_526 draws once per casualty inside its own POWER block (#746), one Draw cue after the wave pulse.
             int draws = id == "CATA_526" && !immune ? 1 : 0;
             Check(starts.Length == waves + draws && entries.Count(e => e.HasSubSpellEnd) == waves + draws, id + " emits one pulse per wave, prevented or not");
-            string prefab = id == "CATA_491" ? "ReuseFX_Shadow_Fire_AE_Shockwave_Small_BothSides_Super:1f77cfbb2d94e3f4982cf07e849fa699"
+            string prefab = id == "CATA_491" ? "ReuseFX_Shadow_Fire_AE_Flood_BothSides_Super:20f805fbdfd518a49beada54dcfa042d"
                 : id == "CATA_526" ? "ReuseFX_Fel_DemonHunter_AE_Shockwave_Small_BothSides_Super:8d7d4fcf0635dbb46be3326b4df922e9"
                 : "ReuseFX_Physical_DemonHunter_AE_Whirlwind_BothSides_Small_Super_Quick:bc23f3d70f7ba4a4aa4ec2f8b4163e46";
             foreach (var shot in starts.Take(waves))
