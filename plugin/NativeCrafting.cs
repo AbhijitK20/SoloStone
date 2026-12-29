@@ -63,6 +63,8 @@ internal static class NativeCrafting
         Prefix(harmony, typeof(UpgradeToGoldenPopup), "HandleEvent", nameof(BeforeUpgradeEvent), typeof(string));
         harmony.Patch(Required(typeof(CraftingUI), "UpdateCraftingButtonsAndSoulboundText"),
             postfix: new HarmonyMethod(typeof(NativeCrafting), nameof(ProtectPremiumButton)));
+        harmony.Patch(Required(typeof(CardInfoPane), "UpdateContent"),
+            postfix: new HarmonyMethod(typeof(NativeCrafting), nameof(ShowProgressionNote)));
         harmony.Patch(Required(typeof(CraftingUI), "UpdateCraftingButtonsAndSoulboundText"),
             postfix: new HarmonyMethod(typeof(NativeCrafting), nameof(ShowTokenCraft)));
         Prefix(harmony, typeof(FixedRewardsMgr), "CanCraftCard", nameof(Permission));
@@ -320,6 +322,8 @@ internal static class NativeCrafting
             { "disenchantValue", ui == null ? null : UiText(ui, true) },
             { "createState", ui?.m_buttonCreate?.GetCraftingState().ToString() },
             { "createEnabled", ui?.m_buttonCreate?.IsButtonEnabled() },
+            { "soulboundShown", ui?.m_soulboundNotification?.activeSelf },
+            { "flavorNote", ReadCardInfoNote(manager) },
             { "canCraft", manager.CanCraftCard(card, premium).ToString() },
             { "uncommittedDust", manager.GetUnCommitedArcaneDustChanges() },
             { "pendingCreates", same ? pending.NormalCreateCount : 0 },
@@ -371,8 +375,12 @@ internal static class NativeCrafting
 
     internal const string ProgressionLockedTitle = "Progression Reward";
     internal const string ProgressionLockedDesc = "Earned through progression (level-up or Card Mastery) and cannot be disenchanted.";
+    internal const string ProgressionNoteTag = "<b>Progression Reward:</b> ";
+    internal const string ProgressionNoteMarker = "\n\n" + ProgressionNoteTag;
     internal static string MixedPremiumDesc(int locked, int sellable) =>
-        locked + " earned (locked) · " + sellable + " sellable";
+        locked + " locked, " + sellable + " sellable";
+    internal static string LockedPremiumNote(int locked) =>
+        locked + " earned (locked)";
 
     private static int LockedPremiumCount(string cardId, TAG_PREMIUM premium)
     {
@@ -401,58 +409,120 @@ internal static class NativeCrafting
         SetFieldText(ui, "m_soulboundDesc", desc);
     }
 
-    private static void AppendVisibleNote(CraftingUI ui, bool disenchant, string note)
-    {
-        object label = UiLabel(ui, disenchant);
-        if (label == null) return;
-        var prop = AccessTools.Property(label.GetType(), "Text");
-        if (prop == null) return;
-        string current = prop.GetValue(label, null) as string ?? "";
-        int split = current.IndexOf('\n');
-        if (split >= 0) current = current.Substring(0, split);
-        prop.SetValue(label, current.Length > 0 ? current + "\n" + note : note, null);
-    }
-
-    private static bool IsCreateButtonEnabled(CraftingUI ui) =>
-        AccessTools.Method(ui.m_buttonCreate.GetType(), "IsButtonEnabled")?.Invoke(ui.m_buttonCreate, null) is bool enabled && enabled;
+    private static bool IsCreateButtonActive(CraftingUI ui) =>
+        ui?.m_buttonCreate != null && ui.m_buttonCreate.GetCraftingState() != CraftingButton.CraftingState.Disabled;
 
     private static void ShowSoulboundNotification(CraftingUI ui)
     {
         var notif = ui.m_soulboundNotification;
         if (notif == null || notif.activeSelf) return;
-        if (IsCreateButtonEnabled(ui)) return;
+        if (IsCreateButtonActive(ui)) return;
+        var activeField = AccessTools.Field(typeof(CraftingUI), "m_activeObject");
+        if (activeField?.GetValue(ui) is GameObject previous && !ReferenceEquals(previous, notif) && !ReferenceEquals(previous, ui.gameObject))
+            previous.SetActive(false);
         notif.transform.position = ui.gameObject.transform.position;
         notif.SetActive(true);
-        AccessTools.Field(typeof(CraftingUI), "m_activeObject")?.SetValue(ui, notif);
+        activeField?.SetValue(ui, notif);
     }
+
+    private static string CurrentProgressionNote()
+    {
+        if (!Enabled) return null;
+        var manager = CraftingManager.Get();
+        if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || premium == TAG_PREMIUM.NORMAL)
+            return null;
+        string cardId = card.GetCardId();
+        int locked = LockedPremiumCount(cardId, premium);
+        if (locked <= 0) return null;
+        int totalSellable = NativeUIProbe.RewardProfile?.DisenchantablePremiumCount(cardId, (int)premium) ?? 0;
+        int pending = PendingDisenchants(manager.GetPendingClientTransaction(), cardId, premium);
+        int sellable = Math.Max(0, totalSellable - pending);
+        if (sellable > 0) return MixedPremiumDesc(locked, sellable);
+        // When the bottom Progression Reward banner is already shown, avoid duplicating it in the flavor pane.
+        bool popupShown = manager.m_craftingUI?.m_soulboundNotification?.activeSelf == true
+            && !IsCreateButtonActive(manager.m_craftingUI);
+        return popupShown ? null : LockedPremiumNote(locked);
+    }
+
+    private static void ApplyFlavorNote(CardInfoPane pane, string note)
+    {
+        if (pane == null) return;
+        var field = AccessTools.Field(typeof(CardInfoPane), "m_flavorText");
+        object label = field?.GetValue(pane);
+        if (label == null) return;
+        var prop = AccessTools.Property(label.GetType(), "Text");
+        if (prop == null) return;
+        string current = prop.GetValue(label, null) as string ?? "";
+        int markerIdx = current.IndexOf(ProgressionNoteMarker, StringComparison.Ordinal);
+        if (markerIdx >= 0) current = current.Substring(0, markerIdx);
+        else if (current.StartsWith(ProgressionNoteTag, StringComparison.Ordinal)) current = "";
+        string updated = string.IsNullOrEmpty(note)
+            ? current
+            : (current.Length > 0 ? current + ProgressionNoteMarker + note : ProgressionNoteTag + note);
+        if (!string.Equals(prop.GetValue(label, null) as string ?? "", updated, StringComparison.Ordinal))
+            prop.SetValue(label, updated, null);
+    }
+
+    private static void ShowProgressionNote(CardInfoPane __instance)
+    {
+        SafeStep("card info progression note", () => ApplyFlavorNote(__instance, CurrentProgressionNote()));
+    }
+
+    private static CardInfoPane GetCardInfoPane(CraftingManager manager)
+    {
+        return manager == null ? null : AccessTools.Field(typeof(CraftingManager), "m_cardInfoPane")?.GetValue(manager) as CardInfoPane;
+    }
+
+    private static void RefreshCardInfoNote(CraftingManager manager)
+    {
+        var pane = GetCardInfoPane(manager);
+        if (pane != null) ShowProgressionNote(pane);
+    }
+
+#if !SOLOSTONE_RELEASE
+    private static string ReadCardInfoNote(CraftingManager manager)
+    {
+        try
+        {
+            var pane = GetCardInfoPane(manager);
+            if (pane == null) return null;
+            object label = AccessTools.Field(typeof(CardInfoPane), "m_flavorText")?.GetValue(pane);
+            string text = label == null ? null : AccessTools.Property(label.GetType(), "Text")?.GetValue(label, null) as string;
+            if (text == null) return null;
+            int idx = text.IndexOf(ProgressionNoteTag, StringComparison.Ordinal);
+            return idx >= 0 ? text.Substring(idx + ProgressionNoteTag.Length) : null;
+        }
+        catch { return null; }
+    }
+#endif
 
     private static void ProtectPremiumButton(CraftingUI __instance)
     {
         if (!Enabled) return;
         var manager = CraftingManager.Get();
-        if (manager == null || manager.GetPendingClientTransaction()?.GetLastTransactionWasCrafting() == true
-            || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || premium == TAG_PREMIUM.NORMAL) return;
-        string cardId = card.GetCardId();
-        int totalSellable = NativeUIProbe.RewardProfile?.DisenchantablePremiumCount(cardId, (int)premium) ?? 0;
-        int pending = PendingDisenchants(manager.GetPendingClientTransaction(), cardId, premium);
-        int sellable = Math.Max(0, totalSellable - pending);
-        int locked = LockedPremiumCount(cardId, premium);
-        if (sellable > 0)
+        if (manager == null) return;
+        try
         {
+            if (manager.GetPendingClientTransaction()?.GetLastTransactionWasCrafting() == true
+                || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || premium == TAG_PREMIUM.NORMAL) return;
+            string cardId = card.GetCardId();
+            int totalSellable = NativeUIProbe.RewardProfile?.DisenchantablePremiumCount(cardId, (int)premium) ?? 0;
+            int pending = PendingDisenchants(manager.GetPendingClientTransaction(), cardId, premium);
+            int sellable = Math.Max(0, totalSellable - pending);
+            if (sellable > 0) return;
+            int locked = LockedPremiumCount(cardId, premium);
+            __instance.m_buttonDisenchant.DisableButton();
+            Required(typeof(CraftingUI), "SetDisenchantCostBarActive").Invoke(__instance, new object[] { false });
             if (locked > 0)
-                SafeStep("mixed premium note", () => AppendVisibleNote(__instance, disenchant: true, MixedPremiumDesc(locked, sellable)));
-            return;
-        }
-        __instance.m_buttonDisenchant.DisableButton();
-        Required(typeof(CraftingUI), "SetDisenchantCostBarActive").Invoke(__instance, new object[] { false });
-        if (locked > 0)
-            SafeStep("progression locked text", () => {
-                SetSoulboundText(__instance, ProgressionLockedTitle, ProgressionLockedDesc);
-                if (IsCreateButtonEnabled(__instance))
-                    AppendVisibleNote(__instance, disenchant: false, locked + " earned (locked)");
-                else
+                SafeStep("progression locked text", () => {
+                    SetSoulboundText(__instance, ProgressionLockedTitle, ProgressionLockedDesc);
                     ShowSoulboundNotification(__instance);
-            });
+                });
+        }
+        finally
+        {
+            SafeStep("card info progression refresh", () => RefreshCardInfoNote(manager));
+        }
     }
 
     private static bool Permission(string __0, TAG_PREMIUM __1, ref bool __result)

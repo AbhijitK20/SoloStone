@@ -525,23 +525,36 @@ internal static partial class NativeCrafting
             NativeUIProbe.RewardProfile.Premium[("TEST_CARD", (int)premium)] = 2;
             NativeUIProbe.RewardProfile.Progression[("TEST_CARD", (int)premium)] = 2;
             var ui = new CraftingUI(); ui.m_buttonDisenchant.SetEnabled(true);
+            // Model the live bug: IsButtonEnabled() stays true while CraftingState is Disabled (button hidden).
+            ui.m_buttonCreate.SetEnabled(true); ui.m_buttonCreate.State = CraftingButton.CraftingState.Disabled;
+            var prevActive = new TestGameObject { activeSelf = true };
+            ui.m_activeObject = prevActive;
+            manager.m_craftingUI = ui;
+            manager.m_cardInfoPane = new CardInfoPane();
+            manager.m_cardInfoPane.m_flavorText.Text = "Flavor text.";
+            ui.m_craftValue.Text = "-0";
             ProtectPremiumButton(ui);
             Assert(!ui.m_buttonDisenchant.Enabled && !ui.DisenchantCostBar && !BeforeDisenchant()
                 && manager.DustAdjustment == -80 && ledger.Commits == 0, "granted-only premium disables sale and cost bar before mutation: " + premium);
             Assert(ui.m_soulboundTitle.Text == ProgressionLockedTitle && ui.m_soulboundDesc.Text == ProgressionLockedDesc
-                && ui.m_soulboundNotification.activeSelf && ReferenceEquals(ui.m_activeObject, ui.m_soulboundNotification),
-                "granted-only premium explains progression lock on soulbound panel: " + premium);
+                && ui.m_soulboundNotification.activeSelf && ReferenceEquals(ui.m_activeObject, ui.m_soulboundNotification)
+                && ui.m_craftValue.Text == "-0"
+                && manager.m_cardInfoPane.m_flavorText.Text == "Flavor text.",
+                "granted-only premium with Disabled state shows soulbound panel even if IsButtonEnabled() is true: " + premium);
             if (premium == TAG_PREMIUM.GOLDEN) {
                 Permission("TEST_CARD", premium, ref allowed);
                 Assert(allowed, "earned-only craftable Golden still exposes upgrade eligibility");
-                var upgradeUi = new CraftingUI(); upgradeUi.m_buttonDisenchant.SetEnabled(true); upgradeUi.m_buttonCreate.SetEnabled(true);
+                var upgradeUi = new CraftingUI(); upgradeUi.m_buttonDisenchant.SetEnabled(true);
+                upgradeUi.m_buttonCreate.SetEnabled(true); upgradeUi.m_buttonCreate.State = CraftingButton.CraftingState.Upgrade;
                 upgradeUi.m_craftValue.Text = "3200";
+                manager.m_craftingUI = upgradeUi;
                 ProtectPremiumButton(upgradeUi);
                 Assert(!upgradeUi.m_buttonDisenchant.Enabled && !upgradeUi.DisenchantCostBar
-                    && upgradeUi.m_craftValue.Text == "3200\n2 earned (locked)"
+                    && upgradeUi.m_craftValue.Text == "3200"
                     && upgradeUi.m_soulboundTitle.Text == ProgressionLockedTitle && upgradeUi.m_soulboundDesc.Text == ProgressionLockedDesc
-                    && !upgradeUi.m_soulboundNotification.activeSelf,
-                    "earned-only Golden with enabled Upgrade button shows locked note on visible craft label without covering Upgrade");
+                    && !upgradeUi.m_soulboundNotification.activeSelf
+                    && manager.m_cardInfoPane.m_flavorText.Text == "Flavor text." + ProgressionNoteMarker + LockedPremiumNote(2),
+                    "earned-only Golden with active Upgrade button shows locked note on CardInfoPane without covering Upgrade or touching dust pill");
                 manager.m_pendingClientTransaction.GoldenUpgradeFromNormalCount = 1;
                 ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
                 ProtectPremiumButton(ui);
@@ -550,22 +563,38 @@ internal static partial class NativeCrafting
             manager.m_pendingClientTransaction = new CraftingPendingTransaction();
             NativeUIProbe.RewardProfile.Progression[("TEST_CARD", (int)premium)] = 1;
             ui = new CraftingUI(); ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
-            ui.m_disenchantValue.Text = "400";
+            ui.m_disenchantValue.Text = "+400";
+            manager.m_craftingUI = ui;
+            manager.m_cardInfoPane.m_flavorText.Text = "Flavor text.";
             ProtectPremiumButton(ui);
+            string expectedMixed = "Flavor text." + ProgressionNoteMarker + MixedPremiumDesc(1, 1);
             Assert(ui.m_buttonDisenchant.Enabled && ui.DisenchantCostBar && BeforeDisenchant()
-                && ui.m_disenchantValue.Text == "400\n" + MixedPremiumDesc(1, 1)
+                && ui.m_disenchantValue.Text == "+400"
+                && manager.m_cardInfoPane.m_flavorText.Text == expectedMixed
                 && !ui.m_soulboundNotification.activeSelf,
-                "one premium extra can be sold with visible mixed locked/sellable note: " + premium);
+                "one premium extra can be sold with clean dust pill and mixed note on CardInfoPane: " + premium);
             ProtectPremiumButton(ui);
-            Assert(ui.m_disenchantValue.Text == "400\n" + MixedPremiumDesc(1, 1),
-                "visible mixed premium note is idempotent across refreshes: " + premium);
+            Assert(manager.m_cardInfoPane.m_flavorText.Text == expectedMixed,
+                "CardInfoPane mixed premium note is idempotent across refreshes: " + premium);
+            // Switching to a card with no locked copies strips the previous note cleanly.
+            var prevShown = manager.Shown;
+            manager.Shown = new EntityDef { Id = "UNRELATED_CARD" };
+            ProtectPremiumButton(ui);
+            Assert(manager.m_cardInfoPane.m_flavorText.Text == "Flavor text."
+                && string.IsNullOrEmpty(ui.m_craftValue.Text) && ui.m_disenchantValue.Text == "+400",
+                "switching to an unrelated card strips Progression Reward note with zero leak: " + premium);
+            manager.Shown = prevShown;
+            // Disenchanting the last sellable copy while Undo is active shows locked note in CardInfoPane without covering Undo.
+            ui.m_buttonCreate.State = CraftingButton.CraftingState.Undo;
             if (premium == TAG_PREMIUM.GOLDEN) manager.m_pendingClientTransaction.GoldenDisenchantCount = 1;
             else if (premium == TAG_PREMIUM.DIAMOND) manager.m_pendingClientTransaction.DiamondDisenchantCount = 1;
             else manager.m_pendingClientTransaction.SignatureDisenchantCount = 1;
             ProtectPremiumButton(ui);
             Assert(!ui.m_buttonDisenchant.Enabled && !ui.DisenchantCostBar && !BeforeDisenchant()
+                && !ui.m_soulboundNotification.activeSelf
+                && manager.m_cardInfoPane.m_flavorText.Text == "Flavor text." + ProgressionNoteMarker + LockedPremiumNote(1)
                 && ui.m_soulboundDesc.Text == ProgressionLockedDesc,
-                "pending sales exhaust extras, preserve grant and update lock text: " + premium);
+                "pending sales exhaust extras, preserve grant and update CardInfoPane without covering Undo: " + premium);
         }
 
         foreach (bool refuse in new[] { false, true }) foreach (int count in new[] { 1, 2 }) {
@@ -1365,6 +1394,8 @@ internal sealed class CraftingManager
     internal static bool IsInitialized => true;
     internal void UpdateBankText() => NativeCrafting.Boundary("bank");
     internal CraftingPendingTransaction m_pendingClientTransaction = new(), m_pendingServerTransaction = new();
+    internal CraftingUI m_craftingUI;
+    internal CardInfoPane m_cardInfoPane;
     internal long DustAdjustment = -80;
     // Native nets the shown quality's pending crafts against its sales.
     internal int GetNumClientTransactions() => m_pendingClientTransaction == null ? 0
@@ -1424,12 +1455,22 @@ internal sealed class CollectionManager
     internal List<OnMassDisenchant> m_massDisenchantListeners = new();
     private void OnMassDisenchantResponse() => NativeCrafting.NotifyMassListeners(this);
 }
+internal sealed class CraftingButton
+{
+    internal enum CraftingState { Disabled, Create, Disenchant, Undo, CreateUpgrade, Upgrade }
+}
+internal sealed class CardInfoPane
+{
+    internal readonly UberText m_flavorText = new();
+}
 internal sealed class TestButton {
     internal bool Enabled = false;
+    internal CraftingButton.CraftingState State = CraftingButton.CraftingState.Disabled;
     internal bool IsButtonEnabled() => Enabled;
+    internal CraftingButton.CraftingState GetCraftingState() => State;
     internal void SetEnabled(bool enabled) => Enabled = enabled;
     internal bool Throws;
-    internal void DisableButton() { if (Throws) throw new MissingMethodException("CraftingButton", "DisableButton"); Enabled = false; }
+    internal void DisableButton() { if (Throws) throw new MissingMethodException("CraftingButton", "DisableButton"); Enabled = false; State = CraftingButton.CraftingState.Disabled; }
 }
 public enum LocalTokenRarity { Common, Rare, Epic, Legendary }
 public sealed class LocalCardTokens { public int Common, Rare, Epic, Legendary; }
