@@ -79,6 +79,12 @@ internal static class Program
             RunDefinition.Parse(Read("data", "runs", "duels", "duels-s1-v1.json")),
             DuelsOpponentCatalog.Parse(Read("data", "runs", "duels", "duels-s1-opponents-v1.json")),
             Playable, Labelled, Check);
+        {
+            var duelsDef = RunDefinition.Parse(Read("data", "runs", "duels", "duels-s1-v1.json"));
+            var duelsAdm = RunAdmission.Evaluate(duelsDef, Playable, Labelled, RunClassCards.ClassCards);
+            DuelsBotDraftingTests.Run(duelsDef, new RunEngine(duelsAdm),
+                DuelsOpponentCatalog.Parse(Read("data", "runs", "duels", "duels-s1-opponents-v1.json")), Check);
+        }
         ParserRejects();
         Console.WriteLine("PASS runs (" + checks + " checks)");
         return 0;
