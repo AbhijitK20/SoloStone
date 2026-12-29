@@ -139,13 +139,15 @@ namespace SabberStoneCore.CardSets.Client.Adventures
             "WON_113", "WON_145"
         };
 
-        internal static List<Card> RandomPool(Game game, Func<Card, bool> predicate)
+        internal static List<Card> RandomPool(Game game, Func<Card, bool> predicate, Controller controller = null)
         {
             var policy = OfflinePoolPolicy.Load();
+            var unlocked = GenerationBans.Unlocked(controller);
             return Cards.All.Where(c => c != null && c.Collectible && c.Implemented && !c.HideStat
                 && c.Type != CardType.HERO
                 && !c.Id.StartsWith("CORE_", StringComparison.Ordinal)
                 && policy.AllowsCard(c)
+                && !GenerationBans.Banned(c, unlocked)
                 && Season1LegalSets.Contains((int)c.Set)
                 && !Season1Denylist.Contains(c.Id)
                 && predicate(c)).ToList();

@@ -11,10 +11,10 @@ internal struct TurnManaSetup
 {
     private int smallestGrant;
     private IReadOnlyList<FairCard> spellCosts, elementalCosts;
-    private bool enabledCombo, noManaGain, wasted;
+    private bool enabledCombo, enabledOverload, noManaGain, wasted;
     internal bool Pending => smallestGrant > 0 || spellCosts != null || elementalCosts != null || noManaGain || wasted;
     internal bool Wasted => wasted;
-    internal string Key => !Pending ? "" : "|mana-setup:" + smallestGrant + ":" + enabledCombo + ":" + noManaGain + ":" + wasted
+    internal string Key => !Pending ? "" : "|mana-setup:" + smallestGrant + ":" + enabledCombo + ":" + enabledOverload + ":" + noManaGain + ":" + wasted
         + ":" + CostKey(spellCosts) + ":" + CostKey(elementalCosts);
 
     private static string CostKey(IReadOnlyList<FairCard> hand) =>
@@ -39,7 +39,10 @@ internal struct TurnManaSetup
         if (Pending)
         {
             bool combo = enabledCombo && card != null && Cards.FromId(card.CardId)[GameTag.COMBO] != 0;
-            if (combo) result = default;
+            bool overloadPayoff = enabledOverload && !setup && ((card != null && UsesOverload(card))
+                || after.Own.OverloadOwed < before.Own.OverloadOwed
+                || after.Own.OverloadLocked < before.Own.OverloadLocked);
+            if (combo || overloadPayoff) result = default;
             else if (spellCosts != null && card?.Type == CardType.SPELL)
             {
                 result.wasted = !UsesDiscount(spellCosts, card);
@@ -65,7 +68,16 @@ internal struct TurnManaSetup
             else result.smallestGrant = result.smallestGrant == 0 ? grant : Math.Min(grant, result.smallestGrant);
         }
         result.enabledCombo = !before.Own.ComboActive;
+        if (after.Own.OverloadOwed > before.Own.OverloadOwed) result.enabledOverload = true;
         return result;
+    }
+
+    private static bool UsesOverload(FairCard card)
+    {
+        var def = Cards.FromId(card.CardId);
+        string text = def?.Text;
+        return text != null && (text.IndexOf("Overloaded", StringComparison.OrdinalIgnoreCase) >= 0
+            || (text.IndexOf("Overload", StringComparison.OrdinalIgnoreCase) >= 0 && def[GameTag.OVERLOAD] == 0));
     }
 
     private static bool UsesDiscount(IReadOnlyList<FairCard> before, FairCard card) =>
@@ -90,6 +102,7 @@ internal struct TurnManaSetup
     // True when an untargeted spell deterministically spends a card with no payoff anywhere (at best hurting own hero or owing Overload).
     internal static bool IsNoPayoffUntargetedSpell(FairBotState before, BotAction action)
     {
+#if ENGINE_SOURCE
         if (before == null || action == null || action.Type != PlayerTaskType.PLAY_CARD || action.Target != 0) return false;
         var facts = before.Facts;
         if (before.HasPendingChoice || facts.OpponentSecretCount > 0 || facts.Own.Hand.Count >= 10) return false;
@@ -104,11 +117,17 @@ internal struct TurnManaSetup
         if (after.WaitsUnseen(card.EntityId)) return false;
         var next = after.Facts;
         if (next.Own.Mana > facts.Own.Mana || next.Own.BaseMana > facts.Own.BaseMana || next.Own.MaxMana > facts.Own.MaxMana) return false;
+        if (next.Own.OverloadOwed > facts.Own.OverloadOwed
+            && facts.Own.Hand.Any(c => c.EntityId != card.EntityId && !c.Unknown && UsesOverload(c)))
+            return false;
         if (next.Own.Hand.Count != facts.Own.Hand.Count - 1 || next.Own.DeckCount != facts.Own.DeckCount
             || next.Opponent.Hand.Count != facts.Opponent.Hand.Count || next.Opponent.DeckCount != facts.Opponent.DeckCount) return false;
         if (Changed(facts.Opponent, next.Opponent) || ChangedExceptHeroLoss(facts.Own, next.Own)) return false;
         return !next.Own.Hand.Any(c => facts.Own.Hand.Any(b => b.EntityId == c.EntityId
             && (DifferentMaterial(b, c) || b.Cost != c.Cost)));
+#else
+        return false;
+#endif
     }
 
     private static bool ChangedExceptHeroLoss(FairPlayer before, FairPlayer after) =>

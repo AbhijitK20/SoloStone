@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SabberStoneCore.Actions;
+using SabberStoneCore.CardSets.Client.Adventures;
 using SabberStoneCore.Config;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Costs;
 using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Tasks;
 using SabberStoneCore.Tasks.PlayerTasks;
 
 /// <summary>
@@ -486,6 +488,65 @@ internal static class DuelsSeason1Proof
         var yogg = BlackTempleProof.AddToHand(g.Player1, "PVPDR_YOP_MageT1");
         BlackTempleProof.Play(g, yogg);
         Check(true, "Yogg-tastic Tasties spins Wheel of Yogg-Saron cleanly without error");
+
+        // Verify Wheel cases 1 (Mysterybox), 2 (Hand of Fate), and 3 (Curse of Flesh) stay within Season 1 + GenerationBans.
+        var wheelMethod = typeof(SabberStoneCore.CardSets.Client.Sets.Wild.DarkmoonFaireCards)
+            .GetMethod("WheelResult", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Check(wheelMethod != null, "DarkmoonFaireCards.WheelResult method exists for scoping proof");
+        bool IsLegalS1(Card card) =>
+            card != null
+            && DuelsCards.Season1LegalSets.Contains((int)card.Set)
+            && !DuelsCards.Season1Denylist.Contains(card.Id)
+            && !GenerationBans.Banned(card, GenerationBans.Groups.None);
+
+        foreach (int wheelCase in new[] { 1, 2, 3 })
+        {
+            var wg = new SabberStoneCore.Model.Game(new SabberStoneCore.Config.GameConfig {
+                Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
+                FormatType = FormatType.FT_WILD, PoolFormat = SabberStoneCore.Config.GenerationFormat.Wild,
+                StartPlayer = 1, RandomSeed = 4100 + wheelCase, FillDecks = false, Shuffle = false, SkipMulligan = true, History = true
+            });
+            wg.StartGame();
+            wg.MainBegin();
+            wg.Player1.BaseMana = 10;
+            wg.Player1.UsedMana = 0;
+            var creator = Entity.FromCard(wg.Player1, Cards.FromId("PVPDR_YOP_MageT1"), zone: wg.Player1.SetasideZone);
+            var wheelSpell = Entity.FromCard(wg.Player1, Cards.FromId("DMF_004t" + wheelCase), new EntityData {
+                [GameTag.CREATOR] = creator.Id, [GameTag.DISPLAYED_CREATOR] = creator.Id
+            }, wg.Player1.SetasideZone);
+            if (wheelCase == 1)
+            {
+                // Seed PlayerCasts >= 1 via a completed cast so Mysterybox actually casts a random spell.
+                var ping = BlackTempleProof.AddToHand(wg.Player1, "CS2_029");
+                BlackTempleProof.Play(wg, ping, wg.Player2.Hero);
+            }
+            int castsBefore = wg.HistoryFacts.Query.Casts().Count();
+            wheelMethod.Invoke(null, new object[] { wg, wg.Player1, wheelSpell, new SabberStoneCore.Model.TaskStack(), wheelCase });
+            if (wheelCase == 1)
+            {
+                var castDefs = wg.HistoryFacts.Query.Casts().Skip(castsBefore)
+                    .Where(f => f.DefinitionKnown)
+                    .Select(f => f.Definition.ReadDefinition())
+                    .ToList();
+                Check(castDefs.Count > 0 && castDefs.All(IsLegalS1),
+                    "Yogg-tastic Tasties Wheel case 1 (Mysterybox) casts only Season 1 non-banned spells (got "
+                        + string.Join(",", castDefs.Select(c => c.Id)) + ")");
+            }
+            else if (wheelCase == 2)
+            {
+                var handCards = wg.Player1.HandZone.Select(e => e.Card).ToList();
+                Check(handCards.Count > 0 && handCards.All(IsLegalS1),
+                    "Yogg-tastic Tasties Wheel case 2 (Hand of Fate) adds only Season 1 non-banned spells (got "
+                        + string.Join(",", handCards.Where(c => !IsLegalS1(c)).Select(c => c.Id)) + ")");
+            }
+            else
+            {
+                var boardCards = wg.Player1.BoardZone.Concat(wg.Player2.BoardZone).Select(e => e.Card).ToList();
+                Check(boardCards.Count > 0 && boardCards.All(IsLegalS1),
+                    "Yogg-tastic Tasties Wheel case 3 (Curse of Flesh) summons only Season 1 non-banned minions (got "
+                        + string.Join(",", boardCards.Where(c => !IsLegalS1(c)).Select(c => c.Id)) + ")");
+            }
+        }
     }
 
     private static void DualClassSignaturesProof()

@@ -17,6 +17,7 @@ internal static class ZeroCostBlunderSuite
         var novice = SkillCatalog.Parse(Program.Data("skills-v1.json")).Find("novice");
         LightningBloomFullMana(novice);
         LightningBloomFollowUp();
+        LightningBloomLandslideLethal();
         RaiseDeadZeroDeaths(novice);
         RaiseDeadPreservesPayoff();
         DuelsZeroCostUntargeted();
@@ -85,6 +86,50 @@ internal static class ZeroCostBlunderSuite
         int usedBloom = line.FindIndex(a => a.Source == bloomId);
         Program.Require(usedBloom >= 0 && line.FindIndex(a => a.Source == fourId) > usedBloom,
             "SCH_427 must still enable follow-up play: " + string.Join(", ", line));
+    }
+
+    private static void LightningBloomLandslideLethal()
+    {
+        // At 2/2 mana holding SCH_427 (0) + YOP_023 Landslide (2), a ready 5/5 attacker faces a 5-HP enemy hero behind a 2-HP Taunt (EX1_008? No, CS1_042 Goldshire Footman 1/2).
+        var game = PassivitySuite.Fixture(2, "SCH_427", "YOP_023");
+        game.Player1.Hero.HeroPower.IsExhausted = true;
+        game.Player2.Hero.Damage = game.Player2.Hero.Health - 5;
+        var attacker = (Minion)Entity.FromCard(game.Player1, Cards.FromId("CS2_182"), zone: game.Player1.BoardZone);
+        attacker.AttackDamage = 5;
+        attacker.IsExhausted = false;
+        Entity.FromCard(game.Player2, Cards.FromId("CS1_042"), zone: game.Player2.BoardZone);
+        int bloomId = game.Player1.HandZone[0].Id;
+        int landslideId = game.Player1.HandZone[1].Id;
+        var view = PassivitySuite.View(game);
+        var bloomCard = view.Facts.Own.Hand.Single(c => c.EntityId == bloomId);
+        var castBloom = view.Actions.Single(a => a.Source == bloomId);
+        var afterBloom = view.Apply(castBloom);
+
+        Program.Require(!TurnManaSetup.IsNoPayoffUntargetedSpell(view, castBloom),
+            "SCH_427 at 2/2 mana with YOP_023 Landslide in hand must NOT be blocked as no-payoff");
+        var setup = default(TurnManaSetup).After(view.Facts, afterBloom.Facts, bloomCard);
+        Program.Require(setup.Pending, "SCH_427 at 2/2 mana waits for Overload payoff");
+        var castLandslide = afterBloom.Actions.Single(a => a.Source == landslideId);
+        var afterLandslide = afterBloom.Apply(castLandslide);
+        var landslideCard = afterBloom.Facts.Own.Hand.Single(c => c.EntityId == landslideId);
+        var cleared = setup.After(afterBloom.Facts, afterLandslide.Facts, landslideCard);
+        Program.Require(!cleared.Pending, "SCH_427 followed by YOP_023 Landslide clears pending Overload setup");
+        Program.Require(afterLandslide.Facts.Opponent.Board.Count == 0,
+            "Overloaded Landslide must clear the 2-HP Taunt");
+
+        var lethalJob = new LethalJob(view, 4000);
+        while (!lethalJob.IsDone) lethalJob.StepNode();
+        Program.Require(lethalJob.Result.Outcome == LethalOutcome.Found
+            && lethalJob.Result.Line.Any(a => a.Source == bloomId)
+            && lethalJob.Result.Line.Any(a => a.Source == landslideId),
+            "LethalSolver must find SCH_427 -> YOP_023 -> face lethal (got " + lethalJob.Result.Outcome + ": "
+                + string.Join(", ", lethalJob.Result.Line ?? Array.Empty<BotAction>()) + ")");
+
+        var planned = RoundTwoSuite.Search(view, PassivitySuite.Plan(), RoundTwoSuite.Profile(cap: 1926));
+        int bloomAt = planned.Line.ToList().FindIndex(a => a.Source == bloomId);
+        int landAt = planned.Line.ToList().FindIndex(a => a.Source == landslideId);
+        Program.Require(bloomAt >= 0 && landAt > bloomAt && planned.Value >= 999000,
+            "TurnPlanner must find SCH_427 -> YOP_023 lethal line: " + string.Join(", ", planned.Line));
     }
 
     private static void RaiseDeadZeroDeaths(SkillProfile novice)

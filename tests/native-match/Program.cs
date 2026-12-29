@@ -252,6 +252,7 @@ internal static partial class Program
         TrackerFacts();
         RunTreasureAdmission();
         HeistChapterAdmission();
+        DuelsAdmissionHistory();
         Check(admissionResults.All(result => result.Faults.Count == 0), "run treasure native admission");
         HeroSkinPresentationTests();
         BoardIdentityHistory();

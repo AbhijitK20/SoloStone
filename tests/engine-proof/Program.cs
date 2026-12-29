@@ -732,6 +732,7 @@ DuelsEnginePrimitivesProof.Run();
 DuelsHeroesProof.Run();
 DuelsTreasuresProof.Run();
 DuelsSeason1Proof.Run();
+DuelsCombosProof.Run();
 DarkmoonFaireProof.Run();
 DragonsProof.Run();
 WildQuickWinsProof.Run();

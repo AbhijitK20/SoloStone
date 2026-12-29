@@ -764,13 +764,15 @@ public sealed class DebugScenario
             throw new InvalidOperationException("Launch-only scenario settings cannot be used with sandbox-stage.");
     }
 
-    internal void ApplySandboxConfig(SabberStoneCore.Config.GameConfig config)
+    internal void ApplySandboxConfig(SabberStoneCore.Config.GameConfig config, int entityIdFloor = 0)
     {
         if (config == null) return;
         if (HumanLoadout.Count > 0) config.Player1Loadout = HumanLoadout.ToArray();
         if (NpcLoadout.Count > 0) config.Player2Loadout = NpcLoadout.ToArray();
         if (HumanScriptData != null && HumanScriptData.Count > 0) config.Player1ScriptDataNum1 = HumanScriptData.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
         if (NpcScriptData != null && NpcScriptData.Count > 0) config.Player2ScriptDataNum1 = NpcScriptData.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        if (entityIdFloor > 0 && (config.Player1Loadout?.Count > 0 || config.Player2Loadout?.Count > 0))
+            config.RunSetupEntityIdFloor = entityIdFloor;
     }
 
     internal string PrepareSandboxStage(EngineGame game, int entityIdFloor = 0)

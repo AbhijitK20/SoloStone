@@ -98,5 +98,22 @@ internal static class DuelsPoolLeakChecks
             check(randomIds.Contains(keep), "duels-s1 pool: DuelsCards.RandomPool keeps " + keep);
         int felSpells = allRandom.Count(c => c.Type == CardType.SPELL && c[GameTag.SPELL_SCHOOL] == 7);
         check(felSpells >= 5, "duels-s1 pool: DuelsCards.RandomPool keeps Season 1 Fel spells (got " + felSpells + ")");
+
+        // 6. DuelsCards.RandomPool enforces shared GenerationBans (unconditional + conditional per-controller unlocks).
+        var banGame = new SabberStoneCore.Model.Game(new SabberStoneCore.Config.GameConfig {
+            Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.WARRIOR,
+            FormatType = FormatType.FT_WILD, FillDecks = false, Shuffle = false, SkipMulligan = true, History = false
+        });
+        check(!randomIds.Contains("DMF_254"), "duels-s1 pool: DuelsCards.RandomPool unconditionally bans DMF_254 (DBF 61503)");
+        check(!randomIds.Contains("OG_280"), "duels-s1 pool: DuelsCards.RandomPool excludes conditional C'Thun card OG_280 without unlock");
+        check(!randomIds.Contains("OG_281"), "duels-s1 pool: DuelsCards.RandomPool excludes conditional C'Thun card OG_281 without unlock");
+        check(!allRandom.Any(SabberStoneCore.Model.GenerationBans.AlwaysBanned),
+            "duels-s1 pool: DuelsCards.RandomPool contains zero AlwaysBanned cards");
+        banGame.Player1.GenerationUnlocksOverride = SabberStoneCore.Model.GenerationBans.Groups.All;
+        var allUnlockedIds = new HashSet<string>(DuelsCards.RandomPool(banGame, _ => true, banGame.Player1).Select(c => c.Id), StringComparer.Ordinal);
+        check(!allUnlockedIds.Contains("DMF_254") && !allUnlockedIds.Any(id => SabberStoneCore.Model.GenerationBans.AlwaysBanned(EngineCards.FromId(id))),
+            "duels-s1 pool: GenerationBans unconditional bans hold even with Groups.All unlock");
+        check(allUnlockedIds.Contains("OG_281") && allUnlockedIds.Contains("OG_280"),
+            "duels-s1 pool: GenerationBans conditional C'Thun cards unlock for C'Thun controller");
     }
 }

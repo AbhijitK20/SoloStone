@@ -64,6 +64,7 @@ internal static class Program
             QuestSuite.Run();
             MistakeTargetSuite.Run();
             ZeroCostBlunderSuite.Run();
+            DuelsDifficultyCurveSuite.Run();
             PopulationSuite.Run();    // WP3
             MatchmakerSuite.Run();    // WP4
             PetSuite.Run();           // NPC pets (PROPOSED)
