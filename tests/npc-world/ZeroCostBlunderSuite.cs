@@ -18,6 +18,8 @@ internal static class ZeroCostBlunderSuite
         LightningBloomFullMana(novice);
         LightningBloomFollowUp();
         LightningBloomLandslideLethal();
+        LightningBloomUnboundElemental();
+        EmptyBoardLandslide(novice);
         RaiseDeadZeroDeaths(novice);
         RaiseDeadPreservesPayoff();
         DuelsZeroCostUntargeted();
@@ -130,6 +132,52 @@ internal static class ZeroCostBlunderSuite
         int landAt = planned.Line.ToList().FindIndex(a => a.Source == landslideId);
         Program.Require(bloomAt >= 0 && landAt > bloomAt && planned.Value >= 999000,
             "TurnPlanner must find SCH_427 -> YOP_023 lethal line: " + string.Join(", ", planned.Line));
+    }
+
+    private static void LightningBloomUnboundElemental()
+    {
+        // EX1_258 (Unbound Elemental) only buffs on future Overload plays; playing it after SCH_427 at full mana gives no buff.
+        var game = PassivitySuite.Fixture(3, "SCH_427", "EX1_258");
+        game.Player1.Hero.HeroPower.IsExhausted = true;
+        int bloomId = game.Player1.HandZone[0].Id;
+        int unboundId = game.Player1.HandZone[1].Id;
+        var view = PassivitySuite.View(game);
+        var bloomCard = view.Facts.Own.Hand.Single(c => c.EntityId == bloomId);
+        var castBloom = view.Actions.Single(a => a.Source == bloomId);
+        var afterBloom = view.Apply(castBloom);
+
+        Program.Require(TurnManaSetup.IsNoPayoffUntargetedSpell(view, castBloom),
+            "SCH_427 at 3/3 mana with only EX1_258 (future Overload trigger) in hand must be flagged as no-payoff");
+        var setup = default(TurnManaSetup).After(view.Facts, afterBloom.Facts, bloomCard);
+        var castUnbound = afterBloom.Actions.First(a => a.Source == unboundId);
+        var afterUnbound = afterBloom.Apply(castUnbound);
+        var unboundCard = afterBloom.Facts.Own.Hand.Single(c => c.EntityId == unboundId);
+        var afterBoth = setup.After(afterBloom.Facts, afterUnbound.Facts, unboundCard);
+        Program.Require(afterBoth.Pending,
+            "SCH_427 at 3/3 mana followed by EX1_258 must remain pending (no existing-debt payoff)");
+    }
+
+    private static void EmptyBoardLandslide(SkillProfile novice)
+    {
+        // Paid untargeted spell YOP_023 (Landslide) on an empty enemy board has zero payoff and must not be rolled as a mistake.
+        var game = PassivitySuite.Fixture(2, "YOP_023", "CS2_172");
+        game.Player1.Hero.HeroPower.IsExhausted = true;
+        int landslideId = game.Player1.HandZone[0].Id;
+        var view = PassivitySuite.View(game);
+        var castLandslide = view.Actions.Single(a => a.Source == landslideId);
+        Program.Require(TurnManaSetup.IsNoPayoffUntargetedSpell(view, castLandslide),
+            "YOP_023 on an empty enemy board must be flagged as no-payoff untargeted spell");
+
+        var plan = PassivitySuite.Plan();
+        var profile = RoundTwoSuite.Profile(cap: 1926);
+        for (int seed = 0; seed < 100; seed++)
+        {
+            var pilot = SkilledPilot.Wrap(profile, novice, seed, plan);
+            var ctx = new GoldenContext(2, 0, seed, pilot.Profile, null);
+            var decision = pilot.Decide(view, ctx);
+            Program.Require(decision.Action.Source != landslideId,
+                "novice must never cast empty-board YOP_023 (seed " + seed + "): " + decision.Action);
+        }
     }
 
     private static void RaiseDeadZeroDeaths(SkillProfile novice)

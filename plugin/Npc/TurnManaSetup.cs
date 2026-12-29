@@ -76,8 +76,7 @@ internal struct TurnManaSetup
     {
         var def = Cards.FromId(card.CardId);
         string text = def?.Text;
-        return text != null && (text.IndexOf("Overloaded", StringComparison.OrdinalIgnoreCase) >= 0
-            || (text.IndexOf("Overload", StringComparison.OrdinalIgnoreCase) >= 0 && def[GameTag.OVERLOAD] == 0));
+        return text != null && text.IndexOf("Overloaded", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     private static bool UsesDiscount(IReadOnlyList<FairCard> before, FairCard card) =>

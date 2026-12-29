@@ -414,7 +414,7 @@ public sealed class SkilledPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
                 var action = entry.Key;
                 if (action.Type != PlayerTaskType.PLAY_CARD || action.Target != 0) continue;
                 if ((!doomed && entry.Value <= -999000) || entry.Value < best.Value - maxLoss - 1e-9) continue;
-                if (!hand.Any(c => c.EntityId == action.Source && !c.Unknown && c.Type == SabberStoneCore.Enums.CardType.SPELL && c.Cost <= 0)) continue;
+                if (!hand.Any(c => c.EntityId == action.Source && !c.Unknown && c.Type == SabberStoneCore.Enums.CardType.SPELL)) continue;
                 (queue ?? (queue = new Queue<BotAction>())).Enqueue(action);
             }
             if (queue == null) return false;
