@@ -415,7 +415,12 @@ public sealed class DebugScenario
         // Numeric set ids from the card db export (the engine's CardSet enum lacks Tutorial and Mercenaries): MISSIONS 5, TB 18,
         // MERCENARIES (LETTUCE) 1586, BATTLEGROUNDS 1453, TUTORIAL 1904. The export has no Mercenaries hero power; the id stays for builds that do.
         int set = (int)card.Set;
-        if (set == 5 || set == 18 || set == 1453 || set == 1586 || set == 1904)
+#if !SOLOSTONE_RELEASE
+        bool duelsPower = set == 18 && id.StartsWith("PVPDR_", StringComparison.Ordinal) && card.Implemented;
+#else
+        bool duelsPower = false;
+#endif
+        if (!duelsPower && (set == 5 || set == 18 || set == 1453 || set == 1586 || set == 1904))
             throw new ArgumentException(key + ": " + id + " is a hero power of set " + set + " (Battlegrounds, Mercenaries, Tavern Brawl, tutorial or mission), not a constructed one.");
         if (known != null && !known(id)) throw new ArgumentException(key + ": " + id + " has no native client definition.");
         return id;
