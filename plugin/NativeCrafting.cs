@@ -401,13 +401,26 @@ internal static class NativeCrafting
         SetFieldText(ui, "m_soulboundDesc", desc);
     }
 
+    private static void AppendVisibleNote(CraftingUI ui, bool disenchant, string note)
+    {
+        object label = UiLabel(ui, disenchant);
+        if (label == null) return;
+        var prop = AccessTools.Property(label.GetType(), "Text");
+        if (prop == null) return;
+        string current = prop.GetValue(label, null) as string ?? "";
+        int split = current.IndexOf('\n');
+        if (split >= 0) current = current.Substring(0, split);
+        prop.SetValue(label, current.Length > 0 ? current + "\n" + note : note, null);
+    }
+
+    private static bool IsCreateButtonEnabled(CraftingUI ui) =>
+        AccessTools.Method(ui.m_buttonCreate.GetType(), "IsButtonEnabled")?.Invoke(ui.m_buttonCreate, null) is bool enabled && enabled;
+
     private static void ShowSoulboundNotification(CraftingUI ui)
     {
         var notif = ui.m_soulboundNotification;
         if (notif == null || notif.activeSelf) return;
-        var createEnabled = AccessTools.Method(ui.m_buttonCreate.GetType(), "IsButtonEnabled")
-            ?.Invoke(ui.m_buttonCreate, null);
-        if (createEnabled is bool enabled && enabled) return;
+        if (IsCreateButtonEnabled(ui)) return;
         notif.transform.position = ui.gameObject.transform.position;
         notif.SetActive(true);
         AccessTools.Field(typeof(CraftingUI), "m_activeObject")?.SetValue(ui, notif);
@@ -427,7 +440,7 @@ internal static class NativeCrafting
         if (sellable > 0)
         {
             if (locked > 0)
-                SafeStep("mixed premium note", () => SetSoulboundText(__instance, ProgressionLockedTitle, MixedPremiumDesc(locked, sellable)));
+                SafeStep("mixed premium note", () => AppendVisibleNote(__instance, disenchant: true, MixedPremiumDesc(locked, sellable)));
             return;
         }
         __instance.m_buttonDisenchant.DisableButton();
@@ -435,7 +448,10 @@ internal static class NativeCrafting
         if (locked > 0)
             SafeStep("progression locked text", () => {
                 SetSoulboundText(__instance, ProgressionLockedTitle, ProgressionLockedDesc);
-                ShowSoulboundNotification(__instance);
+                if (IsCreateButtonEnabled(__instance))
+                    AppendVisibleNote(__instance, disenchant: false, locked + " earned (locked)");
+                else
+                    ShowSoulboundNotification(__instance);
             });
     }
 

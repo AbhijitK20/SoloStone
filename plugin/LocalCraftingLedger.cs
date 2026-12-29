@@ -70,7 +70,8 @@ internal sealed class LocalCraftingLedger : ICraftingLedger
                     cardId == null ? next.Collection.ToDictionary(card => card.Id, card => card.Count) : LocalProfile.OwnedCollection(next),
                     next.Collection.ToDictionary(card => card.Id, card => card.Acquired), next.PackRevealPending,
                     profile.InfiniteDust ? null : next.CardTokens);
-                if (op == LocalCraftOp.MassDisenchant) LocalProfile.FillMassPremium(next, commitView);
+                Dictionary<(string Id, int Premium), int> lockedPremium = null;
+                if (op == LocalCraftOp.MassDisenchant) lockedPremium = LocalProfile.FillMassPremium(next, commitView);
                 var committed = plan(commitView);
                 if (!committed.Ok) throw new InvalidOperationException(committed.Error);
                 // Only a Normal craft carries a token, and only when the plan and the saved tokens agree on it.
@@ -100,7 +101,9 @@ internal sealed class LocalCraftingLedger : ICraftingLedger
                     else
                     {
                         var card = premiumByKey[(delta.CardId, delta.Premium)];
-                        int locked = LocalProfile.ProgressionGrantedCount(next, delta.CardId, delta.Premium);
+                        int locked = lockedPremium != null
+                            ? (lockedPremium.TryGetValue((delta.CardId, delta.Premium), out int g) ? g : 0)
+                            : LocalProfile.ProgressionGrantedCount(next, delta.CardId, delta.Premium);
                         int after = checked(card.Count + delta.CountDelta);
                         if (after < locked || after < LocalCrafting.Playset(delta.CardId))
                             throw new InvalidOperationException("Cannot disenchant progression-locked or playset premium copies.");

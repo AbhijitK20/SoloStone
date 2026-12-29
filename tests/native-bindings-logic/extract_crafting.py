@@ -17,7 +17,7 @@ def block(pattern, source=source):
 
 names = ["TryReadBatch", "CanCraft", "Price", "CraftingEvent", "Permission", "BeforeClose", "CommitBatch", "ClearPending", "AfterClose",
          "AllowAction", "AllowUpgrade", "BeforeCreate", "BeforeDisenchant", "BeforeUpgradeEvent", "PendingDisenchants", "ProtectPremiumButton",
-         "LockedPremiumCount", "SetFieldText", "SetSoulboundText", "ShowSoulboundNotification", "MassSellValue", "MapPremiumDisenchantBar",
+         "LockedPremiumCount", "SetFieldText", "SetSoulboundText", "AppendVisibleNote", "ShowSoulboundNotification", "MassSellValue", "MapPremiumDisenchantBar",
          "CloseFailed", "CommitMass", "MassResponse", "MassUnblocked", "SafeStep", "TryMassTotals",
          "PreviewMass", "MassCompleted", "Synchronize", "RefreshDust", "RefreshPage", "ShowError",
          "FinishClose", "HasMassExtras", "LedgerPreviewCard", "WarnMassRefresh", "ShowRefreshError", "SettlementDust", "RefreshProfileDust",
@@ -35,6 +35,7 @@ body.append(re.search(r"    private static bool Eligible\([^;]+;", source).group
 body.append(re.search(r"    private static bool Disenchantable\([^;]+;", source).group())
 body.append(re.search(r"    private static bool PresentationEligible\([^;]+;", source).group())
 body.append(re.search(r"    private static bool PremiumSaleAvailable\([^;]+;", source).group())
+body.append(re.search(r"    private static bool IsCreateButtonEnabled\([^;]+;", source).group())
 for name in ["TokenOneCopy", "ProgressionLockedTitle", "ProgressionLockedDesc"]:
     body.append(re.search(r"    internal const string " + name + r" = [^;]+;", source).group())
 body.append(re.search(r"    internal static string MixedPremiumDesc\([^;]+;", source).group())

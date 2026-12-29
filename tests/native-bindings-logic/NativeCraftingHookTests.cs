@@ -535,11 +535,13 @@ internal static partial class NativeCrafting
                 Permission("TEST_CARD", premium, ref allowed);
                 Assert(allowed, "earned-only craftable Golden still exposes upgrade eligibility");
                 var upgradeUi = new CraftingUI(); upgradeUi.m_buttonDisenchant.SetEnabled(true); upgradeUi.m_buttonCreate.SetEnabled(true);
+                upgradeUi.m_craftValue.Text = "3200";
                 ProtectPremiumButton(upgradeUi);
                 Assert(!upgradeUi.m_buttonDisenchant.Enabled && !upgradeUi.DisenchantCostBar
+                    && upgradeUi.m_craftValue.Text == "3200\n2 earned (locked)"
                     && upgradeUi.m_soulboundTitle.Text == ProgressionLockedTitle && upgradeUi.m_soulboundDesc.Text == ProgressionLockedDesc
                     && !upgradeUi.m_soulboundNotification.activeSelf,
-                    "earned-only Golden with enabled Upgrade button sets text without covering Upgrade");
+                    "earned-only Golden with enabled Upgrade button shows locked note on visible craft label without covering Upgrade");
                 manager.m_pendingClientTransaction.GoldenUpgradeFromNormalCount = 1;
                 ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
                 ProtectPremiumButton(ui);
@@ -548,11 +550,15 @@ internal static partial class NativeCrafting
             manager.m_pendingClientTransaction = new CraftingPendingTransaction();
             NativeUIProbe.RewardProfile.Progression[("TEST_CARD", (int)premium)] = 1;
             ui = new CraftingUI(); ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
+            ui.m_disenchantValue.Text = "400";
             ProtectPremiumButton(ui);
             Assert(ui.m_buttonDisenchant.Enabled && ui.DisenchantCostBar && BeforeDisenchant()
-                && ui.m_soulboundTitle.Text == ProgressionLockedTitle && ui.m_soulboundDesc.Text == MixedPremiumDesc(1, 1)
+                && ui.m_disenchantValue.Text == "400\n" + MixedPremiumDesc(1, 1)
                 && !ui.m_soulboundNotification.activeSelf,
-                "one premium extra can be sold with mixed locked/sellable note: " + premium);
+                "one premium extra can be sold with visible mixed locked/sellable note: " + premium);
+            ProtectPremiumButton(ui);
+            Assert(ui.m_disenchantValue.Text == "400\n" + MixedPremiumDesc(1, 1),
+                "visible mixed premium note is idempotent across refreshes: " + premium);
             if (premium == TAG_PREMIUM.GOLDEN) manager.m_pendingClientTransaction.GoldenDisenchantCount = 1;
             else if (premium == TAG_PREMIUM.DIAMOND) manager.m_pendingClientTransaction.DiamondDisenchantCount = 1;
             else manager.m_pendingClientTransaction.SignatureDisenchantCount = 1;
@@ -1446,6 +1452,7 @@ internal sealed class CraftingUI
     internal bool CreateCostBar = true;
     private void SetCreateCostBarActive(bool active) => CreateCostBar = active;
     internal readonly TestButton m_buttonDisenchant = new();
+    internal readonly UberText m_disenchantValue = new();
     internal bool DisenchantCostBar = true;
     private void SetDisenchantCostBarActive(bool active) => DisenchantCostBar = active;
 }
