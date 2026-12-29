@@ -680,6 +680,7 @@ proofs.AddRange(new (string Name, int Weight, Action Run)[]
     ("AiFrontier", 25, AiFrontierProof.Run),
     ("PinnedReplayEngine", 15, PinnedReplayEngineProof.Run),
     ("PinnedReplayRenewSelfTest", 5, PinnedReplayEngineProof.RenewSelfTest),
+    ("ElekkAndWeaponDeath", 5, ElekkAndWeaponDeathProof.Run),
 });
 
 var allProofs = proofs.Select(p => (p.Name, p.Weight, IsStandardSets: false, p.Run)).ToList();
