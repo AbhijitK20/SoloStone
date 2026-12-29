@@ -2108,6 +2108,18 @@ public sealed partial class LocalProfile : IDisposable
         .Select(row => new LocalCardCount { Id = row.Id, Premium = row.Premium, Count = ProgressionGrantedCount(profile, row.Id, row.Premium) });
     internal IReadOnlyList<LocalCardCount> ProgressionCards => ProgressionCardCounts(data).ToArray();
     internal IReadOnlyList<LocalCardCount> StoredOwnedCards => data.Collection.Concat(data.PremiumCollection).Select(Copy).ToArray();
+    internal void FillMassPremium(CraftLedgerView view) => FillMassPremium(data, view);
+    internal static void FillMassPremium(LocalProfileData profile, CraftLedgerView view)
+    {
+        var eligible = profile.PremiumCollection
+            .Where(card => card.Premium >= 1 && card.Premium <= 3 && card.Count > 0
+                && LocalClassRewards.IsAvailable(card.Id) && !LocalDecks.HiddenClassicCard(card.Id))
+            .ToArray();
+        view.PremiumCounts = eligible.ToDictionary(card => (card.Id, card.Premium), card => card.Count);
+        view.DisenchantablePremiumCounts = eligible.ToDictionary(card => (card.Id, card.Premium),
+            card => DisenchantablePremiumCount(profile, card.Id, card.Premium));
+        view.PremiumAcquired = eligible.ToDictionary(card => (card.Id, card.Premium), card => card.Acquired);
+    }
     internal int StoredOwnedCount(string id, int premium) => (premium == 0 ? data.Collection : data.PremiumCollection)
         .SingleOrDefault(row => row.Id == id && row.Premium == premium)?.Count ?? 0;
     public int ProgressionGrantedCount(string id, int premium) => ProgressionGrantedCount(data, id, premium);

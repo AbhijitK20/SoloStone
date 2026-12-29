@@ -529,6 +529,7 @@ F	Assembly-CSharp	DialogManager	m_currentDialog	*
 F	Assembly-CSharp	DialogManager	m_dialogRequests	*
 F	Assembly-CSharp	DialogManager+DialogRequest	m_info	*
 F	Assembly-CSharp	DialogManager+DialogRequest	m_info	System.Object
+F	Assembly-CSharp	DisenchantBar	m_premiumType	TAG_PREMIUM
 F	Assembly-CSharp	DraftDisplay	m_arenaLandingPageManagerWidget	*
 F	Assembly-CSharp	DraftDisplay	m_confirmButton	*
 F	Assembly-CSharp	DraftDisplay	m_currentMode	*
@@ -2601,6 +2602,7 @@ M	Assembly-CSharp	LuckyDrawButtonController	Show	*
 M	Assembly-CSharp	ManaCrystalMgr	Start	()
 M	Assembly-CSharp	ManaCrystalMgr	UpdateLayout	()
 M	Assembly-CSharp	MassDisenchant	BlockUI	*
+M	Assembly-CSharp	MassDisenchant	FindDisenchantBar	*
 M	Assembly-CSharp	MassDisenchant	Get	MassDisenchant()
 M	Assembly-CSharp	MassDisenchant	UpdateContents	*
 M	Assembly-CSharp	MatchingPopupDisplay	Hide	*
@@ -4407,6 +4409,7 @@ T	Assembly-CSharp	DialogBase+HideCallback
 T	Assembly-CSharp	DialogManager		
 T	Assembly-CSharp	DialogManager+DialogProcessCallback		
 T	Assembly-CSharp	DialogManager+DialogRequest		
+T	Assembly-CSharp	DisenchantBar		
 T	Assembly-CSharp	DisenchantButton		
 T	Assembly-CSharp	DraftDisplay		
 T	Assembly-CSharp	DraftManager		

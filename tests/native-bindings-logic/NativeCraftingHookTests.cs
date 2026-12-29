@@ -528,9 +528,18 @@ internal static partial class NativeCrafting
             ProtectPremiumButton(ui);
             Assert(!ui.m_buttonDisenchant.Enabled && !ui.DisenchantCostBar && !BeforeDisenchant()
                 && manager.DustAdjustment == -80 && ledger.Commits == 0, "granted-only premium disables sale and cost bar before mutation: " + premium);
+            Assert(ui.m_soulboundTitle.Text == ProgressionLockedTitle && ui.m_soulboundDesc.Text == ProgressionLockedDesc
+                && ui.m_soulboundNotification.activeSelf && ReferenceEquals(ui.m_activeObject, ui.m_soulboundNotification),
+                "granted-only premium explains progression lock on soulbound panel: " + premium);
             if (premium == TAG_PREMIUM.GOLDEN) {
                 Permission("TEST_CARD", premium, ref allowed);
                 Assert(allowed, "earned-only craftable Golden still exposes upgrade eligibility");
+                var upgradeUi = new CraftingUI(); upgradeUi.m_buttonDisenchant.SetEnabled(true); upgradeUi.m_buttonCreate.SetEnabled(true);
+                ProtectPremiumButton(upgradeUi);
+                Assert(!upgradeUi.m_buttonDisenchant.Enabled && !upgradeUi.DisenchantCostBar
+                    && upgradeUi.m_soulboundTitle.Text == ProgressionLockedTitle && upgradeUi.m_soulboundDesc.Text == ProgressionLockedDesc
+                    && !upgradeUi.m_soulboundNotification.activeSelf,
+                    "earned-only Golden with enabled Upgrade button sets text without covering Upgrade");
                 manager.m_pendingClientTransaction.GoldenUpgradeFromNormalCount = 1;
                 ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
                 ProtectPremiumButton(ui);
@@ -538,14 +547,19 @@ internal static partial class NativeCrafting
             }
             manager.m_pendingClientTransaction = new CraftingPendingTransaction();
             NativeUIProbe.RewardProfile.Progression[("TEST_CARD", (int)premium)] = 1;
-            ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
+            ui = new CraftingUI(); ui.m_buttonDisenchant.SetEnabled(true); ui.DisenchantCostBar = true;
             ProtectPremiumButton(ui);
-            Assert(ui.m_buttonDisenchant.Enabled && ui.DisenchantCostBar && BeforeDisenchant(), "one premium extra can be sold: " + premium);
+            Assert(ui.m_buttonDisenchant.Enabled && ui.DisenchantCostBar && BeforeDisenchant()
+                && ui.m_soulboundTitle.Text == ProgressionLockedTitle && ui.m_soulboundDesc.Text == MixedPremiumDesc(1, 1)
+                && !ui.m_soulboundNotification.activeSelf,
+                "one premium extra can be sold with mixed locked/sellable note: " + premium);
             if (premium == TAG_PREMIUM.GOLDEN) manager.m_pendingClientTransaction.GoldenDisenchantCount = 1;
             else if (premium == TAG_PREMIUM.DIAMOND) manager.m_pendingClientTransaction.DiamondDisenchantCount = 1;
             else manager.m_pendingClientTransaction.SignatureDisenchantCount = 1;
             ProtectPremiumButton(ui);
-            Assert(!ui.m_buttonDisenchant.Enabled && !ui.DisenchantCostBar && !BeforeDisenchant(), "pending sales exhaust extras, preserve grant: " + premium);
+            Assert(!ui.m_buttonDisenchant.Enabled && !ui.DisenchantCostBar && !BeforeDisenchant()
+                && ui.m_soulboundDesc.Text == ProgressionLockedDesc,
+                "pending sales exhaust extras, preserve grant and update lock text: " + premium);
         }
 
         foreach (bool refuse in new[] { false, true }) foreach (int count in new[] { 1, 2 }) {
@@ -949,10 +963,11 @@ internal static partial class NativeCrafting
         // End-to-end Legendary Classic mass selection -> PreviewMass -> CommitMass.
         ledger.Counts[classicLegendary] = 4; CollectionManager.Get().Counts[classicLegendary] = 4;
         NativeUIProbe.RewardProfile.Premium[(classicLegendary, 1)] = 2;
+        NativeUIProbe.RewardProfile.Progression[(classicLegendary, 1)] = 2; // locked progression Goldens stay untouched
         var massInput = new[] { classicLegNormal, classicLegGolden, classicFreeNormal }
             .Where(card => NativeDisenchantCount(card, true) > 0).ToList();
         Assert(massInput.Count == 1 && massInput[0].CardId == classicLegendary && massInput[0].PremiumType == TAG_PREMIUM.NORMAL,
-            "mass selection picks only the craftable Normal Classic Legendary duplicate");
+            "mass selection picks only the craftable Normal Classic Legendary duplicate while locked Goldens stay 0");
         var previewList = new List<CollectibleCard>(massInput);
         MassDisenchant.Get().m_disenchantButton.SetEnabled(true);
         PreviewMass(MassDisenchant.Get(), ref previewList);
@@ -962,7 +977,7 @@ internal static partial class NativeCrafting
         Assert(ledger.Commits == 1 && ledger.OwnedCount(classicLegendary) == 1 && CollectionManager.Get().Counts[classicLegendary] == 1
             && NativeUIProbe.RewardProfile.OwnedCount(classicLegendary, 1) == 2
             && ledger.DustBalance == 3400 && PublishedDust == 3400 && Popups.Count == 0,
-            "CommitMass sells 3 Normal Legendary Classic extras (+2400 dust) and preserves Golden copies");
+            "CommitMass sells 3 Normal Legendary Classic extras (+2400 dust) and preserves locked Golden copies");
 
         // Pending pack reveal suppresses ClassicDisenchantCount and PreviewMass so the dust bottle never lights up.
         ledger = ResetHooks();
@@ -1077,11 +1092,62 @@ internal static partial class NativeCrafting
         }
         finally { Suspended = false; }
 
-        // Golden-only Classic duplicates: neither mass selection nor PreviewMass nor HasMassExtras lights up.
+        // Locked Golden-only Classic duplicates: neither mass selection nor PreviewMass nor HasMassExtras lights up.
         ledger = ResetHooks();
         NativeUIProbe.RewardProfile.Premium[(classicLegendary, 1)] = 2;
+        NativeUIProbe.RewardProfile.Progression[(classicLegendary, 1)] = 2;
         Assert(NativeDisenchantCount(classicLegGolden, true) == 0 && !HasMassExtras(),
-            "Golden-only Classic duplicates report 0 disenchant count and no mass extras");
+            "locked Golden-only Classic duplicates report 0 disenchant count and no mass extras");
+
+        // Mixed Golden Classic duplicates (2 Mastery locked + 1 Pack extra on Common, playset=2):
+        // previews and commits exactly 1 Pack Golden (200 dust), syncs Golden collection, and leaves 2 locked Goldens.
+        ledger = ResetHooks();
+        NativeUIProbe.RewardProfile.Premium[(classicCommon, 1)] = 3;
+        NativeUIProbe.RewardProfile.Progression[(classicCommon, 1)] = 2;
+        CollectionManager.Get().PremiumCounts[(classicCommon, TAG_PREMIUM.GOLDEN)] = 3;
+        var mixedGoldenCard = new CollectibleCard { CardId = classicCommon, PremiumType = TAG_PREMIUM.GOLDEN, OwnedCount = 3, DefaultMaxCopiesPerDeck = 2 };
+        Assert(NativeDisenchantCount(mixedGoldenCard, true) == 1 && HasMassExtras(),
+            "mixed Classic Golden exposes exactly 1 sellable extra");
+        previewList = new List<CollectibleCard> { mixedGoldenCard };
+        MassDisenchant.Get().m_disenchantButton.SetEnabled(true);
+        PreviewMass(MassDisenchant.Get(), ref previewList);
+        Assert(previewList.Count == 1 && previewList[0].PremiumType == TAG_PREMIUM.GOLDEN
+            && previewList[0].IsCraftableDisenchantCount == 1 && MassDisenchant.Get().m_disenchantButton.Enabled,
+            "PreviewMass previews 1 sellable Golden extra");
+        // Verify massPreviewed matches by (CardId, Premium): adding a Normal extra invalidates commit.
+        ledger.Counts[classicCommon] = 3;
+        CommitMass();
+        Assert(ledger.Commits == 0 && NativeUIProbe.RewardProfile.OwnedCount(classicCommon, 1) == 3 && Popups.Count == 1,
+            "CommitMass refuses when Normal extra appeared after Golden-only preview");
+        Popups.Clear();
+        ledger.Counts.Remove(classicCommon);
+        previewList = new List<CollectibleCard> { mixedGoldenCard };
+        MassDisenchant.Get().m_disenchantButton.SetEnabled(true);
+        PreviewMass(MassDisenchant.Get(), ref previewList);
+        CommitMass();
+        Assert(ledger.Commits == 1 && NativeUIProbe.RewardProfile.OwnedCount(classicCommon, 1) == 2
+            && CollectionManager.Get().PremiumCounts[(classicCommon, TAG_PREMIUM.GOLDEN)] == 2
+            && ledger.DustBalance == 1200 && PublishedDust == 1200 && Popups.Count == 0,
+            "CommitMass sweeps 1 Pack Golden (+200 dust), syncs Golden stack, and preserves 2 locked Mastery Goldens");
+
+        // MapPremiumDisenchantBar folds Diamond/Signature onto Golden bar in double view and Normal bar in single view.
+        var doubleBars = new List<DisenchantBar> { new() { m_premiumType = TAG_PREMIUM.NORMAL }, new() { m_premiumType = TAG_PREMIUM.GOLDEN } };
+        var singleBars = new List<DisenchantBar> { new() { m_premiumType = TAG_PREMIUM.NORMAL } };
+        var diamondDouble = TAG_PREMIUM.DIAMOND; MapPremiumDisenchantBar(doubleBars, ref diamondDouble);
+        var signatureDouble = TAG_PREMIUM.SIGNATURE; MapPremiumDisenchantBar(doubleBars, ref signatureDouble);
+        var diamondSingle = TAG_PREMIUM.DIAMOND; MapPremiumDisenchantBar(singleBars, ref diamondSingle);
+        var signatureSingle = TAG_PREMIUM.SIGNATURE; MapPremiumDisenchantBar(singleBars, ref signatureSingle);
+        var normalBar = TAG_PREMIUM.NORMAL; MapPremiumDisenchantBar(doubleBars, ref normalBar);
+        Assert(diamondDouble == TAG_PREMIUM.GOLDEN && signatureDouble == TAG_PREMIUM.GOLDEN
+            && diamondSingle == TAG_PREMIUM.NORMAL && signatureSingle == TAG_PREMIUM.NORMAL
+            && normalBar == TAG_PREMIUM.NORMAL,
+            "MapPremiumDisenchantBar maps Diamond/Signature onto Golden (double) or Normal (single) bar");
+
+        // Sellable-only Classic Legendary Golden (2 Pack Goldens, playset=1): exposes 1 extra.
+        ledger = ResetHooks();
+        NativeUIProbe.RewardProfile.Premium[(classicLegendary, 1)] = 2;
+        Assert(NativeDisenchantCount(classicLegGolden, true) == 1 && HasMassExtras(),
+            "sellable Golden-only Classic Legendary duplicates report 1 extra");
 
         NativeUIProbe.Active = false;
         int disabledCount = 0;
@@ -1107,6 +1173,7 @@ internal static class CraftingLedgerRegistry
 internal static class LocalDecks
 {
     internal static IEnumerable<string> VisibleCollectionPrintings(string id) { yield return id; }
+    internal static string ClassicCounterpart(string id) => null;
 }
 
 internal sealed class FakeCraftingLedger : ICraftingLedger
@@ -1139,22 +1206,45 @@ internal sealed class FakeCraftingLedger : ICraftingLedger
     }
     public CraftPlan PlanMassDisenchant()
     {
-        var plan = new CraftPlan { Ok = !Refuse, Error = "refused" };
-        foreach (var pair in Counts)
+        var owned = MassOwnedCounts();
+        var plan = new CraftPlan { Error = "refused" };
+        foreach (var pair in owned.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             if (!LocalCrafting.TryGetPrice(pair.Key, out _, out int sell)) continue;
-            int extras = LocalCrafting.MassExtras(Counts, pair.Key);
+            int extras = LocalCrafting.MassExtras(owned, pair.Key);
             if (extras < 1) continue;
-            plan.Cards.Add(new() { CardId = pair.Key, CountDelta = -extras });
+            plan.Cards.Add(new() { CardId = pair.Key, Premium = 0, CountDelta = -extras });
             plan.DustDelta += (long)sell * extras;
         }
+        var profile = NativeUIProbe.RewardProfile;
+        if (profile != null)
+        {
+            foreach (var pair in profile.Premium.OrderBy(p => p.Key.Item1, StringComparer.Ordinal).ThenBy(p => p.Key.Item2))
+            {
+                if (pair.Key.Item2 < 1 || pair.Key.Item2 > 3) continue;
+                if (!LocalCrafting.TryGetPrice(pair.Key.Item1, pair.Key.Item2, out _, out int sell)) continue;
+                int disenchantable = profile.DisenchantablePremiumCount(pair.Key.Item1, pair.Key.Item2);
+                int extras = Math.Min(Math.Max(0, pair.Value - LocalCrafting.Playset(pair.Key.Item1)), disenchantable);
+                if (extras < 1) continue;
+                plan.Cards.Add(new() { CardId = pair.Key.Item1, Premium = pair.Key.Item2, CountDelta = -extras });
+                plan.DustDelta += (long)sell * extras;
+            }
+        }
+        plan.Ok = plan.Cards.Count > 0;
+        if (!plan.Ok) plan.Error = "No extra copies to disenchant.";
         return plan;
     }
     public CraftPlan CommitMassDisenchant()
     {
         if (Refuse) return new() { Error = "refused" };
         var plan = PlanMassDisenchant();
-        foreach (var card in plan.Cards) Counts[card.CardId] += card.CountDelta;
+        if (!plan.Ok) return plan;
+        var profile = NativeUIProbe.RewardProfile;
+        foreach (var card in plan.Cards)
+        {
+            if (card.Premium == 0) Counts[card.CardId] += card.CountDelta;
+            else profile.Premium[(card.CardId, card.Premium)] += card.CountDelta;
+        }
         DustBalance += plan.DustDelta;
         Commits++;
         return plan;
@@ -1171,6 +1261,7 @@ internal sealed class LocalProfile
     internal readonly Dictionary<(string, int), int> Premium = new();
     internal readonly Dictionary<(string, int), int> Progression = new();
     internal int OwnedCount(string id, int premium) => Premium.GetValueOrDefault((id, premium));
+    internal int ProgressionGrantedCount(string id, int premium) => Progression.GetValueOrDefault((id, premium));
     internal int DisenchantablePremiumCount(string id, int premium) => Math.Max(0, OwnedCount(id, premium) - Progression.GetValueOrDefault((id, premium)));
 }
 internal static class NativeUIProbe
@@ -1220,6 +1311,8 @@ internal static partial class LocalCrafting
     // CORE_ONLY has no Normal price (Core card) but golden and higher versions sell.
     internal static bool TryGetPrice(string id, int premium, out int buy, out int sell)
     { bool ok = TryGetPrice(id, out buy, out sell) || (id == "CORE_ONLY" && premium != 0); ok = ok && premium >= 0 && premium <= 3; if (premium != 0) { buy = 0; sell = ok ? 200 : 0; } return ok; }
+    internal static IEnumerable<string> SalePrintings(string cardId, int premium)
+    { if (TryGetPrice(cardId, premium, out _, out _)) yield return cardId; }
     internal static CraftPlan CommitPremiumBatch(LocalProfile profile, string id, int premium, CraftDirection direction, int count, int expected)
     {
         if (profile.OwnedCount(id, premium) != expected || direction != CraftDirection.Disenchant || count < 1
@@ -1255,6 +1348,7 @@ internal static class AccessTools
 {
     private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     internal static FieldInfo Field(Type type, string name) => type.GetField(name, Flags);
+    internal static MethodInfo Method(Type type, string name) => type.GetMethod(name, Flags);
     internal static PropertyInfo Property(Type type, string name) => type.GetProperty(name, Flags);
 }
 internal sealed class CraftingManager
@@ -1326,14 +1420,27 @@ internal sealed class CollectionManager
 }
 internal sealed class TestButton {
     internal bool Enabled = false;
+    internal bool IsButtonEnabled() => Enabled;
     internal void SetEnabled(bool enabled) => Enabled = enabled;
     internal bool Throws;
     internal void DisableButton() { if (Throws) throw new MissingMethodException("CraftingButton", "DisableButton"); Enabled = false; }
 }
 public enum LocalTokenRarity { Common, Rare, Epic, Legendary }
 public sealed class LocalCardTokens { public int Common, Rare, Epic, Legendary; }
+internal sealed class TestTransform { internal int position; }
+internal sealed class TestGameObject
+{
+    internal bool activeSelf;
+    internal readonly TestTransform transform = new();
+    internal void SetActive(bool active) => activeSelf = active;
+}
 internal sealed class CraftingUI
 {
+    internal readonly TestGameObject gameObject = new();
+    internal readonly TestGameObject m_soulboundNotification = new();
+    internal readonly UberText m_soulboundTitle = new();
+    internal readonly UberText m_soulboundDesc = new();
+    internal object m_activeObject;
     internal readonly TestButton m_buttonCreate = new();
     internal readonly UberText m_craftValue = new(); // NativeHomeTests' UberText
     internal bool CreateCostBar = true;
@@ -1341,6 +1448,10 @@ internal sealed class CraftingUI
     internal readonly TestButton m_buttonDisenchant = new();
     internal bool DisenchantCostBar = true;
     private void SetDisenchantCostBarActive(bool active) => DisenchantCostBar = active;
+}
+internal sealed class DisenchantBar
+{
+    internal TAG_PREMIUM m_premiumType;
 }
 internal sealed class MassDisenchant
 {
