@@ -27,12 +27,14 @@ namespace SabberStoneCore.CardSets.Client.Sets
                 {
                     // Discount the actual draw before Shatter replaces its hand entity.
                     using var handEntry = c.HandZone.DeferCardStateEntry();
+                    bool overdrawn = c.HandZone.IsFull;
                     var drawn = Generic.Draw(c) as Playable;
                     if (drawn == null) break;
                     if (drawn.Zone != c.HandZone)
                     {
-                        // Overdrawn/burned cards still spend the remaining discount budget.
-                        remaining -= Math.Max(0, drawn.Cost);
+                        // Only overdrawn/burned cards spend the remaining discount budget;
+                        // successful Casts/Summoned When Drawn effects do not.
+                        if (overdrawn) remaining -= Math.Max(0, drawn.Cost);
                         continue;
                     }
                     g.AuraUpdate(); // New hand entries must receive cost auras before sampling the budget debit.

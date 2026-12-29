@@ -119,6 +119,37 @@ internal static class CardRulesBatchAProof
             "#809: Morchok stops milling once burned cards exhaust remaining budget (deck left=" + p.DeckZone.Count + ")");
         Core2026Proof.Check(p.GraveyardZone.Count(e => e.Card.Id == "CS2_029") == 2,
             "#809: exactly 2 burned Fireballs in graveyard");
+
+        // Automatic draws on a non-full hand (7 cards) must NOT spend Morchok's discount budget.
+        // Deck top-to-bottom: BOT_511t (Bomb, 5-cost Casts When Drawn), EDR_260t (Illusion, 4-cost Summoned When Drawn),
+        // CS2_231 (replacement draw for Illusion), CS2_200 (6-cost), CS2_182 (4-cost).
+        // If either automatic draw spent budget, Morchok could not discount BOTH CS2_200 (6) and CS2_182 (4) to 0.
+        var g2 = NewWildGame(seed: 2, p1: CardClass.SHAMAN);
+        var p2 = g2.Player1;
+        foreach (var card in p2.DeckZone.ToArray()) p2.SetasideZone.Add(p2.DeckZone.Remove(card));
+        foreach (string id in new[] { "CS2_182", "CS2_200", "CS2_231", "EDR_260t", "BOT_511t" })
+            Entity.FromCard(p2, Cards.FromId(id), zone: p2.DeckZone);
+        for (int i = 0; i < 7; i++) Add(p2, "CS2_231");
+        Play(g2, p2, "CATA_570");
+        var drawnOgre = p2.HandZone.SingleOrDefault(e => e.Card.Id == "CS2_200");
+        var drawnYeti = p2.HandZone.SingleOrDefault(e => e.Card.Id == "CS2_182");
+        Core2026Proof.Check(drawnOgre != null && drawnOgre.Cost == 0 && drawnYeti != null && drawnYeti.Cost == 0,
+            "#809: Bomb (Casts When Drawn) and Illusion (Summoned When Drawn) spend 0 budget; full 10 budget discounts CS2_200 (6) + CS2_182 (4) to 0");
+        Core2026Proof.Check(p2.BoardZone.Any(m => m.Card.Id == "EDR_260t") && p2.Hero.Damage == 5 && p2.DeckZone.IsEmpty,
+            "#809: both automatic draws resolved their effects");
+
+        // Also draw EDR_260t directly at the top of Morchok's loop so the Summoned When Drawn branch itself runs.
+        var g3 = NewWildGame(seed: 3, p1: CardClass.SHAMAN);
+        var p3 = g3.Player1;
+        foreach (var card in p3.DeckZone.ToArray()) p3.SetasideZone.Add(p3.DeckZone.Remove(card));
+        foreach (string id in new[] { "CS2_182", "CS2_200", "CS2_231", "EDR_260t" })
+            Entity.FromCard(p3, Cards.FromId(id), zone: p3.DeckZone);
+        for (int i = 0; i < 7; i++) Add(p3, "CS2_231");
+        Play(g3, p3, "CATA_570");
+        Core2026Proof.Check(p3.BoardZone.Any(m => m.Card.Id == "EDR_260t")
+            && p3.HandZone.Single(e => e.Card.Id == "CS2_200").Cost == 0
+            && p3.HandZone.Single(e => e.Card.Id == "CS2_182").Cost == 0,
+            "#809: direct Summoned When Drawn (EDR_260t) spends 0 budget");
     }
 
     private static void LoERenoHeroPowerHitsAllCharacters()
@@ -205,6 +236,24 @@ internal static class CardRulesBatchAProof
         PlayEntity(g3, p3, c3);
         Core2026Proof.Check(c3.AttackDamage == 14 && c3.Health == 14,
             "#781: deckbuffed C'Thun keeps both deckbuff and ritual (got " + c3.AttackDamage + "/" + c3.Health + ")");
+
+        // Case 4: Hand-copying a 12/12 C'Thun (e.g. TTN_940b via Generic.Copy) must not double-apply ritual buffs.
+        var g4 = NewWildGame(seed: 4, p1: CardClass.DRUID);
+        var p4 = g4.Player1;
+        new RitualTask(6).Process(g4, p4, p4.Hero, null);
+        var orig = (Minion)Entity.FromCard(p4, Cards.FromId("OG_280"), zone: p4.DeckZone);
+        Generic.Draw(p4, orig);
+        g4.ProcessTasks();
+        Core2026Proof.Check(orig.AttackDamage == 12 && orig.Health == 12, "#781: original C'Thun is 12/12");
+        var handCopy = (Minion)Generic.Copy(p4, p4.Hero, orig, Zone.HAND);
+        g4.ProcessTasks();
+        Core2026Proof.Check(handCopy.AttackDamage == 12 && handCopy.Health == 12,
+            "#781: hand copy of 12/12 C'Thun stays 12/12, not 18/18 (got " + handCopy.AttackDamage + "/" + handCopy.Health + ")");
+        handCopy.AttackDamage += 2;
+        handCopy.BaseHealth += 2;
+        PlayEntity(g4, p4, handCopy);
+        Core2026Proof.Check(handCopy.AttackDamage == 14 && handCopy.Health == 14,
+            "#781: hand-copied C'Thun keeps handbuff when played without double-applying ritual (got " + handCopy.AttackDamage + "/" + handCopy.Health + ")");
     }
 
     private static void AstralTigerCopiesOwner()
