@@ -25,6 +25,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 	{
 		private readonly Func<Card, bool> _condition;
 		private readonly bool _phaseShift;
+		[NonSerialized]
 		private readonly Func<Game, Controller, IEntity, IReadOnlyList<Card>> _poolOverride;
 
 		public CastRandomSpellTask(Func<Card, bool> condition = null, bool phaseShift = true,
@@ -48,7 +49,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 				var srcCard = source?.Card;
 				cards = _poolOverride(game, controller, source)
 					.Where(card => card.Type == CardType.SPELL && (_condition?.Invoke(card) ?? true)
-						&& (srcCard == null || card.Id != srcCard.Id))
+						&& (srcCard == null || !card.IsSameCardAs(srcCard)))
 					.ToArray();
 			}
 			else
