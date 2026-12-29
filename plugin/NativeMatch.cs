@@ -6038,54 +6038,89 @@ public sealed class NativeMatch
         }
     }
 
-    // A summon from hand reveals the pulled card in PLAY in retail (Dirty Rat, Voidcaller).
-    // Join the identity update and zone move so the client never replaces the actor in HAND first.
-    private void NormalizeHandSummonReveals(NativePowerHistory packet)
+    // A summon from hand reveals the pulled card in PLAY in retail (Dirty Rat, Voidcaller,
+    // Skull of the Man'ari, Krul, Archwitch Willow, etc.). Join the identity update and zone move
+    // into a single SHOW_ENTITY in PLAY so the client never replaces the actor in HAND first and
+    // ZoneChangeList never blocks ZonePlay.UpdateLayout() waiting on IsActorReady() for a trailing
+    // SHOW_ENTITY (which otherwise makes the minion finish SUMMON_OUT+SUMMON_IN in hand before flying).
+    private void NormalizeHandSummonReveals(NativePowerHistory packet, Dictionary<int, int> zones)
     {
         var list = packet.List;
         var blocks = new Stack<PowerHistoryStart>();
+        bool reset = false;
         for (int index = 0; index < list.Count; index++)
         {
             var row = list[index];
-            if (row.HasPowerStart) { blocks.Push(row.PowerStart); continue; }
-            if (row.HasPowerEnd) { if (blocks.Count != 0) blocks.Pop(); continue; }
-            if (blocks.Count == 0 || !wireEntities.TryGetValue(blocks.Peek().Source, out var source)
-                || source.Card is not ("CFM_790" or "CORE_CFM_790" or "FP1_022" or "CORE_FP1_022")) continue;
-
-            var move = row.TagChange;
-            if (move == null || move.Tag != (int)GameTag.ZONE || move.Value != (int)EngineZone.PLAY) continue;
-            int id = move.Entity;
-            int snapshotIndex = -1;
-            for (int ahead = index + 1; ahead < list.Count; ahead++)
+            if (row.HasPowerStart)
             {
-                var next = list[ahead];
-                if (next.HasPowerStart || next.HasPowerEnd || next.HasSubSpellStart || next.HasSubSpellEnd) break;
-                if (next.ShowEntity?.Entity == id && next.ShowEntity.Name.Length > 0
-                    && next.ShowEntity.Tags.Any(tag => tag.Name == (int)GameTag.ZONE && tag.Value == (int)EngineZone.PLAY))
+                blocks.Push(row.PowerStart);
+                if ((int)row.PowerStart.Type == (int)BlockType.GAME_RESET) reset = true;
+                continue;
+            }
+            if (row.HasPowerEnd)
+            {
+                if (blocks.Count != 0 && (int)blocks.Pop().Type == (int)BlockType.GAME_RESET) reset = false;
+                continue;
+            }
+            if (!reset && row.TagChange is { Tag: (int)GameTag.ZONE, Value: (int)EngineZone.PLAY } move
+                && zones.TryGetValue(move.Entity, out int origin) && origin == (int)EngineZone.HAND
+                && !(blocks.Count > 0 && blocks.Peek().Type == HistoryBlock.Type.PLAY && blocks.Peek().Source == move.Entity))
+            {
+                int id = move.Entity;
+                int snapshotIndex = -1;
+                for (int ahead = index + 1; ahead < list.Count; ahead++)
                 {
-                    snapshotIndex = ahead;
-                    break;
+                    var next = list[ahead];
+                    if (next.HasPowerStart || next.HasPowerEnd || next.HasSubSpellStart || next.HasSubSpellEnd) break;
+                    if (next.HasHideEntity && next.HideEntity.Entity == id
+                        || next.TagChange?.Entity == id && next.TagChange.Tag == (int)GameTag.ZONE && next.TagChange.Value != (int)EngineZone.PLAY)
+                        break;
+                    if (next.ShowEntity?.Entity == id && next.ShowEntity.Name.Length > 0
+                        && next.ShowEntity.Tags.Any(tag => tag.Name == (int)GameTag.ZONE && tag.Value == (int)EngineZone.PLAY)
+                        && next.ShowEntity.Tags.Any(tag => tag.Name == (int)GameTag.CARDTYPE
+                            && tag.Value is (int)CardType.MINION or (int)CardType.LOCATION))
+                    {
+                        snapshotIndex = ahead;
+                        break;
+                    }
+                }
+                if (snapshotIndex >= 0)
+                {
+                    var entry = list[snapshotIndex];
+                    list.RemoveAt(snapshotIndex);
+                    // Keep the native final slot update after SHOW, like retail, and preserve the original entity.
+                    var slot = entry.ShowEntity.Tags.FirstOrDefault(tag => tag.Name == (int)GameTag.ZONE_POSITION);
+                    if (slot != null && list.Skip(index + 1).Take(snapshotIndex - index - 1).Any(next =>
+                        next.TagChange?.Entity == id && next.TagChange.Tag == (int)GameTag.ZONE_POSITION)) slot.Value = 0;
+                    list[index] = entry;
+
+                    for (int prior = index - 1; prior >= 0; prior--)
+                    {
+                        var previous = list[prior];
+                        if (previous.HasPowerStart || previous.HasPowerEnd || previous.HasSubSpellStart || previous.HasSubSpellEnd) break;
+                        if (previous.HasFullEntity && previous.FullEntity.Entity == id
+                            || previous.HasHideEntity && previous.HideEntity.Entity == id
+                            || previous.TagChange?.Entity == id && previous.TagChange.Tag == (int)GameTag.ZONE)
+                            break;
+                        if (previous.ShowEntity?.Entity != id) continue;
+                        if (!previous.ShowEntity.Tags.Any(tag => tag.Name == (int)GameTag.ZONE && tag.Value == (int)EngineZone.HAND)) break;
+                        list.RemoveAt(prior);
+                        index--;
+                        break;
+                    }
+                    zones[id] = (int)EngineZone.PLAY;
+                    continue;
                 }
             }
-            if (snapshotIndex < 0) continue;
-            var entry = list[snapshotIndex];
-            list.RemoveAt(snapshotIndex);
-            // Keep the native final slot update after SHOW, like retail, and preserve the original entity.
-            var slot = entry.ShowEntity.Tags.FirstOrDefault(tag => tag.Name == (int)GameTag.ZONE_POSITION);
-            if (slot != null && list.Skip(index + 1).Take(snapshotIndex - index - 1).Any(next =>
-                next.TagChange?.Entity == id && next.TagChange.Tag == (int)GameTag.ZONE_POSITION)) slot.Value = 0;
-            list[index] = entry;
 
-            for (int prior = index - 1; prior >= 0; prior--)
+            var snapshot = row.FullEntity ?? row.ShowEntity ?? row.ChangeEntity;
+            if (snapshot != null)
             {
-                var previous = list[prior];
-                if (previous.HasPowerStart || previous.HasPowerEnd || previous.HasSubSpellStart || previous.HasSubSpellEnd) break;
-                if (previous.ShowEntity?.Entity != id) continue;
-                if (!previous.ShowEntity.Tags.Any(tag => tag.Name == (int)GameTag.ZONE && tag.Value == (int)EngineZone.HAND)) break;
-                list.RemoveAt(prior);
-                index--;
-                break;
+                var zone = snapshot.Tags.FirstOrDefault(t => t.Name == (int)GameTag.ZONE);
+                if (zone != null) zones[snapshot.Entity] = zone.Value;
             }
+            else if (row.HasTagChange && row.TagChange.Tag == (int)GameTag.ZONE) zones[row.TagChange.Entity] = row.TagChange.Value;
+            else if (row.HasHideEntity) zones[row.HideEntity.Entity] = row.HideEntity.Zone;
         }
     }
 
@@ -7461,8 +7496,9 @@ public sealed class NativeMatch
         SuppressEmptyTriggers(packet);
         NormalizeDrawSummonTransit(packet);
         NormalizeBoardTransit(packet);
+        var preZones = wireEntities.ToDictionary(pair => pair.Key, pair => pair.Value.Zone);
         NormalizePublicIdentity(packet);
-        NormalizeHandSummonReveals(packet);
+        NormalizeHandSummonReveals(packet, preZones);
         NormalizeBurnTransitions(packet);
         NormalizeBurnedCards(packet);
         PrepareDormantEntries(packet.List);
