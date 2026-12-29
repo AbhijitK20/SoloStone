@@ -224,6 +224,7 @@ F	Assembly-CSharp	AbsDeckPickerTrayDisplay	m_heroPowerContainer	*
 F	Assembly-CSharp	AbsDeckPickerTrayDisplay	m_hierarchyDetails	UnityEngine.GameObject
 F	Assembly-CSharp	AbsDeckPickerTrayDisplay	m_playButton	*
 F	Assembly-CSharp	Actor	m_manaObject	UnityEngine.GameObject
+F	Assembly-CSharp	ActorAttackSpell	m_waitingToAct	*
 F	Assembly-CSharp	AdjustBuyingAmount	m_decrementClickable	*
 F	Assembly-CSharp	AdjustBuyingAmount	m_incrementClickable	*
 F	Assembly-CSharp	AdventureBonusChallengeDisplay	m_playButton	PlayButton
@@ -297,6 +298,7 @@ F	Assembly-CSharp	ArenaLandingPageManager	m_modeToggleButtonWidget	*
 F	Assembly-CSharp	ArenaLandingPageManager	m_tavernTicketDisplay	*
 F	Assembly-CSharp	ArenaModeToggleButton	m_undergroundUnlocked	System.Boolean
 F	Assembly-CSharp	AttackSpellController	m_attackType	*
+F	Assembly-CSharp	AttackSpellController	m_birthFallbackCoroutine	*
 F	Assembly-CSharp	AttackSpellController	m_sourceAttackSpell	*
 F	Assembly-CSharp	BaseHeroSkinInfoManager	m_currentCardId	*
 F	Assembly-CSharp	BaseHeroSkinInfoManager	m_currentEntityDef	*
@@ -1176,6 +1178,8 @@ M	Assembly-CSharp	AttackSpellController	OnProcessTaskList	()
 M	Assembly-CSharp	AttackSpellController	OnProcessTaskList	*
 M	Assembly-CSharp	AttackSpellController	OnSourceAttackStateStarted	*
 M	Assembly-CSharp	AttackSpellController	OnStaticHeroSourceAttackStateFinished	*
+M	Assembly-CSharp	AttackSpellController	StartBirthFallback	()
+M	Assembly-CSharp	AttackSpellController	WaitToForceBirthToIdle	()
 M	Assembly-CSharp	BannerManager	Get	BannerManager()
 M	Assembly-CSharp	BannerManager	get_IsShowing	System.Boolean()
 M	Assembly-CSharp	BaseHeroSkinInfoManager	EnterPreview	(CollectionCardVisual)
@@ -4194,6 +4198,7 @@ T	Assembly-CSharp	AchieveManager
 T	Assembly-CSharp	AchievementCategoryDbfRecord		
 T	Assembly-CSharp	AchievementSubcategoryDbfRecord		
 T	Assembly-CSharp	Actor		
+T	Assembly-CSharp	ActorAttackSpell		
 T	Assembly-CSharp	ActorNames		
 T	Assembly-CSharp	AdjustBuyingAmount		
 T	Assembly-CSharp	AdventureBonusChallengeDisplay		
