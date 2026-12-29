@@ -4994,7 +4994,17 @@ public sealed class NativeMatch
             yield return new KeyValuePair<GameTag, int>(GameTag.ARMOR, character is Hero armorHero && armorHero != armorHero.Controller?.Hero
                 ? armorHero[GameTag.ARMOR] : character.Armor);
             yield return new KeyValuePair<GameTag, int>(GameTag.TAUNT, character.HasTaunt ? 1 : 0);
+#if ENGINE_SOURCE
+            bool empoweredShield = character.HasDivineShield
+                && character.Zone?.Type == EngineZone.PLAY
+                && SabberStoneCore.Actions.DeathContextRules.HasShieldAura(character);
+            yield return new KeyValuePair<GameTag, int>(GameTag.DIVINE_SHIELD,
+                empoweredShield ? 3 : character[GameTag.DIVINE_SHIELD] > 0 ? 1 : 0);
+            yield return new KeyValuePair<GameTag, int>(SabberStoneCore.Actions.DeathContextRules.DivineShieldDamage,
+                empoweredShield ? Math.Min(2, character[SabberStoneCore.Actions.DeathContextRules.ShieldHits]) : 0);
+#else
             yield return new KeyValuePair<GameTag, int>(GameTag.DIVINE_SHIELD, character[GameTag.DIVINE_SHIELD] > 0 ? 1 : 0);
+#endif
             // MEGA_WINDFURY is a separate tag; preserve WINDFURY's own value on minions.
             yield return new KeyValuePair<GameTag, int>(GameTag.WINDFURY, character is Hero windfuryHero
                 ? (windfuryHero.HasWindfury ? 1 : 0)
