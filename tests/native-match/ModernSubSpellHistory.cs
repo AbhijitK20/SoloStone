@@ -539,7 +539,7 @@ internal static partial class Program
                 FlushFieldHistory(match); int cursor = match.Game.PowerHistory.Full.Count;
                 var destroy = typeof(SabberStoneCore.Model.Game).Assembly.GetType("SabberStoneCore.Actions.DrawReplacementRules")
                     .GetMethod("DestroyOffboard", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                Check((bool)destroy.Invoke(null, new object[] { imp }) && imp.Zone.Type == SabberStoneCore.Enums.Zone.GRAVEYARD, "setup: Impfernal destroyed in the hand is in the graveyard");
+                Check((bool)destroy.Invoke(null, new object[] { imp, null }) && imp.Zone.Type == SabberStoneCore.Enums.Zone.GRAVEYARD, "setup: Impfernal destroyed in the hand is in the graveyard");
                 var shots = match.Game.PowerHistory.Full.Skip(cursor).OfType<SabberStoneCore.Kettle.PowerHistorySubSpellStart>().ToArray();
                 Check(shots.Length == 1 && shots[0].Source == owner.Hero.Id,
                     "a Deathrattle of a card destroyed in the hand starts at the hero, not at the graveyard card (got " + shots.Length + ")");
