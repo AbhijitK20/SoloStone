@@ -2124,10 +2124,12 @@ internal static class NativeDuelsMode
                 draftHeroPower = arch.HeroPower;
                 draftSignature = arch.SignatureTreasure;
                 var legalSets = new HashSet<int>(definition.LegalSets);
+                var denylist = new HashSet<string>(definition.Denylist ?? new string[0], StringComparer.Ordinal);
                 var legalCards = EngineCards.All
                     .Where(c => c.Collectible && c.Implemented && c.Type != CardType.HERO
                         && (c.Class == CardClass.MAGE || c.Class == CardClass.NEUTRAL)
-                        && legalSets.Contains((int)c.Set))
+                        && legalSets.Contains((int)c.Set)
+                        && !denylist.Contains(c.Id))
                     .Select(c => c.Id).ToList();
                 NativeDuelsDeck.Open(draftHero, draftClass, draftHeroPower, draftSignature, definition.StartingDeckSize, legalCards, definition.LegalSets,
                     (cards, premiums) => { StartRunWithDeck(draftClass, draftHeroPower, draftSignature, cards, cardPremiums: premiums); return true; },
@@ -2161,13 +2163,15 @@ internal static class NativeDuelsMode
             LocalProfile.DuelsEngineResolver = id => id == definition?.Id ? engine : null;
             opponentCatalog = DuelsOpponentCatalog.Parse(oppJson);
             var legalSets = new HashSet<int>(definition.LegalSets);
+            var denylist = new HashSet<string>(definition.Denylist ?? new string[0], StringComparer.Ordinal);
             Func<string, IEnumerable<string>> seasonClassCards = cls =>
             {
                 CardClass hc = (CardClass)Enum.Parse(typeof(CardClass), cls);
                 return EngineCards.All
                     .Where(c => c.Collectible && c.Implemented && c.Type != CardType.HERO
                         && c.Class != CardClass.NEUTRAL && LocalDecks.IsAllowedInDeck(c, hc)
-                        && legalSets.Contains((int)c.Set))
+                        && legalSets.Contains((int)c.Set)
+                        && !denylist.Contains(c.Id))
                     .Select(c => c.Id);
             };
             RunAdmission admission = RunAdmission.Evaluate(definition, Playable, Labelled, seasonClassCards);

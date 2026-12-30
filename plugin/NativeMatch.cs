@@ -719,13 +719,15 @@ public sealed class NativeMatch
             throw new InvalidOperationException("Effects are still resolving; wait for the turn to settle.");
         scenario.ValidateSandboxStage();
         var premiums = new Dictionary<int, int>();
-        var next = CreateOpeningGame(sandboxStartConfig.Clone(), premiums, out var startingPower);
-        int coinId = StartingCoinId(next);
         // Pets and other presentation actors count down from int.MaxValue, above the engine ID range.
         int entityIdFloor = checked(1 + clientTransportTags.Keys.Concat(wireEntities.Keys)
             .Where(id => id <= nextDeckChoiceId)
             .Concat(Game.IdEntityDic.Select(pair => pair.Key)).Append(highestWireEngineId).Max());
         if (entityIdFloor > nextDeckChoiceId) throw new InvalidOperationException("Sandbox entity IDs reached the presentation ID range.");
+        var stageConfig = sandboxStartConfig.Clone();
+        scenario.ApplySandboxConfig(stageConfig, entityIdFloor);
+        var next = CreateOpeningGame(stageConfig, premiums, out var startingPower);
+        int coinId = StartingCoinId(next);
         string applied = scenario.PrepareSandboxStage(next, entityIdFloor);
         ResolveScenarioPremiums(next, scenario, premiums);
         var pilot = CreateNpcPilot(sandboxNpcDifficulty, out var profile);

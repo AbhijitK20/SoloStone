@@ -50,6 +50,7 @@ if (args.Contains("--duels-primitives")) { DuelsEnginePrimitivesProof.Run(); ret
 if (args.Contains("--duels-heroes")) { DuelsHeroesProof.Run(); return; }
 if (args.Contains("--duels-treasures")) { DuelsTreasuresProof.Run(); return; }
 if (args.Contains("--duels-season1")) { DuelsSeason1Proof.Run(); return; }
+if (args.Contains("--duels-combos")) { DuelsCombosProof.Run(); return; }
 if (args.Contains("--darkmoon")) { DarkmoonFaireProof.Run(); return; }
 if (args.Contains("--dragons")) { DragonsProof.Run(); return; }
 if (args.Contains("--wild-quick-wins")) { WildQuickWinsProof.Run(); return; }
@@ -603,6 +604,7 @@ proofs.AddRange(new (string Name, int Weight, Action Run)[]
     ("DuelsHeroes", 10, DuelsHeroesProof.Run),
     ("DuelsTreasures", 10, DuelsTreasuresProof.Run),
     ("DuelsSeason1", 10, DuelsSeason1Proof.Run),
+    ("DuelsCombos", 10, DuelsCombosProof.Run),
     ("DarkmoonFaire", 15, DarkmoonFaireProof.Run),
     ("Dragons", 10, DragonsProof.Run),
     ("WildQuickWins", 10, WildQuickWinsProof.Run),

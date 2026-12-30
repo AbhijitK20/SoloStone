@@ -11,7 +11,8 @@ public sealed class DuelsOpponent
 
     public EncounterSpec ToSpec(RunDefinition definition, RunState playerState, RunEngine engine,
         IReadOnlyDictionary<string, int> playerScriptData = null,
-        IReadOnlyDictionary<string, int> npcScriptData = null)
+        IReadOnlyDictionary<string, int> npcScriptData = null,
+        int? playerDuelsRating = null)
     {
         if (definition == null) throw new ArgumentNullException(nameof(definition));
         if (playerState == null) throw new ArgumentNullException(nameof(playerState));
@@ -29,6 +30,10 @@ public sealed class DuelsOpponent
             PlayerDeckName = playerState.Heroic ? "Heroic Duels" : "Duels",
             PlayerStartingHealth = engine.PlayerHealth(playerState),
             PlayerBossesDefeated = playerState.BossesDefeated,
+            PlayerLosses = playerState.Losses,
+            PlayerDuelsRating = playerDuelsRating,
+            IsDuels = true,
+            DuelsHeroic = playerState.Heroic,
             PlayerLoadout = playerState.Passives.Count == 0 ? null : playerState.Passives.Select(RunEncounterSpec.CurrentPrinting).ToList(),
             PlayerScriptDataNum1 = playerScriptData ?? BuildScriptDataNum1(playerState.Deck, playerState.BossesDefeated, playerState.CompletedMatches),
             NpcHero = Hero,
