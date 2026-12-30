@@ -120,17 +120,19 @@ internal static class RumbleRunAchievements
     internal const string ThreeClears = "rumble-run-three-clears";
     internal const int ShrineCount = 27;
 
-    internal static readonly (string Class, string Title, string RikkarSkin, string ChampionSlug, string ChampionName, string ChampionSkin)[] Teams = {
-        ("DRUID",   "Druid",   "TRLA_209h_Druid",   "wardruid-loti",          "Wardruid Loti",          "TRLA_205h"),
-        ("HUNTER",  "Hunter",  "TRLA_209h_Hunter",  "zuljin",                 "Zul'jin",                "TRLA_204h"),
-        ("MAGE",    "Mage",    "TRLA_209h_Mage",    "hex-lord-malacrass",     "Hex Lord Malacrass",     "TRLA_207h"),
-        ("PALADIN", "Paladin", "TRLA_209h_Paladin", "high-priest-thekal",     "High Priest Thekal",     "TRLA_203h"),
-        ("PRIEST",  "Priest",  "TRLA_209h_Priest",  "princess-talanji",       "Princess Talanji",       "TRLA_208h"),
-        ("ROGUE",   "Rogue",   "TRLA_209h_Rogue",   "captain-hooktusk",       "Captain Hooktusk",       "TRLA_202h"),
-        ("SHAMAN",  "Shaman",  "TRLA_209h_Shaman",  "zentimo",                "Zentimo",                "TRLA_201h"),
-        ("WARLOCK", "Warlock", "TRLA_209h_Warlock", "high-priestess-jeklik",  "High Priestess Jeklik",  "TRLA_206h"),
-        ("WARRIOR", "Warrior", "TRLA_209h_Warrior", "war-master-voone",       "War Master Voone",       "TRLA_200h"),
+    internal static readonly (string Class, string RikkarSkin, string ChampionSlug, string ChampionName, string ChampionSkin)[] Teams = {
+        ("DRUID",   "TRLA_209h_Druid",   "wardruid-loti",          "Wardruid Loti",          "TRLA_205h"),
+        ("HUNTER",  "TRLA_209h_Hunter",  "zuljin",                 "Zul'jin",                "TRLA_204h"),
+        ("MAGE",    "TRLA_209h_Mage",    "hex-lord-malacrass",     "Hex Lord Malacrass",     "TRLA_207h"),
+        ("PALADIN", "TRLA_209h_Paladin", "high-priest-thekal",     "High Priest Thekal",     "TRLA_203h"),
+        ("PRIEST",  "TRLA_209h_Priest",  "princess-talanji",       "Princess Talanji",       "TRLA_208h"),
+        ("ROGUE",   "TRLA_209h_Rogue",   "captain-hooktusk",       "Captain Hooktusk",       "TRLA_202h"),
+        ("SHAMAN",  "TRLA_209h_Shaman",  "zentimo",                "Zentimo",                "TRLA_201h"),
+        ("WARLOCK", "TRLA_209h_Warlock", "high-priestess-jeklik",  "High Priestess Jeklik",  "TRLA_206h"),
+        ("WARRIOR", "TRLA_209h_Warrior", "war-master-voone",       "War Master Voone",       "TRLA_200h"),
     };
+
+    private static string ClassTitle(string cls) => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(cls.ToLowerInvariant());
 
     internal static string ClassFeat(string cls) => "rumble-run-clear-" + cls.ToLowerInvariant();
     internal static string ChampionFeat(string slug) => "rumble-run-champion-" + slug;
@@ -164,7 +166,10 @@ internal static class RumbleRunAchievements
     internal static IEnumerable<(string Id, string Name, string Condition, int Points)> Feats()
     {
         foreach (var team in Teams)
-            yield return (ClassFeat(team.Class), "Rumble Run: " + team.Title, "Clear Rumble Run as " + team.Title + ".", 10);
+        {
+            string title = ClassTitle(team.Class);
+            yield return (ClassFeat(team.Class), "Rumble Run: " + title, "Clear Rumble Run as " + title + ".", 10);
+        }
         yield return (AllClasses, "Rumble Run: All Teams", "Clear Rumble Run with all nine classes.", 50);
         foreach (var team in Teams)
             yield return (ChampionFeat(team.ChampionSlug), "Rumble Run: " + team.ChampionName, "Defeat " + team.ChampionName + " in a cleared Rumble Run.", 10);
