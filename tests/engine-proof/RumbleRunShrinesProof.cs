@@ -860,5 +860,22 @@ internal static class RumbleRunShrinesProof
             Core2026Proof.Check(blocks.Any(b => b.EffectIndex == 1),
                 "TRLA_106 death-to-dormant respawn emits EffectIndex 1");
         }
+
+        // 5. TRLA_187 (Pirate's Mark) spell repeat via RepeatRules -> BOTH trigger and repeat blocks emit EffectIndex == 1.
+        {
+            var g = CreateGame(1871);
+            var p1 = g.Player1;
+            var p2 = g.Player2;
+            var shrine = Summon(p1, "TRLA_187");
+            var ogre = Summon(p2, "CS2_200");
+            int before = g.PowerHistory.Full.Count;
+            Play(g, p1, "CS2_024", ogre); // Frostbolt -> repeated once by TRLA_187
+            var blocks = g.PowerHistory.Full.Skip(before)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == shrine.Id)
+                .ToList();
+            Core2026Proof.Check(blocks.Count >= 2 && blocks.All(b => b.EffectIndex == 1),
+                "TRLA_187 trigger and RepeatRules repeat block both emit EffectIndex 1 (never 0)");
+        }
     }
 }
