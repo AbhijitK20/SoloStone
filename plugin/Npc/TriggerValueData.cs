@@ -99,6 +99,7 @@ DAL_182|OwnSpell|Priced|1|0,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0,0,0
 DAL_372|OwnMinion|Partial|0.222|0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0
 DAL_550|SelfDamage|Priced|1|1,3,4,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 DAL_592|SelfAttack|NoEffect|0|
+DAL_607|OwnDraw|Priced|1|1,2,3,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 DAL_732|OwnSpell|NoEffect|0|
 DAL_771|SelfAttack|Priced|1|0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0
 DAL_773|OwnMinion|Partial|0.222|0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
