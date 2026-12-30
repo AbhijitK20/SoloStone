@@ -1990,7 +1990,7 @@ internal static class NativeDuelsMode
         }
         foreach (var item in deckCardList)
         {
-            if (item != null && byDbf.TryGetValue(item.cardId, out var queue) && queue.Count > 0)
+            if (item != null && byDbf.TryGetValue(NativeClientApi.CardWithPremiumId(item), out var queue) && queue.Count > 0)
                 item.premium = queue.Dequeue();
         }
     }
@@ -2055,7 +2055,7 @@ internal static class NativeDuelsMode
             {
                 int dbf = FindCard(slot.CardId)?.AssetId ?? 0;
                 if (dbf > 0)
-                    converted.Add(new CardWithPremiumStatus(dbf, (TAG_PREMIUM)Math.Max(0, Math.Min(3, slot.Premium))));
+                    converted.Add(NativeClientApi.CardWithPremium(dbf, (TAG_PREMIUM)Math.Max(0, Math.Min(3, slot.Premium))));
             }
             setUp.Invoke(display, new object[] { converted, true, true, null, null, null, null });
         }
