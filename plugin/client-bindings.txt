@@ -35,6 +35,7 @@ C	Assembly-CSharp	DeckRule	.ctor	System.Void()
 C	Assembly-CSharp	DeckRuleViolation	.ctor	System.Void(DeckRule,System.String)
 C	Assembly-CSharp	DialogBase+HideCallback	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	DialogManager+DialogProcessCallback	.ctor	System.Void(System.Object,System.IntPtr)
+C	Assembly-CSharp	EmoteEntry	.ctor	System.Void(EmoteType,System.String,System.String,System.String,Card)
 C	Assembly-CSharp	GameSaveDataManager+OnSaveDataResponseDelegate	.ctor	System.Void(System.Object,System.IntPtr)
 C	Assembly-CSharp	GameSaveDataManager+SubkeySaveRequest	.ctor	System.Void(GameSaveKeyId,GameSaveKeySubkeyId,System.Int64[])
 C	Assembly-CSharp	GoldRewardData	.ctor	System.Void(System.Int64)
@@ -374,12 +375,14 @@ F	Assembly-CSharp	BuyProductEventArgs	PmtProductId	System.Int64
 F	Assembly-CSharp	BuyProductEventArgs	Quantity	System.Int32
 F	Assembly-CSharp	Card	m_beingDrawnByOpponent	*
 F	Assembly-CSharp	Card	m_customDeathSpellOverride	*
+F	Assembly-CSharp	Card	m_emotes	*
 F	Assembly-CSharp	Card	m_keywordDeathDelaySec	*
 F	Assembly-CSharp	Card	m_suppressKeywordDeaths	*
 F	Assembly-CSharp	CardBackInfoManager	m_currentCardBackIdx	*
 F	Assembly-CSharp	CardBackInfoManager	m_description	*
 F	Assembly-CSharp	CardBackInfoManager	m_isStoreTransactionActive	*
 F	Assembly-CSharp	CardDef	m_CollectionHeroDefPath	System.String
+F	Assembly-CSharp	CardDef	m_EmoteDefs	System.Collections.Generic.List`1<EmoteEntryDef>
 F	Assembly-CSharp	CardDef	m_PortraitTexturePath	System.String
 F	Assembly-CSharp	CardDef	m_SubSpellEffectDefs	System.Collections.Generic.List`1<CardEffectDef>
 F	Assembly-CSharp	CardEffect	m_owner	*
@@ -549,6 +552,10 @@ F	Assembly-CSharp	DropdownControl	m_button	UIBButton
 F	Assembly-CSharp	DungeonCrawlBossKillCounter	m_runNotCompleteBossWinsHeader	*
 F	Assembly-CSharp	EditableDeckTray	m_backArrow	UnityEngine.GameObject
 F	Assembly-CSharp	EditableDeckTray	m_doneButton	UIBButton
+F	Assembly-CSharp	EmoteEntryDef	m_emoteGameStringKey	System.String
+F	Assembly-CSharp	EmoteEntryDef	m_emoteSoundSpellPath	System.String
+F	Assembly-CSharp	EmoteEntryDef	m_emoteSpellPath	System.String
+F	Assembly-CSharp	EmoteEntryDef	m_emoteType	EmoteType
 F	Assembly-CSharp	EmoteHandler	m_DefaultEmotes	System.Collections.Generic.List`1<EmoteOption>
 F	Assembly-CSharp	EmoteHandler	m_SorryEmoteOverride	*
 F	Assembly-CSharp	EmoteHandler	m_availableEmotes	*
@@ -1318,6 +1325,8 @@ M	Assembly-CSharp	Card	GetPlaySpell	Spell(System.Int32,System.Boolean)
 M	Assembly-CSharp	Card	GetZone	Zone()
 M	Assembly-CSharp	Card	GetZonePosition	System.Int32()
 M	Assembly-CSharp	Card	HideTooltip	System.Void()
+M	Assembly-CSharp	Card	InitEmoteList	()
+M	Assembly-CSharp	Card	InitEmoteList	*
 M	Assembly-CSharp	Card	IsActorLoading	System.Boolean()
 M	Assembly-CSharp	Card	IsActorReady	System.Boolean()
 M	Assembly-CSharp	Card	IsInputEnabled	System.Boolean()
@@ -1887,6 +1896,7 @@ M	Assembly-CSharp	DungeonCrawlBossKillCounter	SetBossWins	(System.Int64)
 M	Assembly-CSharp	DungeonCrawlBossKillCounter	SetRunWins	(System.Int64)
 M	Assembly-CSharp	DungeonCrawlBossKillCounter	UpdateLayout	()
 M	Assembly-CSharp	EditableDeckTray	UpdateDoneButtonText	System.Void()
+M	Assembly-CSharp	EmoteEntry	GetEmoteType	EmoteType()
 M	Assembly-CSharp	EmoteHandler	AreEmotesActive	System.Boolean()
 M	Assembly-CSharp	EmoteHandler	DetermineAvailableEmotes	*
 M	Assembly-CSharp	EmoteHandler	Get	EmoteHandler()
@@ -4425,6 +4435,7 @@ T	Assembly-CSharp	DungeonCrawlBossKillCounter
 T	Assembly-CSharp	DungeonCrawlSubDef_VOLines		
 T	Assembly-CSharp	EditableDeckTray		
 T	Assembly-CSharp	EmoteEntry		
+T	Assembly-CSharp	EmoteEntryDef		
 T	Assembly-CSharp	EmoteHandler		
 T	Assembly-CSharp	EmoteOption		
 T	Assembly-CSharp	EmoteType		
