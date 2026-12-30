@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using SabberStoneCore.Actions;
 using SabberStoneCore.CardSets.Client.Adventures.SharedAdventure;
+using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.src.Loader;
@@ -30,21 +31,35 @@ namespace SabberStoneCore.CardSets.Client.Adventures.RumbleRun
             "TRLA_188", // Pesky Rascal (Rogue)
         };
 
+        private static readonly (string Shrine, string Dormant)[] ShrinePairs =
+        {
+            ("TRLA_104", "TRLA_104t"), ("TRLA_105", "TRLA_105t"), ("TRLA_106", "TRLA_106t"),
+            ("TRLA_107", "TRLA_107t"), ("TRLA_108", "TRLA_108t"), ("TRLA_109", "TRLA_109t"),
+            ("TRLA_110", "TRLA_110t"), ("TRLA_112", "TRLA_112t"), ("TRLA_113", "TRLA_113t"),
+            ("TRLA_114", "TRLA_114t"), ("TRLA_115", "TRLA_115t"), ("TRLA_116", "TRLA_116t"),
+            ("TRLA_128", "TRLA_128t"), ("TRLA_129", "TRLA_129t"), ("TRLA_137", "TRLA_137t"),
+            ("TRLA_138", "TRLA_138t"), ("TRLA_146", "TRLA_146t"), ("TRLA_147", "TRLA_147t"),
+            ("TRLA_154", "TRLA_154t"), ("TRLA_155", "TRLA_155t"), ("TRLA_162", "TRLA_162t"),
+            ("TRLA_163", "TRLA_163t"), ("TRLA_170", "TRLA_170t"), ("TRLA_171", "TRLA_171t"),
+            ("TRLA_178", "TRLA_178t"), ("TRLA_179", "TRLA_179t"), ("TRLA_186", "TRLA_186t"),
+            ("TRLA_187", "TRLA_187t"),
+        };
+
+        // All Shrines except Bottled Terror (TRLA_106) reserve trigger slot 0 for the dormant-transition
+        // spell (which hides the live actor and disables its collider). Gameplay triggers must use slot 1.
+        private static readonly HashSet<string> SlotOneTriggerShrines = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TRLA_104", "TRLA_105", "TRLA_107", "TRLA_108", "TRLA_109", "TRLA_110",
+            "TRLA_112", "TRLA_113", "TRLA_114", "TRLA_115", "TRLA_116", "TRLA_128",
+            "TRLA_129", "TRLA_137", "TRLA_138", "TRLA_146", "TRLA_147", "TRLA_154",
+            "TRLA_155", "TRLA_162", "TRLA_163", "TRLA_170", "TRLA_171", "TRLA_178",
+            "TRLA_179", "TRLA_186", "TRLA_187",
+        };
+
         internal static void Apply(Action<string, Action<Card>> register)
         {
-            ShrineRules.RegisterShrinePairs(new[]
-            {
-                ("TRLA_104", "TRLA_104t"), ("TRLA_105", "TRLA_105t"), ("TRLA_106", "TRLA_106t"),
-                ("TRLA_107", "TRLA_107t"), ("TRLA_108", "TRLA_108t"), ("TRLA_109", "TRLA_109t"),
-                ("TRLA_110", "TRLA_110t"), ("TRLA_112", "TRLA_112t"), ("TRLA_113", "TRLA_113t"),
-                ("TRLA_114", "TRLA_114t"), ("TRLA_115", "TRLA_115t"), ("TRLA_116", "TRLA_116t"),
-                ("TRLA_128", "TRLA_128t"), ("TRLA_129", "TRLA_129t"), ("TRLA_137", "TRLA_137t"),
-                ("TRLA_138", "TRLA_138t"), ("TRLA_146", "TRLA_146t"), ("TRLA_147", "TRLA_147t"),
-                ("TRLA_154", "TRLA_154t"), ("TRLA_155", "TRLA_155t"), ("TRLA_162", "TRLA_162t"),
-                ("TRLA_163", "TRLA_163t"), ("TRLA_170", "TRLA_170t"), ("TRLA_171", "TRLA_171t"),
-                ("TRLA_178", "TRLA_178t"), ("TRLA_179", "TRLA_179t"), ("TRLA_186", "TRLA_186t"),
-                ("TRLA_187", "TRLA_187t"),
-            });
+            ShrineRules.RegisterShrinePairs(ShrinePairs);
+            ShrineRules.RegisterDormantEffectIndex("TRLA_106", 1);
             ShrineRules.RegisterUpgradeAttachments(new[]
             {
                 ("TRLA_801e2", "TRLA_801e"),  // Sacred Ritual -> Your spells cost (1) less.
@@ -73,6 +88,8 @@ namespace SabberStoneCore.CardSets.Client.Adventures.RumbleRun
                 register(entry.Key, card =>
                 {
                     AdventureEffects.Configure(card, entry.Value);
+                    if (SlotOneTriggerShrines.Contains(card.Id))
+                        Power.RegisterTriggerEffectIndex(card.AssetId, 1);
                     if (card.Type == CardType.HERO_POWER)
                         AdventureHeroPowers.Configure(card);
                     if (PassiveUpgrades.Contains(card.Id))

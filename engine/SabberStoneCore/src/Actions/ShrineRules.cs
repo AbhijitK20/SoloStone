@@ -29,10 +29,12 @@ namespace SabberStoneCore.Actions
         private static readonly List<string> EnemyHealConversionIds = new List<string>();
         private static readonly List<string> DoubleArmorIds = new List<string>();
         private static readonly List<string> TripleBattlecryIds = new List<string>();
+        private static readonly Dictionary<string, int> DormantEffectIndexIds = new Dictionary<string, int>(StringComparer.Ordinal);
         private static HashSet<int> fastReviveIdentities;
         private static HashSet<int> enemyHealConversionIdentities;
         private static HashSet<int> doubleArmorIdentities;
         private static HashSet<int> tripleBattlecryIdentities;
+        private static Dictionary<int, int> dormantEffectIndices;
 
         private static void EnsureRegistered()
         {
@@ -75,6 +77,22 @@ namespace SabberStoneCore.Actions
         public static void RegisterEnemyHealConversionEnchant(string enchantId) { EnemyHealConversionIds.Add(enchantId); enemyHealConversionIdentities = null; }
         public static void RegisterDoubleArmorCard(string cardId) { DoubleArmorIds.Add(cardId); doubleArmorIdentities = null; }
         public static void RegisterTripleBattlecryCard(string cardId) { TripleBattlecryIds.Add(cardId); tripleBattlecryIdentities = null; }
+        public static void RegisterDormantEffectIndex(string shrineId, int effectIndex) { DormantEffectIndexIds[shrineId] = effectIndex; dormantEffectIndices = null; }
+
+        private static int DormantEffectIndex(Card card)
+        {
+            if (card == null) return 0;
+            EnsureRegistered();
+            if (dormantEffectIndices == null)
+            {
+                var map = new Dictionary<int, int>();
+                foreach (var pair in DormantEffectIndexIds)
+                    if (Cards.TryFromId(pair.Key, out var resolved))
+                        map[resolved.Identity] = pair.Value;
+                dormantEffectIndices = map;
+            }
+            return dormantEffectIndices.TryGetValue(card.Identity, out int index) ? index : 0;
+        }
 
         public static IReadOnlyDictionary<string, string> ShrineToDormant { get { EnsureRegistered(); return ShrineToDormantMap; } }
         public static IReadOnlyDictionary<string, string> DormantToShrine { get { EnsureRegistered(); return DormantToShrineMap; } }
@@ -157,7 +175,8 @@ namespace SabberStoneCore.Actions
                 int position = Math.Min(source.LastBoardPosition, controller.BoardZone.SlotCount);
 
                 if (game.History)
-                    game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.TRIGGER, source.Id, source.Card.Id, 0, 0));
+                    game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.TRIGGER, source.Id, "", -1, 0,
+                        effectIndex: DormantEffectIndex(source.Card)));
                 try
                 {
                     var historyFrom = game.History ? (game.PowerHistory.Full.Count, game.PowerHistory.Last.Count) : default;
@@ -205,7 +224,8 @@ namespace SabberStoneCore.Actions
                 if (shrineId == null || !Cards.TryFromId(shrineId, out var shrineCard)) continue;
 
                 if (game.History)
-                    game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.TRIGGER, token.Id, token.Card.Id, 0, 0));
+                    game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.TRIGGER, token.Id, "", -1, 0,
+                        effectIndex: 1));
                 try
                 {
                     var revived = (Minion)Entity.FromCard(in controller, shrineCard, new EntityData

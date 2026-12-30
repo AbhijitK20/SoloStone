@@ -2,6 +2,7 @@ using HsSim;
 using SabberStoneCore.Actions;
 using SabberStoneCore.Config;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks.PlayerTasks;
@@ -156,6 +157,8 @@ internal static class RumbleRunShrinesProof
             "RumbleRunShrinesProof coverage mismatch: missing="
             + string.Join(",", expected.Except(Covered))
             + " extra=" + string.Join(",", Covered.Except(expected)));
+
+        ShrineTriggerEffectIndexProof();
 
         Console.WriteLine("RumbleRunShrinesProof: PASS (27/27 Shrines)");
     }
@@ -769,5 +772,93 @@ internal static class RumbleRunShrinesProof
             Core2026Proof.Check(opp.Hero.Health == 18,
                 "TRLA_187 repeats Fireball exactly once on enemy Hero (12 total damage)");
         });
+    }
+
+    // Regression proof: gameplay triggers on Shrines whose slot 0 is the dormant-transition spell must emit
+    // EffectIndex == 1 (never 0, which hides the active Shrine actor and disables its collider). Going dormant
+    // uses slot 0 (slot 1 for TRLA_106 Bottled Terror) and dormant Shrine wake-up uses slot 1.
+    private static void ShrineTriggerEffectIndexProof()
+    {
+        // 1. TRLA_163 (Halazzi's Guise) gameplay trigger -> EffectIndex == 1; respawn -> 0; wake-up -> 1.
+        {
+            var g = CreateGame(1631);
+            var p1 = g.Player1;
+            var shrine = Summon(p1, "TRLA_163");
+            int historyBefore = g.PowerHistory.Full.Count;
+            Summon(p1, "CS2_171"); // Stonetusk Boar (Beast)
+            var gameplayBlocks = g.PowerHistory.Full.Skip(historyBefore)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == shrine.Id)
+                .ToList();
+            Core2026Proof.Check(gameplayBlocks.Count > 0 && gameplayBlocks.All(b => b.EffectIndex == 1),
+                "TRLA_163 gameplay trigger emits EffectIndex 1 (never 0)");
+
+            int deathBefore = g.PowerHistory.Full.Count;
+            Kill(g, shrine);
+            var dormantBlocks = g.PowerHistory.Full.Skip(deathBefore)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == shrine.Id)
+                .ToList();
+            Core2026Proof.Check(dormantBlocks.Any(b => b.EffectIndex == 0),
+                "TRLA_163 death-to-dormant respawn emits EffectIndex 0");
+
+            var dormant = p1.BoardZone.Slots.OfType<Minion>().FirstOrDefault(m => m.Card.Id == "TRLA_163t");
+            Core2026Proof.Check(dormant != null, "TRLA_163 spawned dormant token TRLA_163t");
+            int wakeBefore = g.PowerHistory.Full.Count;
+            for (int i = 0; i < 6; i++) End(g); // 3 P1 turns -> revive
+            var wakeBlocks = g.PowerHistory.Full.Skip(wakeBefore)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == dormant.Id)
+                .ToList();
+            Core2026Proof.Check(wakeBlocks.Any(b => b.EffectIndex == 1),
+                "TRLA_163t wake-up emits EffectIndex 1");
+        }
+
+        // 2. TRLA_138 (Shirvallah's Grace, 1-slot Shrine) gameplay trigger -> EffectIndex == 1 (never 0).
+        {
+            var g = CreateGame(1381);
+            var p1 = g.Player1;
+            var shrine = Summon(p1, "TRLA_138");
+            var yeti = Summon(p1, "CS2_182");
+            int before = g.PowerHistory.Full.Count;
+            Play(g, p1, "CS2_087", yeti); // Blessing of Might
+            var blocks = g.PowerHistory.Full.Skip(before)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == shrine.Id)
+                .ToList();
+            Core2026Proof.Check(blocks.Count > 0 && blocks.All(b => b.EffectIndex == 1),
+                "TRLA_138 gameplay trigger emits EffectIndex 1 (never 0)");
+        }
+
+        // 3. TRLA_186 (Treasure from Below, start-of-turn Shrine) gameplay trigger -> EffectIndex == 1.
+        {
+            var g = CreateGame(1861);
+            var p1 = g.Player1;
+            var shrine = Summon(p1, "TRLA_186");
+            End(g);
+            int before = g.PowerHistory.Full.Count;
+            End(g);
+            var blocks = g.PowerHistory.Full.Skip(before)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == shrine.Id)
+                .ToList();
+            Core2026Proof.Check(blocks.Count > 0 && blocks.All(b => b.EffectIndex == 1),
+                "TRLA_186 gameplay trigger emits EffectIndex 1 (never 0)");
+        }
+
+        // 4. TRLA_106 (Bottled Terror, reversed slots) death-to-dormant respawn -> EffectIndex == 1.
+        {
+            var g = CreateGame(1061);
+            var p1 = g.Player1;
+            var shrine = Summon(p1, "TRLA_106");
+            int before = g.PowerHistory.Full.Count;
+            Kill(g, shrine);
+            var blocks = g.PowerHistory.Full.Skip(before)
+                .OfType<PowerHistoryBlockStart>()
+                .Where(b => b.BlockType == BlockType.TRIGGER && b.Source == shrine.Id && b.TriggerKeyword != (int)GameTag.DEATHRATTLE)
+                .ToList();
+            Core2026Proof.Check(blocks.Any(b => b.EffectIndex == 1),
+                "TRLA_106 death-to-dormant respawn emits EffectIndex 1");
+        }
     }
 }
