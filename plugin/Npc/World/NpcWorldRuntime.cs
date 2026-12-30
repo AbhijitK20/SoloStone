@@ -24,6 +24,7 @@ public static class NpcWorldRuntime
     private static readonly Dictionary<string, DeckPlan> plans = new Dictionary<string, DeckPlan>(StringComparer.Ordinal);
     private static string activeSwappedPlanId;
     private static DeckPlan activeSwappedPlan;
+    private static IReadOnlyList<PlayerMatchSignal> activeRecentFinishedSignals;
     public static LadderMatchmaker ClassicRanked { get; private set; }
     public static CasualMatchmaker ClassicCasual { get; private set; }
     public static LadderMatchmaker WildRanked { get; private set; }
@@ -50,7 +51,7 @@ public static class NpcWorldRuntime
         ClearClassic();
         World = world; Matchmaker = matchmaker; Active = null; Casual = null; Arena = null; ClassicArena = null;
         Legend = (matchmaker as LadderMatchmaker)?.Legend ?? new NpcLegendField(world);
-        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; }
+        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; activeRecentFinishedSignals = null; }
         deckResolver = world.Catalogs.Decks.LocalDeckResolver(NameForDeck, true, IsReferencedDeck);
         NpcWorldHooks.ProfileForDeck = ProfileForDeck;
         NpcWorldHooks.PlanForId = PlanForId;
@@ -249,7 +250,7 @@ public static class NpcWorldRuntime
         }
         PendingNpcForDeck = null; DecorationLog = null; DifficultyLog = null; difficultyLogged = null;
         World = null; Matchmaker = null; Legend = null; Active = null; Casual = null; Arena = null; ClassicArena = null; deckResolver = null;
-        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; }
+        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; activeRecentFinishedSignals = null; }
     }
 
     // The live client's seams on top of Install's hooks: S5 (LocalDecks.ExternalDecks) and S10 (playtest world ids).
@@ -412,7 +413,53 @@ public static class NpcWorldRuntime
 
     private static void ClearSwappedPlan()
     {
-        lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
+        lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; activeRecentFinishedSignals = null; }
+    }
+
+    // Provides ONLY settled, finished match signals from the player's recent history for fair Hard pocket-meta tech swaps.
+    internal static void SetRecentFinishedSignals(IReadOnlyList<PlayerMatchSignal> signals)
+    {
+        lock (planGate) { activeRecentFinishedSignals = signals; }
+    }
+
+    // Unified match-start adaptive tech hook:
+    //   - Unfair Extreme: instant counter tech against playerDeck (<= 2 flex swaps).
+    //   - Fair Hard: pocket-meta adaptation reading ONLY recent settled matches (<= 1 flex swap after >= 2 hits in last 6).
+    //   - Easy / Medium / Classic / Arena / playtest: untouched.
+    internal static LocalDeck ApplyMatchTech(LocalDeck opponentDeck, LocalDeck playerDeck)
+    {
+        var active = Active;
+        if (active == null || opponentDeck == null || active.Deck == null) return opponentDeck;
+        if (!string.Equals(active.Deck.Id, opponentDeck.Id, StringComparison.Ordinal)) return opponentDeck;
+        if (opponentDeck.IsClassic || opponentDeck.Drafted) return opponentDeck;
+
+        string diff = active.Difficulty ?? NpcDifficultyIds.Hard;
+        if (string.Equals(diff, NpcDifficultyIds.Extreme, StringComparison.Ordinal))
+            return ApplyExtremeCounterTech(opponentDeck, playerDeck);
+
+        if (!string.Equals(diff, NpcDifficultyIds.Hard, StringComparison.Ordinal)) return opponentDeck;
+        if (active.Reason == ArenaReason || active.Reason == "playtest") return opponentDeck;
+
+        IReadOnlyList<PlayerMatchSignal> signals;
+        lock (planGate) { signals = activeRecentFinishedSignals; }
+        if (signals == null || signals.Count == 0) return opponentDeck;
+
+        var result = AdaptiveTechSwaps.ApplyPocketMeta(active.Deck, signals, active.MatchSeed, opponentDeck.IsWild);
+        if (result.Swaps.Count == 0)
+        {
+            lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
+            return opponentDeck;
+        }
+        string swappedPlanId = result.Deck.EffectivePlanId;
+        var swappedPlan = BuildPlan(result.Deck, AutoDeckPlan.IsAutoPlanId(swappedPlanId));
+        lock (planGate)
+        {
+            activeSwappedPlanId = swappedPlanId;
+            activeSwappedPlan = swappedPlan;
+        }
+        Say(DifficultyLog, "NPC_POCKET_META_TECH deck=" + active.Deck.Id + " needs=" + result.DetectedNeeds
+            + " swaps=" + string.Join(",", result.Swaps.Select(s => s.RemovedCardId + "->" + s.AddedCardId + "(" + s.Reason + ")")));
+        return NpcDeckLibrary.ToLocalDeck(result.Deck, opponentDeck.Opponent);
     }
 
     // Opt-in Unfair Extreme only: adapts up to 2 flex cards in the match's opponent deck against the player's actual deck list,
@@ -428,7 +475,7 @@ public static class NpcWorldRuntime
         var result = AdaptiveTechSwaps.ApplyInstantCounterTech(active.Deck, playerDeck.CardIds, active.MatchSeed, opponentDeck.IsWild);
         if (result.Swaps.Count == 0)
         {
-            ClearSwappedPlan();
+            lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
             return opponentDeck;
         }
         string swappedPlanId = result.Deck.EffectivePlanId;

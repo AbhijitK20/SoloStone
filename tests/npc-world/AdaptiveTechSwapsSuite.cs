@@ -76,6 +76,7 @@ internal static class AdaptiveTechSwapsSuite
         TestNoMinionAndBigRecruitPools(wildLibrary, weaponOpp, secretOpp, comboOpp, graveyardOpp);
         TestWeaponTechFallback(wildLibrary);
         TestRuntimeSwappedPlanOverride(wildLibrary, baseDeck, weaponOpp);
+        TestRuntimeHardPocketMetaZeroLeakage(wildLibrary, baseDeck, weaponOpp, secretOpp);
 
         // 4. Full legality & AutoDeckPlan.Derive matrix across ALL admitted Wild decks
         int checkedSwaps = TestAllAdmittedWildDecks(wildLibrary, admittedWild, weaponOpp, secretOpp, comboOpp, graveyardOpp);
@@ -664,6 +665,88 @@ internal static class AdaptiveTechSwapsSuite
             var restoredPlan = NpcWorldRuntime.PlanForId(baseDeck.EffectivePlanId);
             Program.Require(ReferenceEquals(restoredPlan, cachedPlan),
                 "End() restored cached unswapped plan without mutating it");
+        }
+        finally
+        {
+            NpcWorldRuntime.Uninstall();
+        }
+    }
+
+    private static void TestRuntimeHardPocketMetaZeroLeakage(
+        NpcDeckLibrary wildLibrary,
+        NpcDeckEntry baseDeck,
+        NpcDeckEntry weaponOpp,
+        NpcDeckEntry secretOpp)
+    {
+        var skills = SkillCatalog.Parse(Program.Data("skills-v1.json"));
+        var personalities = PersonalityCatalog.Parse(Program.Data("personalities-v1.json"));
+        var npc = new NpcIdentity("npc.t.hardpm", 1, "Hard Pocket Tester", "", false, 1500,
+            personalities.Archetypes[0].Id, DeckTaste.Netdecker, new[] { baseDeck.Class }, new[] { baseDeck.Id },
+            null, null, 0, skills.Tiers[skills.Tiers.Count - 1].Id);
+        var catalogs = new NpcWorldCatalogs(wildLibrary, skills, personalities, new NpcIdentity[0], null, null);
+        var world = new NpcWorld(1, 999, catalogs, new[] { npc });
+        var skill = skills.Find(npc.SkillId);
+        var pers = personalities.Find(npc.PersonalityId);
+        var profile = NpcEncounterProfiles.Build(npc, baseDeck, pers, skill);
+        var hardEnc = new NpcEncounter(npc, baseDeck, skill, pers, profile, 1500, 42424, "ranked", NpcDifficultyIds.Hard);
+        var easyEnc = new NpcEncounter(npc, baseDeck, skill, pers, profile, 1500, 42424, "ranked", NpcDifficultyIds.Easy);
+        var playtestEnc = new NpcEncounter(npc, baseDeck, skill, pers, profile, 1500, 42424, "playtest", NpcDifficultyIds.Hard);
+        var oppDeck = NpcDeckLibrary.ToLocalDeck(baseDeck, npc.DisplayName);
+        var pWeapon = NpcDeckLibrary.ToLocalDeck(weaponOpp, "PlayerW");
+        var pSecret = NpcDeckLibrary.ToLocalDeck(secretOpp, "PlayerS");
+
+        // Verify DetectObservedNeeds picks up real card signals without inspecting opponent deck directly.
+        Program.Require((AdaptiveTechSwaps.DetectObservedNeeds(new[] { "CS2_106" }) & TechNeed.Weapon) != 0,
+            "DetectObservedNeeds flags Weapon from a 3+ attack weapon");
+        Program.Require((AdaptiveTechSwaps.DetectObservedNeeds(new[] { "EX1_295", "EX1_289" }) & TechNeed.Secret) != 0,
+            "DetectObservedNeeds flags Secret from 2 observed secrets");
+
+        var oneHit = BuildWindowSignals(TechNeed.Weapon, 1);
+        var twoHits = BuildWindowSignals(TechNeed.Weapon, 2);
+        var expected = AdaptiveTechSwaps.ApplyPocketMeta(baseDeck, twoHits, hardEnc.MatchSeed, oppDeck.IsWild);
+        Program.Require(expected.Swaps.Count == 1, "Expected exactly 1 pocket-meta swap for 2 Weapon hits");
+
+        NpcWorldRuntime.Install(world, new LadderMatchmaker(world));
+        try
+        {
+            var cachedPlan = NpcWorldRuntime.PlanForId(baseDeck.EffectivePlanId);
+
+            // < 2 hits => 0 swaps
+            NpcWorldRuntime.Begin(hardEnc);
+            NpcWorldRuntime.SetRecentFinishedSignals(oneHit);
+            var noSwap = NpcWorldRuntime.ApplyMatchTech(oppDeck, pWeapon);
+            Program.Require(ReferenceEquals(noSwap, oppDeck), "Hard ApplyMatchTech does 0 swaps on < 2 hits");
+            NpcWorldRuntime.End();
+
+            // >= 2 hits => <= 1 swap + PlanForId override + ZERO dependence on current playerDeck!
+            NpcWorldRuntime.Begin(hardEnc);
+            NpcWorldRuntime.SetRecentFinishedSignals(twoHits);
+            var swappedA = NpcWorldRuntime.ApplyMatchTech(oppDeck, pWeapon);
+            var swappedB = NpcWorldRuntime.ApplyMatchTech(oppDeck, pSecret);
+            Program.Require(!ReferenceEquals(swappedA, oppDeck), "Hard ApplyMatchTech swaps on >= 2 hits");
+            Program.Require(swappedA.CardIds.SequenceEqual(swappedB.CardIds),
+                "Hard ApplyMatchTech leaked current playerDeck into deck swap decision");
+            Program.Require(swappedA.CardIds.SequenceEqual(expected.Deck.ExpandedCardIds()),
+                "Hard ApplyMatchTech matches ApplyPocketMeta output");
+            var activePlan = NpcWorldRuntime.PlanForId(baseDeck.EffectivePlanId);
+            Program.Require(activePlan != null && !ReferenceEquals(activePlan, cachedPlan),
+                "Hard ApplyMatchTech installs swapped plan for active match");
+            NpcWorldRuntime.End();
+            Program.Require(ReferenceEquals(NpcWorldRuntime.PlanForId(baseDeck.EffectivePlanId), cachedPlan),
+                "End() restores unswapped plan after Hard pocket-meta match");
+
+            // Easy / playtest never swap even with 2 hits armed.
+            NpcWorldRuntime.Begin(easyEnc);
+            NpcWorldRuntime.SetRecentFinishedSignals(twoHits);
+            Program.Require(ReferenceEquals(NpcWorldRuntime.ApplyMatchTech(oppDeck, pWeapon), oppDeck),
+                "Easy ApplyMatchTech never swaps");
+            NpcWorldRuntime.End();
+
+            NpcWorldRuntime.Begin(playtestEnc);
+            NpcWorldRuntime.SetRecentFinishedSignals(twoHits);
+            Program.Require(ReferenceEquals(NpcWorldRuntime.ApplyMatchTech(oppDeck, pWeapon), oppDeck),
+                "Playtest ApplyMatchTech never swaps");
+            NpcWorldRuntime.End();
         }
         finally
         {

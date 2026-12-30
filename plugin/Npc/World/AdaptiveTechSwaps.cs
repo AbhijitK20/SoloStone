@@ -436,6 +436,59 @@ public static class AdaptiveTechSwaps
         return needs;
     }
 
+    // Single-game observed-play classifier (used by live Hard pocket-meta reading ONLY finished match played cards).
+    public static TechNeed DetectObservedNeeds(IEnumerable<string> playedCardIds)
+    {
+        if (playedCardIds == null) return TechNeed.None;
+        int weapons = 0, strongWeapons = 0, secrets = 0, spells = 0;
+        int deathrattles = 0, graveyardSynergy = 0;
+        int cheapMinions = 0, bigMinions = 0;
+        bool hasComboEnabler = false;
+
+        foreach (string id in playedCardIds)
+        {
+            if (string.IsNullOrEmpty(id)) continue;
+            if (KnownComboEnablers.Contains(id)) hasComboEnabler = true;
+            EngineCard card;
+            if (!DeckRestrictions.TryGetCard(id, out card)) continue;
+
+            string text = card.Text ?? string.Empty;
+            if (card.IsQuest) hasComboEnabler = true;
+            if (card.Type == CardType.WEAPON)
+            {
+                weapons++;
+                if (card.ATK >= 3) strongWeapons++;
+            }
+            else if (text.IndexOf("Equip ", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                weapons++;
+            }
+            if (card.IsSecret || DeckRestrictions.HasPositiveTag(card, GameTag.SECRET)) secrets++;
+            if (card.Type == CardType.SPELL) spells++;
+            if (card.Type == CardType.MINION)
+            {
+                if (card.Deathrattle || DeckRestrictions.HasPositiveTag(card, GameTag.DEATHRATTLE)) deathrattles++;
+                if (card.Cost <= 2) cheapMinions++;
+                if (card.Cost >= 7 || card.ATK >= 7) bigMinions++;
+            }
+            if (text.IndexOf("resurrect", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("died this game", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("return a friendly", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                graveyardSynergy++;
+            }
+        }
+
+        TechNeed needs = TechNeed.None;
+        if (weapons >= 2 || strongWeapons >= 1) needs |= TechNeed.Weapon;
+        if (secrets >= 2) needs |= TechNeed.Secret;
+        if (hasComboEnabler || spells >= 8) needs |= TechNeed.Combo;
+        if (deathrattles >= 3 || graveyardSynergy >= 1) needs |= TechNeed.Graveyard;
+        if (cheapMinions >= 5) needs |= TechNeed.AggroBoard;
+        if (bigMinions >= 3) needs |= TechNeed.BigThreat;
+        return needs;
+    }
+
     // Fair pocket-meta adaptation: looks ONLY at the last 6 finished matches, requires a need in >= 2 of them,
     // and swaps at most 1 flex card deterministically.
     public static TechSwapResult ApplyPocketMeta(NpcDeckEntry deck, IReadOnlyList<PlayerMatchSignal> recentFinishedMatches,

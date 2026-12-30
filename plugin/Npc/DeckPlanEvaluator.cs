@@ -65,6 +65,7 @@ public sealed partial class DeckPlanEvaluator : IStateEvaluator
         inferredClass = startingClass; inferredPlays = GoldenData.Copy(plays); inferredTable = null;
         playedCopies = inferredPlays.GroupBy(x => x, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         playedCount = inferredPlays.Count;
+        CacheOpponentPostureEvidence(inferredPlays);
     }
     internal double ReplyValue(FairFacts reply, FairFacts leaf, IReadOnlyList<FairCard> hand, bool terminal = true)
         => ReplyValue(reply, leaf, hand, leaf.Own.Secrets.Where(c => reply.Opponent.SecretEntityIds.Contains(c.EntityId)), terminal);

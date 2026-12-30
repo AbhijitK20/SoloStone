@@ -1202,4 +1202,231 @@ public static class WildArchetypePlaybookTests
         Check(Plays(result, loatheb),
             "TurnPlanner plays Loatheb aggressively when own board attack >= 6: " + Describe(result));
     }
+
+    // =========================================================================
+    // 7. New Wild Archetype Domains + Replay Regression Fixes (#881 v2)
+    // =========================================================================
+
+    public static void TestPlaybookInferCoversFiveNewDomains()
+    {
+        var raza = DeckPlaybook.Infer(new[] { "CFM_020", "ICC_830", "LOE_011" });
+        Check(raza.Has(PlaybookKind.RazaAnduin) && raza.Has(PlaybookKind.RenoValuePile),
+            "RazaAnduin + RenoValuePile inferred");
+
+        var miracle = DeckPlaybook.Infer(new[] { "EX1_095", "EX1_145", "CS2_008" });
+        Check(miracle.Has(PlaybookKind.MiracleSpellDiscount),
+            "MiracleSpellDiscount inferred from Gadgetzan Auctioneer");
+
+        var lynessa = DeckPlaybook.Infer(new[] { "VAC_507", "BT_020", "BT_026", "BT_025" });
+        Check(lynessa.Has(PlaybookKind.MiracleSpellDiscount) && lynessa.Has(PlaybookKind.TribalSynergyBoard),
+            "MiracleSpellDiscount + TribalSynergyBoard inferred from Lynessa/Librams");
+
+        var questline = DeckPlaybook.Infer(new[] { "SW_322", "CS2_029" });
+        Check(questline.Has(PlaybookKind.QuestlineTempoBurn),
+            "QuestlineTempoBurn inferred from Defend the Dwarven District");
+
+        var evenShaman = DeckPlaybook.Infer(new[] { "GIL_692", "REV_921", "OG_028" });
+        Check(evenShaman.Has(PlaybookKind.TribalSynergyBoard),
+            "TribalSynergyBoard inferred from Even Shaman totems");
+
+        var mech = DeckPlaybook.Infer(new[] { "GVG_006", "GVG_085", "GVG_044", "GVG_096", "GVG_102", "GVG_076", "TSC_642" });
+        Check(mech.Has(PlaybookKind.TribalSynergyBoard),
+            "TribalSynergyBoard inferred from Mech synergy");
+    }
+
+    public static void TestQuestPlayedTurnOneOverOneDropMinion()
+    {
+        // UNG_028 (Open the Waygate) must be played T1 ahead of a 1-drop minion (LOOT_231).
+        var deck = new[] { "UNG_028", "SCH_352", "EX1_608", "EX1_295", "REV_504" };
+        var plan = BuildPlan("test-t1-quest", deck, isCombo: true);
+
+        var game = MakeGame(CardClass.MAGE, CardClass.WARRIOR, mana: 1, turn: 1, ownLife: 30, enemyLife: 30);
+        var quest = Hand(game, "UNG_028");
+        Hand(game, "CS2_231"); // 1-cost Wisp filler (or 1-drop alternative)
+        var result = Plan(game, plan);
+        Check(Plays(result, quest),
+            "TurnPlanner plays Open the Waygate on Turn 1 over a filler minion: " + Describe(result));
+    }
+
+    public static void TestSolidAlibiPlayedAtLowHp()
+    {
+        var deck = new[] { "UNG_028", "REV_504", "EX1_295", "SCH_352" };
+        var plan = BuildPlan("test-solid-alibi", deck, isCombo: true);
+
+        // Low HP against a lethal board (two 6/7 Boulderfist Ogres = 12 atk vs 8 HP); REV_504 costs 3 mana.
+        var game = MakeGame(CardClass.MAGE, CardClass.WARRIOR, mana: 3, turn: 7, ownLife: 8, enemyLife: 24);
+        Board(game, false, "CS2_200");
+        Board(game, false, "CS2_200");
+        var alibi = Hand(game, "REV_504");
+        var result = Plan(game, plan);
+        Check(Plays(result, alibi),
+            "TurnPlanner casts Solid Alibi (REV_504) at low HP against lethal board: " + Describe(result));
+    }
+
+    public static void TestTimeWarpExtraTurnLooksAheadToLethal()
+    {
+        var deck = new[] { "UNG_028", "UNG_028t", "CS2_029", "EX1_295" };
+        var plan = BuildPlan("test-time-warp-extra", deck, isCombo: true);
+
+        // Own board has 5 atk Yeti (already attacked this turn or ready) and enemy is at 10 HP with empty board.
+        // Casting Time Warp (5 mana) grants an extra turn where Yeti + Fireball = 11 dmg lethal!
+        var game = MakeGame(CardClass.MAGE, CardClass.WARRIOR, mana: 10, turn: 8, ownLife: 20, enemyLife: 10);
+        Board(game, true, "CS2_182", ready: false); // 4/5 Yeti (not ready now, wakes up on extra turn)
+        var tw = Hand(game, "UNG_028t");
+        Hand(game, "CS2_029"); // Fireball (6 dmg)
+        var result = Plan(game, plan);
+        Check(Plays(result, tw),
+            "TurnPlanner casts Time Warp when extra turn reaches lethal: " + Describe(result));
+
+        // Directly verify ReplyJob extraTurnBeam distinguishes lethal vs non-lethal after Time Warp.
+        ExecutePlay(game, tw);
+        var eval = new DeckPlanEvaluator(plan);
+        var lethalJob = new ReplyJob(View(game), Profile(true), 71, eval, null, 80, samples: 2);
+        while (!lethalJob.IsDone) lethalJob.StepNode();
+        Check(lethalJob.Nodes > 1 && lethalJob.Value >= 850.0,
+            $"ReplyJob extraTurnBeam must credit lethal >= 850 (nodes={lethalJob.Nodes}, value={lethalJob.Value:F1})");
+
+        var nonLethalGame = MakeGame(CardClass.MAGE, CardClass.WARRIOR, mana: 10, turn: 8, ownLife: 20, enemyLife: 30);
+        Board(nonLethalGame, true, "CS2_182", ready: false);
+        var tw2 = Hand(nonLethalGame, "UNG_028t");
+        Hand(nonLethalGame, "CS2_029");
+        ExecutePlay(nonLethalGame, tw2);
+        var nonLethalJob = new ReplyJob(View(nonLethalGame), Profile(true), 71, eval, null, 80, samples: 2);
+        while (!nonLethalJob.IsDone) nonLethalJob.StepNode();
+        Check(nonLethalJob.Value < 850.0,
+            $"ReplyJob extraTurnBeam must keep non-lethal < 850 (value={nonLethalJob.Value:F1})");
+    }
+
+    public static void TestFinalShowdownStageThreeAndRewardIds()
+    {
+        var deck = new[] { "SW_039", "VAC_501", "VAC_419" };
+        var plan = BuildPlan("test-sw039-ids", deck, isCombo: true);
+
+        // Stage 3 active (SW_039t3) awards +10 progression bonus.
+        var gStage = MakeGame(CardClass.DEMONHUNTER, CardClass.WARRIOR, mana: 6, turn: 6, ownLife: 26, enemyLife: 26);
+        Entity.FromCard(gStage.Player1, Cards.FromId("SW_039t3"), zone: gStage.Player1.SecretZone);
+        double stageScore = PlaybookOnlyScore(gStage, plan);
+        Check(stageScore >= 9.5, "Final Showdown stage 3 (SW_039t3) awards +10 bonus: " + stageScore);
+
+        // Completed reward minion in hand (SW_039t3_t, Demonslayer Kurtrus) gets urgency penalty while unplayed.
+        var gReward = MakeGame(CardClass.DEMONHUNTER, CardClass.WARRIOR, mana: 6, turn: 6, ownLife: 26, enemyLife: 26);
+        Hand(gReward, "SW_039t3_t");
+        double rewardScore = PlaybookOnlyScore(gReward, plan);
+        Check(rewardScore <= -9.5, "Final Showdown reward (SW_039t3_t) urges immediate play: " + rewardScore);
+    }
+
+    public static void TestKingsbaneRefusesTutorlessBreakAtOneDurability()
+    {
+        var deck = new[] { "LOOT_542", "CS2_074", "ICC_233" }; // No Cavern Shinyfinder / Raiding Party tutor
+        var plan = BuildPlan("test-kb-nobreak", deck, isAggro: false);
+
+        var game = MakeGame(CardClass.ROGUE, CardClass.WARRIOR, mana: 2, turn: 6, ownLife: 24, enemyLife: 20);
+        Equip(game, "LOOT_542", attack: 10, durability: 1);
+        var before = PlaybookOnlyScore(game, plan);
+
+        // Compare against same game with weapon already broken (no weapon).
+        var brokenGame = MakeGame(CardClass.ROGUE, CardClass.WARRIOR, mana: 2, turn: 6, ownLife: 24, enemyLife: 20);
+        var after = PlaybookOnlyScore(brokenGame, plan);
+        Check(before > after + 10.0,
+            $"10-atk Kingsbane at 1 durability outscores broken weapon state (kept={before:F1}, broken={after:F1})");
+    }
+
+    public static void TestBonewebEggHeldWhenDiscardEnablerAvailable()
+    {
+        var deck = new[] { "KAR_089", "BT_300", "BT_301", "SCH_147", "EX1_308" };
+        var plan = BuildPlan("test-boneweb-hold", deck, isAggro: false);
+
+        var game = MakeGame(CardClass.WARLOCK, CardClass.WARRIOR, mana: 2, turn: 2, ownLife: 30, enemyLife: 30);
+        var egg = Hand(game, "SCH_147"); // Boneweb Egg 0/2
+        Hand(game, "EX1_308"); // Soulfire enabler
+        var result = Plan(game, plan);
+        Check(!Plays(result, egg),
+            "TurnPlanner holds Boneweb Egg (SCH_147) instead of hard-casting it onto the board: " + Describe(result));
+    }
+
+    public static void TestBigPriestPenalizesCheapPolluterOnBoard()
+    {
+        var deck = new[] { "LOOT_507", "ICC_213", "ICC_235", "REV_923", "BOT_099" };
+        var plan = BuildPlan("test-big-priest-pollute", deck, isControl: true);
+
+        var cleanGame = MakeGame(CardClass.PRIEST, CardClass.WARRIOR, mana: 6, turn: 6, ownLife: 26, enemyLife: 28,
+            keepInOwnDeck: new[] { "LOOT_507", "ICC_213" });
+        double cleanScore = PlaybookOnlyScore(cleanGame, plan);
+
+        var pollutedGame = MakeGame(CardClass.PRIEST, CardClass.WARRIOR, mana: 6, turn: 6, ownLife: 26, enemyLife: 28,
+            keepInOwnDeck: new[] { "LOOT_507", "ICC_213" });
+        Board(pollutedGame, true, "CS2_231", ready: false); // Stolen 1-cost Wisp pollutes pool
+        double pollutedScore = PlaybookOnlyScore(pollutedGame, plan);
+
+        Check(cleanScore - pollutedScore >= 10.0,
+            $"Big Priest penalizes cheap polluter on board (clean={cleanScore:F1}, polluted={pollutedScore:F1})");
+    }
+
+    public static void TestBeatdownRoleSwitchesToDefenderAgainstAggroAndAggressorVsControl()
+    {
+        var slowKinds = PlaybookKind.ShudderwockCombo | PlaybookKind.DisruptionControl;
+        Check(DeckPlanEvaluator.ResolveBeatdownRole(slowKinds, OpponentPosture.Aggro, 28, 30, 3) == BeatdownRole.Defender,
+            "Slow combo switches to Defender against Aggro posture");
+        Check(DeckPlanEvaluator.ResolveBeatdownRole(slowKinds, OpponentPosture.Control, 28, 30, 2) == BeatdownRole.Balanced,
+            "Slow combo stays Balanced against Control at healthy HP");
+        Check(DeckPlanEvaluator.ResolveBeatdownRole(slowKinds, OpponentPosture.Combo, 28, 30, 2) == BeatdownRole.Aggressor,
+            "Slow combo switches to Aggressor against faster Combo clock");
+
+        var fastKinds = PlaybookKind.FaceClockAggro;
+        Check(DeckPlanEvaluator.ResolveBeatdownRole(fastKinds, OpponentPosture.Control, 26, 28, 2) == BeatdownRole.Aggressor,
+            "Aggro deck is Aggressor against Control");
+
+        // Verify opponent Shadowform Hero Power (EX1_625t) classifies Priest as Aggro!
+        var deck = new[] { "GIL_820", "LOOT_358", "CFM_668", "CFM_790" };
+        var plan = BuildPlan("test-shadow-priest-posture", deck, isControl: true);
+        var game = MakeGame(CardClass.SHAMAN, CardClass.PRIEST, mana: 3, turn: 3, ownLife: 24, enemyLife: 30);
+        var shadowHp = (HeroPower)Entity.FromCard(game.Player2, Cards.FromId("EX1_625t"));
+        game.Player2.Hero.HeroPower = shadowHp;
+        var eval = new DeckPlanEvaluator(plan);
+        Check(eval.ClassifyOpponentPosture(View(game).Facts.Opponent) == OpponentPosture.Aggro,
+            "Shadowform Priest (EX1_625t) classifies as Aggro posture, not Control");
+    }
+
+    public static void TestRazaAnduinAndMiracleAndRenoAndTribalScorePositive()
+    {
+        // RazaAnduin: 0-cost Voidform Hero Power rewards cheap cards in hand.
+        var razaDeck = new[] { "CFM_020", "ICC_830", "LOE_011" };
+        var razaPlan = BuildPlan("test-raza", razaDeck, isControl: true);
+        var razaGame = MakeGame(CardClass.PRIEST, CardClass.WARRIOR, mana: 8, turn: 8, ownLife: 24, enemyLife: 16, singletonOwnDeck: true);
+        var voidHp = (HeroPower)Entity.FromCard(razaGame.Player1, Cards.FromId("ICC_830p"));
+        voidHp.Cost = 0;
+        razaGame.Player1.Hero.HeroPower = voidHp;
+        Hand(razaGame, "CS2_231");
+        Hand(razaGame, "CS2_231");
+        double razaScore = PlaybookOnlyScore(razaGame, razaPlan);
+        Check(razaScore >= 18.0, "RazaAnduin scores 0-cost Voidform + cheap cards strongly: " + razaScore);
+
+        // Miracle: Gadgetzan Auctioneer on board with cheap spells scores positively.
+        var miracleDeck = new[] { "EX1_095", "EX1_145", "CS2_008" };
+        var miraclePlan = BuildPlan("test-miracle", miracleDeck, isCombo: true);
+        var miracleGame = MakeGame(CardClass.ROGUE, CardClass.WARRIOR, mana: 6, turn: 6, ownLife: 26, enemyLife: 26);
+        Board(miracleGame, true, "EX1_095", ready: false);
+        Hand(miracleGame, "CS2_008");
+        Hand(miracleGame, "CS2_008");
+        double miracleScore = PlaybookOnlyScore(miracleGame, miraclePlan);
+        Check(miracleScore >= 12.0, "Miracle rewards active Auctioneer with cheap spells: " + miracleScore);
+
+        // RenoValuePile: holding Reno Jackson at 26 HP rewards patience.
+        var renoDeck = new[] { "LOE_011", "ULD_003", "CS2_182" };
+        var renoPlan = BuildPlan("test-reno-val", renoDeck, isControl: true);
+        var renoGame = MakeGame(CardClass.WARLOCK, CardClass.WARRIOR, mana: 6, turn: 6, ownLife: 26, enemyLife: 26, singletonOwnDeck: true);
+        Hand(renoGame, "LOE_011");
+        double renoScore = PlaybookOnlyScore(renoGame, renoPlan);
+        Check(renoScore >= 12.0, "RenoValuePile rewards holding Reno Jackson at high HP: " + renoScore);
+
+        // TribalSynergyBoard: Mechwarper + Mechs score higher than empty board.
+        var mechDeck = new[] { "GVG_006", "GVG_085", "GVG_044", "GVG_096", "GVG_102", "GVG_076", "TSC_642" };
+        var mechPlan = BuildPlan("test-mech", mechDeck, isAggro: true);
+        var mechBoard = MakeGame(CardClass.PALADIN, CardClass.WARRIOR, mana: 4, turn: 4, ownLife: 26, enemyLife: 24);
+        Board(mechBoard, true, "GVG_006", ready: false);
+        Board(mechBoard, true, "GVG_085", ready: false);
+        var emptyMech = MakeGame(CardClass.PALADIN, CardClass.WARRIOR, mana: 4, turn: 4, ownLife: 26, enemyLife: 24);
+        Check(PlaybookOnlyScore(mechBoard, mechPlan) > PlaybookOnlyScore(emptyMech, mechPlan) + 6.0,
+            "TribalSynergyBoard rewards active Mech engine + Mech board");
+    }
 }

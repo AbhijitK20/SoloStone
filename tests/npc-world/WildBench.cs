@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SabberStoneCore.Config;
@@ -20,6 +22,16 @@ internal static class WildBench
     private const int MaxHalfTurns = 90;
     private const int MaxActionsPerTurn = 40;
     private const int MaxMovesPerGame = 1200;
+    private const double MaxGameWallSeconds = 300.0;
+    private static readonly object GameInitLock = new object();
+
+    private static int BenchThreads()
+    {
+        string env = Environment.GetEnvironmentVariable("WILDBENCH_THREADS");
+        if (!string.IsNullOrWhiteSpace(env) && int.TryParse(env, out int parsed) && parsed >= 1)
+            return parsed;
+        return Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
+    }
     private const string PlaybooksFixId = "archetype-playbooks";
 
     private static readonly bool HasPlaybooksFlag =
@@ -114,6 +126,63 @@ internal static class WildBench
         public string Detail;
     }
 
+    private const string DefaultDumpFilter =
+        "kingsbane-rogue,hostage-waygate-mage,warlock-discard,won-discard-warlock,infinite-shudderwock-shaman,big-priest,sparring-greedy-reno-priest";
+
+    private static readonly string[] ExtremeOpponentIds =
+    {
+        "npc-wild-priest-shadow-pirate",
+        "npc-wild-won-even-shaman",
+        "npc-wild-paladin-handbuff",
+        "npc-wild-xl-blood-dk",
+        "sparring-sargeras-vona-warlock",
+        "sparring-greedy-reno-priest"
+    };
+
+    private sealed class SeatSpec
+    {
+        public NpcDeckEntry Deck;
+        public LocalDeck Local;
+        public DeckPlan Plan;
+        public SkillProfile Skill;
+        public AiFixes Fixes;
+        public bool UnfairFullInfo;
+    }
+
+    private sealed class DumpConfig
+    {
+        public string OutputPath;
+        public string[] Filters;
+        public int MaxPerDeck;
+        public bool Enabled => !string.IsNullOrEmpty(OutputPath);
+
+        public static DumpConfig FromEnv()
+        {
+            string path = Environment.GetEnvironmentVariable("WILDBENCH_DUMP_LOSSES");
+            if (string.IsNullOrWhiteSpace(path))
+                return new DumpConfig { OutputPath = null, Filters = Array.Empty<string>(), MaxPerDeck = 0 };
+            string filterEnv = Environment.GetEnvironmentVariable("WILDBENCH_DUMP_FILTER");
+            string rawFilter = string.IsNullOrWhiteSpace(filterEnv) ? DefaultDumpFilter : filterEnv;
+            var filters = rawFilter.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => s.Length > 0)
+                .ToArray();
+            int max = 4;
+            string maxEnv = Environment.GetEnvironmentVariable("WILDBENCH_DUMP_MAX_PER_DECK");
+            if (!string.IsNullOrWhiteSpace(maxEnv) && int.TryParse(maxEnv, out int parsed) && parsed >= 1)
+                max = parsed;
+            return new DumpConfig { OutputPath = path.Trim(), Filters = filters, MaxPerDeck = max };
+        }
+
+        public bool Matches(string deckId)
+        {
+            if (!Enabled || string.IsNullOrEmpty(deckId)) return false;
+            for (int i = 0; i < Filters.Length; i++)
+                if (deckId.IndexOf(Filters[i], StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+    }
+
     private sealed class GameResult
     {
         public int Winner; // 1 = seatA, 2 = seatB, 0 = draw/unfinished/error
@@ -121,10 +190,113 @@ internal static class WildBench
         public int Moves;
         public int FallbacksA;
         public int FallbacksB;
+        public int SwapsApplied;
+        public double GameMs;
         public double[] LatenciesA;
         public double[] LatenciesB;
         public List<BlunderHit> Blunders;
+        public string Replay;
         public string Error;
+    }
+
+    private sealed class ExtremeAbJob
+    {
+        public int Index;
+        public bool ExtremeArm;
+        public string Category;
+        public string TargetId;
+        public string OpponentId;
+        public int PairIndex;
+        public bool TargetIsSeat1;
+        public int Seed;
+    }
+
+    private sealed class ActiveJobState
+    {
+        public int JobIndex;
+        public string Arm;
+        public string DeckA;
+        public string DeckB;
+        public int Seed;
+        public long StartedTicks;
+        public long LastProgressTicks;
+        public volatile int Turn;
+        public volatile int Moves;
+        public volatile string Phase;
+        public volatile string LastAction;
+
+        public void Touch(string phase, int turn, int moves, string lastAction = null)
+        {
+            Phase = phase;
+            Turn = turn;
+            Moves = moves;
+            if (lastAction != null) LastAction = lastAction;
+            Interlocked.Exchange(ref LastProgressTicks, Stopwatch.GetTimestamp());
+        }
+    }
+
+    private sealed class Watchdog : IDisposable
+    {
+        private readonly ConcurrentDictionary<int, ActiveJobState> active = new ConcurrentDictionary<int, ActiveJobState>();
+        private readonly Timer timer;
+
+        public Watchdog(int intervalMs = 30000)
+        {
+            timer = new Timer(Check, null, intervalMs, intervalMs);
+        }
+
+        public ActiveJobState Enter(int jobIndex, string arm, string deckA, string deckB, int seed)
+        {
+            long now = Stopwatch.GetTimestamp();
+            var s = new ActiveJobState
+            {
+                JobIndex = jobIndex,
+                Arm = arm,
+                DeckA = deckA,
+                DeckB = deckB,
+                Seed = seed,
+                StartedTicks = now,
+                LastProgressTicks = now,
+                Phase = "Init",
+                LastAction = ""
+            };
+            active[jobIndex] = s;
+            return s;
+        }
+
+        public void Exit(int jobIndex)
+        {
+            ActiveJobState removed;
+            active.TryRemove(jobIndex, out removed);
+        }
+
+        private void Check(object state)
+        {
+            long now = Stopwatch.GetTimestamp();
+            double freq = Stopwatch.Frequency;
+            foreach (var kv in active)
+            {
+                var s = kv.Value;
+                long lastTicks = Interlocked.Read(ref s.LastProgressTicks);
+                double stalledSec = (now - lastTicks) / freq;
+                double totalSec = (now - s.StartedTicks) / freq;
+                if (stalledSec >= 60.0 || totalSec >= 180.0)
+                {
+                    long memMB = GC.GetTotalMemory(false) / (1024 * 1024);
+                    int gen2 = GC.CollectionCount(2);
+                    Console.Error.WriteLine(string.Format(
+                        "WATCHDOG SLOW job={0} arm={1} {2} vs {3} seed={4} turn={5} moves={6} phase={7} stalled={8:0.0}s total={9:0.0}s memMB={10} gen2={11} last={12}",
+                        s.JobIndex, s.Arm, s.DeckA, s.DeckB, s.Seed, s.Turn, s.Moves,
+                        s.Phase, stalledSec, totalSec, memMB, gen2, s.LastAction));
+                    Console.Error.Flush();
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            timer.Dispose();
+        }
     }
 
     private sealed class AbJob
@@ -166,8 +338,10 @@ internal static class WildBench
         public int Draws;
         public int Errors;
         public int Fallbacks;
+        public double TotalGameMs;
         public List<double> Latencies = new List<double>();
         public double WinRate => Games == 0 ? 0.5 : (Wins + 0.5 * Draws) / Games;
+        public double SecPerGame => Games == 0 ? 0.0 : (TotalGameMs / 1000.0) / Games;
     }
 
     // =========================================================================
@@ -208,11 +382,20 @@ internal static class WildBench
 
         PrepareDecks(ctx, targets.Select(t => t.Value).Concat(opponents));
 
+        int pairStart = 0;
+        string psEnv = Environment.GetEnvironmentVariable("WILDBENCH_PAIR_START");
+        if (!string.IsNullOrWhiteSpace(psEnv) && int.TryParse(psEnv, out int psParsed) && psParsed >= 0)
+            pairStart = psParsed;
+        int pairCount = pairsPerDeck;
+        string pcEnv = Environment.GetEnvironmentVariable("WILDBENCH_PAIR_COUNT");
+        if (!string.IsNullOrWhiteSpace(pcEnv) && int.TryParse(pcEnv, out int pcParsed) && pcParsed >= 1)
+            pairCount = pcParsed;
+
         var jobs = new List<AbJob>();
         int idx = 0;
-        foreach (var target in targets)
+        for (int p = pairStart; p < pairStart + pairCount; p++)
         {
-            for (int p = 0; p < pairsPerDeck; p++)
+            foreach (var target in targets)
             {
                 var oppId = opponents[p % opponents.Length];
                 if (oppId == target.Value && opponents.Length > 1)
@@ -238,20 +421,24 @@ internal static class WildBench
             }
         }
 
+        int threads = BenchThreads();
         Console.WriteLine(string.Format(
-            "Wild A/B: targets={0} pairsPerDeck={1} games={2} skill={3} playbooksFlag={4} threads={5}",
-            targets.Count, pairsPerDeck, jobs.Count, skill.Id, HasPlaybooksFlag ? "present" : "missing",
-            Environment.ProcessorCount));
+            "Wild A/B: targets={0} pairsPerDeck={1} pairRange={2}..{3} games={4} skill={5} playbooksFlag={6} threads={7}",
+            targets.Count, pairCount, pairStart, pairStart + pairCount - 1, jobs.Count, skill.Id, HasPlaybooksFlag ? "present" : "missing",
+            threads));
+        Console.Out.Flush();
 
+        var dump = DumpConfig.FromEnv();
         var fixesOn = MakeFixes(true);
         var fixesOff = MakeFixes(false);
         var results = new GameResult[jobs.Count];
         int done = 0;
         var wall = Stopwatch.StartNew();
         InstallHooks(ctx);
+        using (var watchdog = new Watchdog())
         try
         {
-            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, job =>
+            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = threads }, job =>
             {
                 var deck1 = ctx.DecksById[job.TargetIsSeat1 ? job.TargetId : job.OpponentId];
                 var deck2 = ctx.DecksById[job.TargetIsSeat1 ? job.OpponentId : job.TargetId];
@@ -261,11 +448,25 @@ internal static class WildBench
                 var f2 = job.TargetIsSeat1 ? oppFixes : targetFixes;
                 bool pb1 = job.TargetIsSeat1 && job.PlaybooksOn;
                 bool pb2 = !job.TargetIsSeat1 && job.PlaybooksOn;
-                var r = PlayGame(ctx, deck1, deck2, f1, f2, pb1, pb2, skill, ctx.DefaultPersonality, job.Seed, false);
-                results[job.Index] = r;
+                string arm = "wild-ab:" + (job.PlaybooksOn ? "ON" : "OFF");
+                var state = watchdog.Enter(job.Index, arm, deck1.Id, deck2.Id, job.Seed);
+                try
+                {
+                    bool recordReplay = dump.Enabled && (dump.Matches(job.TargetId) || dump.Matches(job.OpponentId));
+                    var r = PlayGame(ctx, deck1, deck2, f1, f2, pb1, pb2, skill, ctx.DefaultPersonality, job.Seed, recordReplay, recordReplay,
+                        arm, state);
+                    results[job.Index] = r;
+                }
+                finally
+                {
+                    watchdog.Exit(job.Index);
+                }
                 int c = Interlocked.Increment(ref done);
                 if (c % 20 == 0 || c == jobs.Count)
+                {
                     Console.WriteLine(string.Format("  progress {0}/{1} ({2:0.0}s)", c, jobs.Count, wall.Elapsed.TotalSeconds));
+                    Console.Out.Flush();
+                }
             });
         }
         finally
@@ -273,6 +474,29 @@ internal static class WildBench
             NpcWorldHooks.Reset();
         }
         wall.Stop();
+
+        if (dump.Enabled)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var selectedReplays = new List<string>();
+            for (int i = 0; i < jobs.Count; i++)
+            {
+                var job = jobs[i];
+                var r = results[i];
+                if (string.IsNullOrEmpty(r.Replay)) continue;
+                bool targetLostOrDrew = r.Winner == 0 || (r.Winner == 1) != job.TargetIsSeat1;
+                if (job.PlaybooksOn && targetLostOrDrew && dump.Matches(job.TargetId))
+                {
+                    int cur; counts.TryGetValue(job.TargetId, out cur);
+                    if (cur < dump.MaxPerDeck)
+                    {
+                        counts[job.TargetId] = cur + 1;
+                        selectedReplays.Add(r.Replay);
+                    }
+                }
+            }
+            WriteReplayDump(dump.OutputPath, selectedReplays);
+        }
 
         var onStats = targets.ToDictionary(t => t.Value, t => new DeckStats { DeckId = t.Value, Category = t.Key }, StringComparer.Ordinal);
         var offStats = targets.ToDictionary(t => t.Value, t => new DeckStats { DeckId = t.Value, Category = t.Key }, StringComparer.Ordinal);
@@ -287,17 +511,17 @@ internal static class WildBench
         }
 
         Console.WriteLine();
-        Console.WriteLine(string.Format("{0,-38} {1,-17} {2,7} {3,7} {4,7} {5,7} {6,7} {7,6}",
-            "Deck", "Category", "WR_ON", "WR_OFF", "dElo", "meanMs", "p95Ms", "fbON"));
-        Console.WriteLine(new string('-', 104));
+        Console.WriteLine(string.Format("{0,-38} {1,-17} {2,7} {3,7} {4,7} {5,7} {6,7} {7,6} {8,6}",
+            "Deck", "Category", "WR_ON", "WR_OFF", "dElo", "meanMs", "p95Ms", "sec/g", "fbON"));
+        Console.WriteLine(new string('-', 111));
         foreach (var target in targets)
         {
             var on = onStats[target.Value];
             var off = offStats[target.Value];
             double dElo = EloFromWinRate(on.WinRate) - EloFromWinRate(off.WinRate);
-            Console.WriteLine(string.Format("{0,-38} {1,-17} {2,6:0.0}% {3,6:0.0}% {4,7:+0.0;-0.0;0.0} {5,7:0.0} {6,7:0.0} {7,6}",
+            Console.WriteLine(string.Format("{0,-38} {1,-17} {2,6:0.0}% {3,6:0.0}% {4,7:+0.0;-0.0;0.0} {5,7:0.0} {6,7:0.0} {7,6:0.0} {8,6}",
                 target.Value, target.Key, on.WinRate * 100.0, off.WinRate * 100.0, dElo,
-                Mean(on.Latencies), Percentile(on.Latencies, 0.95), on.Fallbacks));
+                Mean(on.Latencies), Percentile(on.Latencies, 0.95), on.SecPerGame, on.Fallbacks));
         }
 
         Console.WriteLine();
@@ -372,26 +596,45 @@ internal static class WildBench
             }
         }
 
+        int threads = BenchThreads();
         Console.WriteLine(string.Format(
             "Wild Sparring: npcs={0} sparring={1} gamesPerPair={2} totalGames={3} skill={4} threads={5}",
-            npcIds.Length, sparIds.Length, gamesPerPair, jobs.Count, skill.Id, Environment.ProcessorCount));
+            npcIds.Length, sparIds.Length, gamesPerPair, jobs.Count, skill.Id, threads));
+        Console.Out.Flush();
 
+        var dump = DumpConfig.FromEnv();
         var fixes = MakeFixes(true);
         var results = new GameResult[jobs.Count];
         int done = 0;
         var wall = Stopwatch.StartNew();
         InstallHooks(ctx);
+        using (var watchdog = new Watchdog())
         try
         {
-            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, job =>
+            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = threads }, job =>
             {
                 var d1 = ctx.DecksById[job.NpcIsSeat1 ? job.NpcId : job.SparringId];
                 var d2 = ctx.DecksById[job.NpcIsSeat1 ? job.SparringId : job.NpcId];
-                var r = PlayGame(ctx, d1, d2, fixes, fixes, true, true, skill, ctx.DefaultPersonality, job.Seed, true);
-                results[job.Index] = r;
+                string arm = "sparring:" + job.SparringId;
+                var state = watchdog.Enter(job.Index, arm, d1.Id, d2.Id, job.Seed);
+                try
+                {
+                    bool recordReplay = dump.Enabled && (dump.Matches(job.NpcId) || dump.Matches(job.SparringId)
+                        || string.Equals(job.SparringId, "sparring-greedy-reno-priest", StringComparison.Ordinal));
+                    var r = PlayGame(ctx, d1, d2, fixes, fixes, true, true, skill, ctx.DefaultPersonality, job.Seed, true, recordReplay,
+                        arm, state);
+                    results[job.Index] = r;
+                }
+                finally
+                {
+                    watchdog.Exit(job.Index);
+                }
                 int c = Interlocked.Increment(ref done);
                 if (c % 25 == 0 || c == jobs.Count)
+                {
                     Console.WriteLine(string.Format("  progress {0}/{1} ({2:0.0}s)", c, jobs.Count, wall.Elapsed.TotalSeconds));
+                    Console.Out.Flush();
+                }
             });
         }
         finally
@@ -399,6 +642,38 @@ internal static class WildBench
             NpcWorldHooks.Reset();
         }
         wall.Stop();
+
+        if (dump.Enabled)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var renoSeenNpc = new HashSet<string>(StringComparer.Ordinal);
+            int renoDumped = 0;
+            var selectedReplays = new List<string>();
+            for (int i = 0; i < jobs.Count; i++)
+            {
+                var job = jobs[i];
+                var r = results[i];
+                if (string.IsNullOrEmpty(r.Replay)) continue;
+                bool npcLostOrDrew = r.Winner == 0 || (r.Winner == 1) != job.NpcIsSeat1;
+                if (!npcLostOrDrew) continue;
+                if (dump.Matches(job.NpcId))
+                {
+                    int cur; counts.TryGetValue(job.NpcId, out cur);
+                    if (cur < dump.MaxPerDeck)
+                    {
+                        counts[job.NpcId] = cur + 1;
+                        selectedReplays.Add(r.Replay);
+                    }
+                }
+                else if (string.Equals(job.SparringId, "sparring-greedy-reno-priest", StringComparison.Ordinal)
+                    && renoDumped < 8 && renoSeenNpc.Add(job.NpcId))
+                {
+                    renoDumped++;
+                    selectedReplays.Add(r.Replay);
+                }
+            }
+            WriteReplayDump(dump.OutputPath, selectedReplays);
+        }
 
         var sparStats = sparIds.ToDictionary(id => id, id => new DeckStats { DeckId = id }, StringComparer.Ordinal);
         var npcStats = npcIds.ToDictionary(id => id, id => new DeckStats { DeckId = id }, StringComparer.Ordinal);
@@ -512,11 +787,20 @@ internal static class WildBench
                 }
 
                 var results = new GameResult[jobs.Count];
-                Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, job =>
+                using (var watchdog = new Watchdog())
+                Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = BenchThreads() }, job =>
                 {
-                    var r = PlayGame(ctx, ctx.DecksById[job.DeckA], ctx.DecksById[job.DeckB],
-                        fixes, fixes, true, true, skill, ctx.DefaultPersonality, job.Seed, false);
-                    results[job.Index] = r;
+                    var state = watchdog.Enter(job.Index, "calibrate:r" + (round + 1), job.DeckA, job.DeckB, job.Seed);
+                    try
+                    {
+                        var r = PlayGame(ctx, ctx.DecksById[job.DeckA], ctx.DecksById[job.DeckB],
+                            fixes, fixes, true, true, skill, ctx.DefaultPersonality, job.Seed, false, false, null, state);
+                        results[job.Index] = r;
+                    }
+                    finally
+                    {
+                        watchdog.Exit(job.Index);
+                    }
                 });
 
                 int roundErrors = 0;
@@ -590,107 +874,425 @@ internal static class WildBench
         }
     }
 
+    internal static void RunExtremeAb(int pairsPerDeck, string skillId, string filter)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        Program.Require(pairsPerDeck >= 1, "pairsPerDeck must be >= 1");
+        var sparringDecks = BuildSparringDecks(NpcDeckLibrary.Parse(Program.Data("wild-decks-v1.json")));
+        var ctx = LoadContext(sparringDecks);
+        var hardSkill = ResolveSkill(ctx.Skills, skillId);
+        var eliteSkill = ctx.Skills.Find("elite");
+        var extremeSkill = BuildExtremeSkill(hardSkill, eliteSkill);
+
+        var targets = new List<KeyValuePair<string, string>>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var cat in AbCategories)
+        {
+            foreach (var id in cat.DeckIds)
+            {
+                if (!ctx.DecksById.ContainsKey(id)) continue;
+                if (!string.IsNullOrEmpty(filter) && id.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (seen.Add(id))
+                {
+                    targets.Add(new KeyValuePair<string, string>(cat.Name, id));
+                    ctx.CategoryById[id] = cat.Name;
+                }
+            }
+        }
+        Program.Require(targets.Count > 0, "no Extreme A/B target decks matched filter: " + (filter ?? "<none>"));
+
+        var opponents = ExtremeOpponentIds.Where(id => ctx.DecksById.ContainsKey(id)).ToArray();
+        Program.Require(opponents.Length > 0, "no Extreme A/B opponents found");
+
+        PrepareDecks(ctx, targets.Select(t => t.Value).Concat(opponents));
+
+        var jobs = new List<ExtremeAbJob>();
+        int idx = 0;
+        for (int p = 0; p < pairsPerDeck; p++)
+        {
+            foreach (var target in targets)
+            {
+                var oppId = opponents[p % opponents.Length];
+                if (oppId == target.Value && opponents.Length > 1)
+                    oppId = opponents[(p + 1) % opponents.Length];
+                int seed = StableSeed.Derive(882001, StableHash(target.Value), StableHash(oppId), p);
+                for (int swap = 0; swap < 2; swap++)
+                {
+                    bool targetIsSeat1 = swap == 0;
+                    jobs.Add(new ExtremeAbJob
+                    {
+                        Index = idx++, ExtremeArm = true, Category = target.Key,
+                        TargetId = target.Value, OpponentId = oppId, PairIndex = p,
+                        TargetIsSeat1 = targetIsSeat1, Seed = seed
+                    });
+                    jobs.Add(new ExtremeAbJob
+                    {
+                        Index = idx++, ExtremeArm = false, Category = target.Key,
+                        TargetId = target.Value, OpponentId = oppId, PairIndex = p,
+                        TargetIsSeat1 = targetIsSeat1, Seed = seed
+                    });
+                }
+            }
+        }
+
+        int threads = BenchThreads();
+        Console.WriteLine(string.Format(
+            "Wild Extreme A/B: targets={0} opponents={1} pairsPerDeck={2} games={3} baseSkill={4} extremeSkill={5} threads={6}",
+            targets.Count, opponents.Length, pairsPerDeck, jobs.Count, hardSkill.Id, extremeSkill.Id,
+            threads));
+        Console.Out.Flush();
+
+        var dump = DumpConfig.FromEnv();
+        var fixesOn = MakeFixes(true);
+        var results = new GameResult[jobs.Count];
+        int done = 0;
+        var wall = Stopwatch.StartNew();
+        InstallHooks(ctx);
+        using (var watchdog = new Watchdog())
+        try
+        {
+            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = threads }, job =>
+            {
+                var targetEntry = ctx.DecksById[job.TargetId];
+                var oppEntry = ctx.DecksById[job.OpponentId];
+
+                SeatSpec targetSeat;
+                int swapsApplied = 0;
+                if (job.ExtremeArm)
+                {
+                    var swapResult = AdaptiveTechSwaps.ApplyInstantCounterTech(
+                        targetEntry, oppEntry.ExpandedCardIds().ToList(), job.Seed, isWild: true);
+                    swapsApplied = swapResult.Swaps.Count;
+                    var swappedDeck = swapResult.Deck;
+                    var swappedLocal = BuildLocalDeck(swappedDeck);
+                    swappedLocal.Build();
+                    var swappedPlan = AutoDeckPlan.Derive(swappedDeck, true);
+                    targetSeat = new SeatSpec
+                    {
+                        Deck = swappedDeck, Local = swappedLocal, Plan = swappedPlan,
+                        Skill = extremeSkill, Fixes = fixesOn, UnfairFullInfo = true
+                    };
+                }
+                else
+                {
+                    targetSeat = new SeatSpec
+                    {
+                        Deck = targetEntry, Local = ctx.LocalDecksById[job.TargetId],
+                        Plan = ctx.PlansOnByDeckId[job.TargetId],
+                        Skill = hardSkill, Fixes = fixesOn, UnfairFullInfo = false
+                    };
+                }
+
+                var oppSeat = new SeatSpec
+                {
+                    Deck = oppEntry, Local = ctx.LocalDecksById[job.OpponentId],
+                    Plan = ctx.PlansOnByDeckId[job.OpponentId],
+                    Skill = hardSkill, Fixes = fixesOn, UnfairFullInfo = false
+                };
+
+                var s1 = job.TargetIsSeat1 ? targetSeat : oppSeat;
+                var s2 = job.TargetIsSeat1 ? oppSeat : targetSeat;
+                string arm = "extreme-ab:" + (job.ExtremeArm ? "EXT" : "HARD");
+                var state = watchdog.Enter(job.Index, arm, s1.Deck.Id, s2.Deck.Id, job.Seed);
+                try
+                {
+                    bool recordReplay = dump.Enabled && dump.Matches(job.TargetId);
+                    var r = PlayGameSeats(s1, s2, ctx.DefaultPersonality, job.Seed, recordReplay, recordReplay,
+                        arm, state);
+                    r.SwapsApplied = swapsApplied;
+                    results[job.Index] = r;
+                }
+                finally
+                {
+                    watchdog.Exit(job.Index);
+                }
+                int c = Interlocked.Increment(ref done);
+                if (c % 20 == 0 || c == jobs.Count)
+                {
+                    Console.WriteLine(string.Format("  progress {0}/{1} ({2:0.0}s)", c, jobs.Count, wall.Elapsed.TotalSeconds));
+                    Console.Out.Flush();
+                }
+            });
+        }
+        finally
+        {
+            NpcWorldHooks.Reset();
+        }
+        wall.Stop();
+
+        if (dump.Enabled)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var selectedReplays = new List<string>();
+            for (int i = 0; i < jobs.Count; i++)
+            {
+                var job = jobs[i];
+                var r = results[i];
+                if (string.IsNullOrEmpty(r.Replay)) continue;
+                bool targetLostOrDrew = r.Winner == 0 || (r.Winner == 1) != job.TargetIsSeat1;
+                if (job.ExtremeArm && targetLostOrDrew && dump.Matches(job.TargetId))
+                {
+                    int cur; counts.TryGetValue(job.TargetId, out cur);
+                    if (cur < dump.MaxPerDeck)
+                    {
+                        counts[job.TargetId] = cur + 1;
+                        selectedReplays.Add(r.Replay);
+                    }
+                }
+            }
+            WriteReplayDump(dump.OutputPath, selectedReplays);
+        }
+
+        var extStats = targets.ToDictionary(t => t.Value, t => new DeckStats { DeckId = t.Value, Category = t.Key }, StringComparer.Ordinal);
+        var hardStats = targets.ToDictionary(t => t.Value, t => new DeckStats { DeckId = t.Value, Category = t.Key }, StringComparer.Ordinal);
+        var swapTotals = targets.ToDictionary(t => t.Value, _ => 0, StringComparer.Ordinal);
+        var swapGames = targets.ToDictionary(t => t.Value, _ => 0, StringComparer.Ordinal);
+        int totalErrors = 0;
+        for (int i = 0; i < jobs.Count; i++)
+        {
+            var job = jobs[i];
+            var r = results[i];
+            if (r.Error != null) totalErrors++;
+            var s = (job.ExtremeArm ? extStats : hardStats)[job.TargetId];
+            RecordTarget(s, r, job.TargetIsSeat1);
+            if (job.ExtremeArm && r.Error == null)
+            {
+                swapTotals[job.TargetId] += r.SwapsApplied;
+                swapGames[job.TargetId]++;
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine(string.Format("{0,-38} {1,-17} {2,7} {3,7} {4,7} {5,6} {6,7} {7,7} {8,6} {9,6}",
+            "Deck", "Category", "WR_EXT", "WR_HARD", "dElo", "swaps", "meanMs", "p95Ms", "sec/g", "fbEXT"));
+        Console.WriteLine(new string('-', 118));
+        foreach (var target in targets)
+        {
+            var ex = extStats[target.Value];
+            var hd = hardStats[target.Value];
+            double dElo = EloFromWinRate(ex.WinRate) - EloFromWinRate(hd.WinRate);
+            double avgSwaps = swapGames[target.Value] == 0 ? 0.0 : (double)swapTotals[target.Value] / swapGames[target.Value];
+            Console.WriteLine(string.Format("{0,-38} {1,-17} {2,6:0.0}% {3,6:0.0}% {4,7:+0.0;-0.0;0.0} {5,6:0.00} {6,7:0.0} {7,7:0.0} {8,6:0.0} {9,6}",
+                target.Value, target.Key, ex.WinRate * 100.0, hd.WinRate * 100.0, dElo, avgSwaps,
+                Mean(ex.Latencies), Percentile(ex.Latencies, 0.95), ex.SecPerGame, ex.Fallbacks));
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("Category Rollups:");
+        Console.WriteLine(string.Format("  {0,-20} {1,5} {2,7} {3,7} {4,7} {5,6} {6,7}", "Category", "Decks", "WR_EXT", "WR_HARD", "dElo", "swaps", "Errors"));
+        foreach (var grp in targets.GroupBy(t => t.Key))
+        {
+            double wEx = grp.Sum(g => extStats[g.Value].Wins + 0.5 * extStats[g.Value].Draws);
+            int nEx = grp.Sum(g => extStats[g.Value].Games);
+            double wHd = grp.Sum(g => hardStats[g.Value].Wins + 0.5 * hardStats[g.Value].Draws);
+            int nHd = grp.Sum(g => hardStats[g.Value].Games);
+            int sw = grp.Sum(g => swapTotals[g.Value]);
+            int swN = grp.Sum(g => swapGames[g.Value]);
+            int errs = grp.Sum(g => extStats[g.Value].Errors + hardStats[g.Value].Errors);
+            double pEx = nEx == 0 ? 0.5 : wEx / nEx;
+            double pHd = nHd == 0 ? 0.5 : wHd / nHd;
+            Console.WriteLine(string.Format("  {0,-20} {1,5} {2,6:0.0}% {3,6:0.0}% {4,7:+0.0;-0.0;0.0} {5,6:0.00} {6,7}",
+                grp.Key, grp.Count(), pEx * 100.0, pHd * 100.0, EloFromWinRate(pEx) - EloFromWinRate(pHd),
+                swN == 0 ? 0.0 : (double)sw / swN, errs));
+        }
+        Console.WriteLine(string.Format("Done in {0:0.0}s (errors={1}).", wall.Elapsed.TotalSeconds, totalErrors));
+    }
+
+    private static SkillProfile BuildExtremeSkill(SkillProfile baseSkill, SkillProfile elite)
+    {
+        var b = baseSkill.Budget;
+        var eb = elite != null ? elite.Budget : null;
+        var budget = new Budget(
+            Math.Max(b.TurnNodes, eb != null ? eb.TurnNodes : 280000),
+            Math.Max(b.PlanNodes, eb != null ? eb.PlanNodes : 70000),
+            Math.Max(b.LethalNodes, eb != null ? eb.LethalNodes : 4000),
+            Math.Max(b.ReplyK, eb != null ? eb.ReplyK : 14),
+            Math.Max(b.ReplyL, eb != null ? eb.ReplyL : 9),
+            Math.Max(b.ReplyR, eb != null ? eb.ReplyR : 160),
+            Math.Max(b.OwnBeamWidth, eb != null ? eb.OwnBeamWidth : 25),
+            b.Dedupe || (eb != null && eb.Dedupe),
+            b.TurnSearchSeconds > 0 ? b.TurnSearchSeconds : (eb != null ? eb.TurnSearchSeconds : 45),
+            b.TurnWallSeconds > 0 ? b.TurnWallSeconds : (eb != null ? eb.TurnWallSeconds : 55),
+            b.Brain);
+        return new SkillProfile(baseSkill.Id + "+" + NpcDifficultyIds.Extreme,
+            elite != null ? elite.Tier : baseSkill.Tier,
+            baseSkill.RatingMin, baseSkill.RatingMax, budget, 0, 1,
+            Math.Max(1, baseSkill.ReplyBlendScale), new MistakeRule[0], 0)
+            { PersonalityStyle = baseSkill.PersonalityStyle };
+    }
+
     // =========================================================================
     // Headless game runner + blunder mining
     // =========================================================================
 
     private static GameResult PlayGame(BenchContext ctx, NpcDeckEntry deckA, NpcDeckEntry deckB,
         AiFixes fixesA, AiFixes fixesB, bool playbooksA, bool playbooksB,
-        SkillProfile skill, PersonalityArchetype personality, int seed, bool trackBlunders)
+        SkillProfile skill, PersonalityArchetype personality, int seed, bool trackBlunders,
+        bool recordReplay = false, string modeLabel = null, ActiveJobState watch = null)
+    {
+        var seatA = new SeatSpec
+        {
+            Deck = deckA,
+            Local = ctx.LocalDecksById[deckA.Id],
+            Plan = (playbooksA ? ctx.PlansOnByDeckId : ctx.PlansOffByDeckId)[deckA.Id],
+            Skill = skill,
+            Fixes = fixesA,
+            UnfairFullInfo = false
+        };
+        var seatB = new SeatSpec
+        {
+            Deck = deckB,
+            Local = ctx.LocalDecksById[deckB.Id],
+            Plan = (playbooksB ? ctx.PlansOnByDeckId : ctx.PlansOffByDeckId)[deckB.Id],
+            Skill = skill,
+            Fixes = fixesB,
+            UnfairFullInfo = false
+        };
+        return PlayGameSeats(seatA, seatB, personality, seed, trackBlunders, recordReplay, modeLabel, watch);
+    }
+
+    private static GameResult PlayGameSeats(SeatSpec seatSpecA, SeatSpec seatSpecB,
+        PersonalityArchetype personality, int seed, bool trackBlunders,
+        bool recordReplay = false, string modeLabel = null, ActiveJobState watch = null)
     {
         var result = new GameResult();
+        var gameWatch = Stopwatch.StartNew();
         var latA = new List<double>();
         var latB = new List<double>();
         var blunders = trackBlunders ? new List<BlunderHit>() : null;
+        var replay = recordReplay ? new StringBuilder(4096) : null;
+        var deckA = seatSpecA.Deck;
+        var deckB = seatSpecB.Deck;
         try
         {
-            var localA = ctx.LocalDecksById[deckA.Id];
-            var localB = ctx.LocalDecksById[deckB.Id];
-            var cardsA = localA.Build();
-            var cardsB = localB.Build();
-            var game = new Game(new GameConfig
-            {
-                FormatType = FormatType.FT_WILD,
-                PoolFormat = GenerationFormat.Wild,
-                Player1HeroClass = LocalDecks.HeroClass(deckA.Hero),
-                Player2HeroClass = LocalDecks.HeroClass(deckB.Hero),
-                Player1Deck = cardsA,
-                Player2Deck = cardsB,
-                Player1Sideboards = localA.Sideboards.Count > 0 ? localA.Sideboards : null,
-                Player2Sideboards = localB.Sideboards.Count > 0 ? localB.Sideboards : null,
-                StartPlayer = 1,
-                Shuffle = true,
-                RandomSeed = seed,
-                SkipMulligan = false,
-                History = true,
-                Logging = false,
-                EnableCorpses = true
-            });
-
+            var specArr = new[] { seatSpecA, seatSpecB };
             var decks = new[] { deckA, deckB };
-            var plans = new[]
-            {
-                (playbooksA ? ctx.PlansOnByDeckId : ctx.PlansOffByDeckId)[deckA.Id],
-                (playbooksB ? ctx.PlansOnByDeckId : ctx.PlansOffByDeckId)[deckB.Id]
-            };
-            var fixes = new[] { fixesA, fixesB };
+            var plans = new[] { seatSpecA.Plan, seatSpecB.Plan };
             var styles = new[] { NpcDeckLibrary.StyleFor(deckA.Tags.Archetype), NpcDeckLibrary.StyleFor(deckB.Tags.Archetype) };
-            var pers = personality.ToPersonality(skill.ReplyBlendScale);
             var profiles = new NpcProfile[2];
             var pilots = new GoldenPilot[2];
             for (int i = 0; i < 2; i++)
             {
-                profiles[i] = new NpcProfile(
+                var sp = specArr[i];
+                var pers = personality.ToPersonality(sp.Skill.ReplyBlendScale);
+                var prof = new NpcProfile(
                     decks[i].Id + ".p" + (i + 1), 1, decks[i].Name, decks[i].Id, null, 0,
-                    pers, skill.Budget, decks[i].EffectivePlanId,
-                    fixes: fixes[i].ForSoftmax(skill.Temperature));
+                    pers, sp.Skill.Budget, decks[i].EffectivePlanId,
+                    fixes: sp.Fixes.ForSoftmax(sp.Skill.Temperature));
+                if (sp.UnfairFullInfo) prof = prof.WithUnfairFullInfo(true);
+                profiles[i] = prof;
                 pilots[i] = new GoldenPilot(profiles[i], plans[i]);
             }
 
-            game.StartGame();
+            if (replay != null)
+            {
+                replay.AppendLine(string.Format("=== GAME mode={0} seat1={1} seat2={2} seed={3} unfair1={4} unfair2={5} ===",
+                    modeLabel ?? "bench", deckA.Id, deckB.Id, seed,
+                    seatSpecA.UnfairFullInfo ? 1 : 0, seatSpecB.UnfairFullInfo ? 1 : 0));
+            }
+
+            Game game;
+            if (watch != null) watch.Touch("GameInitLock", 0, 0);
+            var initWatch = Stopwatch.StartNew();
+            lock (GameInitLock)
+            {
+                if (watch != null) watch.Touch("Build:P1", 0, 0);
+                var localA = seatSpecA.Local;
+                var localB = seatSpecB.Local;
+                var cardsA = localA.Build();
+                if (watch != null) watch.Touch("Build:P2", 0, 0);
+                var cardsB = localB.Build();
+                if (watch != null) watch.Touch("NewGame", 0, 0);
+                game = new Game(new GameConfig
+                {
+                    FormatType = FormatType.FT_WILD,
+                    PoolFormat = GenerationFormat.Wild,
+                    Player1HeroClass = LocalDecks.HeroClass(deckA.Hero),
+                    Player2HeroClass = LocalDecks.HeroClass(deckB.Hero),
+                    Player1Deck = cardsA,
+                    Player2Deck = cardsB,
+                    Player1Sideboards = localA.Sideboards.Count > 0 ? localA.Sideboards : null,
+                    Player2Sideboards = localB.Sideboards.Count > 0 ? localB.Sideboards : null,
+                    StartPlayer = 1,
+                    Shuffle = true,
+                    RandomSeed = seed,
+                    SkipMulligan = false,
+                    History = true,
+                    Logging = false,
+                    EnableCorpses = true
+                });
+                if (watch != null) watch.Touch("StartGame", 0, 0);
+                game.StartGame();
+            }
+            initWatch.Stop();
+            if (initWatch.ElapsedMilliseconds > 1000)
+            {
+                Console.Error.WriteLine(string.Format(
+                    "SLOW INIT {0} vs {1} seed={2} ms={3} memMB={4} gen2={5}",
+                    deckA.Id, deckB.Id, seed, initWatch.ElapsedMilliseconds,
+                    GC.GetTotalMemory(false) / (1024 * 1024), GC.CollectionCount(2)));
+                Console.Error.Flush();
+            }
             var seats = new[] { game.Player1, game.Player2 };
             for (int i = 0; i < 2; i++)
             {
+                if (watch != null) watch.Touch("Mulligan:P" + (i + 1), 0, 0);
                 var seat = seats[i];
-                var view = new MulliganView(
-                    seat.Choice.Choices.Select(id => new MulliganCard(id, game.IdEntityDic[id].Card.Id, game.IdEntityDic[id].Card.Cost)),
-                    seat != game.FirstPlayer,
-                    decks[i].ExpandedCardIds(),
-                    seat.Opponent.Hero.Card.Class);
+                var offered = seat.Choice.Choices.Select(id => new MulliganCard(id, game.IdEntityDic[id].Card.Id, game.IdEntityDic[id].Card.Cost)).ToArray();
+                var view = new MulliganView(offered, seat != game.FirstPlayer, decks[i].ExpandedCardIds(), seat.Opponent.Hero.Card.Class);
                 var kept = BotDriver.Mulligan(view, new DeckPlanMulligan(plans[i])).ToList();
+                if (replay != null)
+                {
+                    var keptSet = new HashSet<int>(kept);
+                    string offStr = string.Join(",", offered.Select(c => c.CardId + "(" + c.Cost + ")"));
+                    string keepStr = string.Join(",", offered.Where(c => keptSet.Contains(c.EntityId)).Select(c => c.CardId));
+                    replay.AppendLine(string.Format("  MULL P{0} ({1}) coin={2} offered=[{3}] kept=[{4}]",
+                        i + 1, decks[i].Id, seat != game.FirstPlayer ? 1 : 0, offStr, keepStr));
+                }
+                if (watch != null) watch.Touch("MulliganProcess:P" + (i + 1), 0, 0);
                 if (!game.Process(ChooseTask.Mulligan(seat, kept)))
                     throw new InvalidOperationException("mulligan rejected for seat " + (i + 1));
             }
+            if (watch != null) watch.Touch("MainBegin", 0, 0);
             if (game.Step == Step.BEGIN_MULLIGAN) game.MainBegin();
 
             var indices = new int[2];
             int lastTurn = -1;
+            int lastReplayTurn = -1;
+            int lastReplaySeat = -1;
             int actionsThisTurn = 0;
             while (game.State != State.COMPLETE && game.Turn <= MaxHalfTurns && result.Moves < MaxMovesPerGame)
             {
-                var pending = game.GetPendingDecisions().FirstOrDefault();
+                if (gameWatch.Elapsed.TotalSeconds > MaxGameWallSeconds)
+                {
+                    result.Error = "Timeout: exceeded " + MaxGameWallSeconds + "s wall time at turn " + game.Turn + " moves " + result.Moves;
+                    break;
+                }
+                var pending = game.GetPendingDecisions().FirstOrDefault(d => d.Kind != DecisionKind.Options);
                 var seat = pending == null ? game.CurrentPlayer : seats.Single(s => s.Id == pending.ControllerId);
                 int i = seat == seats[0] ? 0 : 1;
                 if (game.Turn != lastTurn) { lastTurn = game.Turn; actionsThisTurn = 0; }
                 if (pending == null && actionsThisTurn >= MaxActionsPerTurn)
                 {
+                    if (watch != null) watch.Touch("EndTurnCap:P" + (i + 1), game.Turn, result.Moves);
                     if (!game.Process(EndTurnTask.Any(seat))) break;
                     result.Moves++;
                     continue;
                 }
 
+                if (watch != null) watch.Touch((pending != null ? "DecideChoice:P" : "Decide:P") + (i + 1), game.Turn, result.Moves);
                 FairBotState capturedView = null;
-                var watch = Stopwatch.StartNew();
+                var decWatch = Stopwatch.StartNew();
                 var decision = BotDriver.Decide(game, seat.PlayerId, styles[i], v =>
                 {
                     capturedView = v;
                     var gd = pilots[i].Decide(v, new GoldenContext(game.Turn, indices[i], unchecked(997 * game.Turn + indices[i] * 31), profiles[i]));
                     return gd.ToPilotDecision();
                 }, ref indices[i], pilots[i].Options);
-                watch.Stop();
+                decWatch.Stop();
 
-                if (i == 0) latA.Add(watch.Elapsed.TotalMilliseconds);
-                else latB.Add(watch.Elapsed.TotalMilliseconds);
+                if (i == 0) latA.Add(decWatch.Elapsed.TotalMilliseconds);
+                else latB.Add(decWatch.Elapsed.TotalMilliseconds);
 
                 if (decision.Trace.FallbackReason != null)
                 {
@@ -698,9 +1300,37 @@ internal static class WildBench
                     else result.FallbacksB++;
                 }
 
+                int blunderBefore = blunders != null ? blunders.Count : 0;
                 if (trackBlunders && capturedView != null && pending == null)
                     InspectBlunders(capturedView, decision.Task, decks[i], decks[1 - i].Id, blunders);
 
+                if (replay != null && capturedView != null)
+                {
+                    var f = capturedView.Facts;
+                    if (f.Turn != lastReplayTurn || i != lastReplaySeat)
+                    {
+                        lastReplayTurn = f.Turn;
+                        lastReplaySeat = i;
+                        replay.AppendLine(FormatTurnSnapshot(f, i + 1, decks[i].Id));
+                    }
+                    string actionStr = FormatFairAction(f, decision.Task, decision.Trace.FallbackReason);
+                    if (blunders != null && blunders.Count > blunderBefore)
+                    {
+                        var tags = new List<string>();
+                        for (int bi = blunderBefore; bi < blunders.Count; bi++)
+                            tags.Add(blunders[bi].Kind + (string.IsNullOrEmpty(blunders[bi].Detail) ? "" : ":" + blunders[bi].Detail));
+                        actionStr += " [BLUNDER=" + string.Join("|", tags) + "]";
+                    }
+                    replay.AppendLine("    " + actionStr);
+                }
+
+                if (watch != null)
+                {
+                    string act = decision.Task != null ? decision.Task.PlayerTaskType.ToString() : "NULL";
+                    if (decision.Task != null && decision.Task.Source != null && decision.Task.Source.Card != null)
+                        act += ":" + decision.Task.Source.Card.Id;
+                    watch.Touch((pending != null ? "Answer:P" : "Process:P") + (i + 1), game.Turn, result.Moves, act);
+                }
                 if (decision.Task is ChooseTask choice && pending != null)
                 {
                     string error;
@@ -727,16 +1357,118 @@ internal static class WildBench
             {
                 result.Winner = 0;
             }
+            if (replay != null)
+            {
+                replay.AppendLine(string.Format("  RESULT winner={0} turns={1} moves={2} fb1={3} fb2={4}",
+                    result.Winner == 0 ? "DRAW" : ("P" + result.Winner), result.Turns, result.Moves,
+                    result.FallbacksA, result.FallbacksB));
+            }
         }
         catch (Exception ex)
         {
             result.Error = ex.GetType().Name + ": " + ex.Message;
             result.Winner = 0;
+            if (replay != null)
+                replay.AppendLine("  RESULT ERROR " + result.Error);
         }
+        gameWatch.Stop();
+        result.GameMs = gameWatch.Elapsed.TotalMilliseconds;
         result.LatenciesA = latA.ToArray();
         result.LatenciesB = latB.ToArray();
         result.Blunders = blunders;
+        result.Replay = replay != null ? replay.ToString() : null;
         return result;
+    }
+
+    // Strictly uses projected FairFacts; never reads authoritative Game state.
+    private static string FormatTurnSnapshot(FairFacts f, int seatNum, string deckId)
+    {
+        var own = f.Own;
+        var opp = f.Opponent;
+        string wep = own.Weapon != null ? own.Weapon.CardId + ":" + own.Weapon.Attack + "/" + own.Weapon.Durability : "none";
+        string ownBoard = string.Join(",", own.Board.Select(m => (m.CardId ?? "?") + "(" + m.Attack + "/" + m.Health + ")"));
+        string oppBoard = string.Join(",", opp.Board.Select(m => (m.CardId ?? "?") + "(" + m.Attack + "/" + m.Health + ")"));
+        string hand = string.Join(",", own.Hand.Select(c => c.Unknown ? "?" : (c.CardId + "(" + c.Cost + ")")));
+        string quests = string.Join(",", own.Quests.Select(q => (q.CardId ?? "?") + ":" + (q.Tags.ContainsKey(GameTag.QUEST_PROGRESS) ? q.Tags[GameTag.QUEST_PROGRESS] : 0)));
+        return string.Format("  T{0} P{1} ({2}) mana={3}/{4} hp={5}+{6} oppHp={7}+{8} wep={9} ownBoard=[{10}] oppBoard=[{11}] hand=[{12}] quests=[{13}]",
+            f.Turn, seatNum, deckId, own.Mana, own.BaseMana, own.Hero.Health, own.Hero.Armor,
+            opp.Hero.Health, opp.Hero.Armor, wep, ownBoard, oppBoard, hand, quests);
+    }
+
+    private static string FormatFairAction(FairFacts f, PlayerTask task, string fallbackReason)
+    {
+        if (task == null) return "NULL" + (fallbackReason != null ? " [FB=" + fallbackReason + "]" : "");
+        string fb = fallbackReason != null ? " [FB=" + fallbackReason + "]" : "";
+        switch (task.PlayerTaskType)
+        {
+            case PlayerTaskType.PLAY_CARD:
+            {
+                int srcId = task.Source != null ? task.Source.Id : -1;
+                var card = f.Own.Hand.FirstOrDefault(c => c.EntityId == srcId);
+                string cardLabel = card != null ? (card.Unknown ? "?" : card.CardId + "(" + card.Cost + ")") : ("ent" + srcId);
+                string tgt = task.Target != null ? " -> " + DescribeFairEntity(f, task.Target.Id) : "";
+                return "PLAY " + cardLabel + tgt + fb;
+            }
+            case PlayerTaskType.MINION_ATTACK:
+            {
+                string src = task.Source != null ? DescribeFairEntity(f, task.Source.Id) : "?";
+                string tgt = task.Target != null ? DescribeFairEntity(f, task.Target.Id) : "?";
+                return "ATK " + src + " -> " + tgt + fb;
+            }
+            case PlayerTaskType.HERO_ATTACK:
+            {
+                string tgt = task.Target != null ? DescribeFairEntity(f, task.Target.Id) : "?";
+                return "ATK HERO -> " + tgt + fb;
+            }
+            case PlayerTaskType.HERO_POWER:
+            {
+                string tgt = task.Target != null ? " -> " + DescribeFairEntity(f, task.Target.Id) : "";
+                return "HP" + tgt + fb;
+            }
+            case PlayerTaskType.CHOOSE:
+            {
+                if (task is ChooseTask ct && ct.Choices != null)
+                {
+                    var parts = ct.Choices.Select(id => DescribeFairEntity(f, id));
+                    return "CHOOSE [" + string.Join(",", parts) + "]" + fb;
+                }
+                return "CHOOSE" + fb;
+            }
+            case PlayerTaskType.END_TURN:
+                return "END_TURN" + fb;
+            default:
+                return task.PlayerTaskType.ToString() + fb;
+        }
+    }
+
+    private static string DescribeFairEntity(FairFacts f, int entityId)
+    {
+        if (entityId == f.Own.Hero.EntityId) return "OWN_HERO";
+        if (entityId == f.Opponent.Hero.EntityId) return "HERO";
+        var ownM = f.Own.Board.FirstOrDefault(m => m.EntityId == entityId);
+        if (ownM != null) return (ownM.CardId ?? "?") + "(" + ownM.Attack + "/" + ownM.Health + ")";
+        var oppM = f.Opponent.Board.FirstOrDefault(m => m.EntityId == entityId);
+        if (oppM != null) return (oppM.CardId ?? "?") + "(" + oppM.Attack + "/" + oppM.Health + ")";
+        var handC = f.Own.Hand.FirstOrDefault(c => c.EntityId == entityId);
+        if (handC != null) return handC.Unknown ? "?" : handC.CardId;
+        return "ent" + entityId;
+    }
+
+    private static void WriteReplayDump(string outputPath, List<string> replays)
+    {
+        if (string.IsNullOrEmpty(outputPath)) return;
+        var dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using (var w = new StreamWriter(outputPath, append: false, Encoding.UTF8))
+        {
+            w.WriteLine("# WildBench lost-game replay dump (" + replays.Count + " game(s))");
+            for (int i = 0; i < replays.Count; i++)
+            {
+                w.Write(replays[i]);
+                w.WriteLine();
+            }
+        }
+        Console.WriteLine("Wrote lost-game replay dump: " + outputPath + " (" + replays.Count + " game(s))");
     }
 
     // Strictly inspects the pilot's own projected FairBotState; never reads authoritative Game state.
@@ -795,11 +1527,11 @@ internal static class WildBench
                     hits.Add(new BlunderHit { Kind = "premature-dirty-rat", DeckId = deck.Id, OpponentId = oppId, Turn = turn, CardId = cardId, Detail = "no clear in hand" });
             }
 
-            // 6. premature-zola
+            // 6. premature-zola (exempt known high-value cheap targets like Zephrys ULD_003, Brann LOE_077, Dirty Rat CFM_790)
             if (cardId == "LOOT_516" || cardId == "CORE_LOOT_516")
             {
-                if (!own.Board.Any(m => m.Cost >= 4))
-                    hits.Add(new BlunderHit { Kind = "premature-zola", DeckId = deck.Id, OpponentId = oppId, Turn = turn, CardId = cardId, Detail = "no cost>=4 minion" });
+                if (!own.Board.Any(m => m.Cost >= 4 || (m.CardId != null && DeckPlaybook.KnownHighValueBounceTargets.Contains(m.CardId))))
+                    hits.Add(new BlunderHit { Kind = "premature-zola", DeckId = deck.Id, OpponentId = oppId, Turn = turn, CardId = cardId, Detail = "no high-value target" });
             }
 
             // 8. res-pool-pollute
@@ -823,8 +1555,9 @@ internal static class WildBench
                     hits.Add(new BlunderHit { Kind = "kingsbane-break", DeckId = deck.Id, OpponentId = oppId, Turn = turn, CardId = "LOOT_542", Detail = "atk=" + readyAtk + " oppLife=" + oppLife });
             }
 
-            // 9. missed-face-trade
-            if (deck.Tags.Archetype == DeckArchetype.Aggro && task.Target != null && task.Target.Id != opp.Hero.EntityId)
+            // 9. missed-face-trade (exempt Solid Alibi / unrevealed Secrets like Ice Block)
+            if (deck.Tags.Archetype == DeckArchetype.Aggro && !opp.HeroDamageCappedToOne && facts.OpponentSecretCount == 0
+                && task.Target != null && task.Target.Id != opp.Hero.EntityId)
             {
                 var target = opp.Board.FirstOrDefault(m => m.EntityId == task.Target.Id);
                 if (target != null && !target.Taunt)
@@ -976,17 +1709,7 @@ internal static class WildBench
             }
             if (!ctx.LocalDecksById.ContainsKey(id))
             {
-                var local = new LocalDeck(entry.Id, entry.Name, entry.Hero, entry.Name,
-                    "WildBench deck " + entry.Id, NpcDeckLibrary.StyleFor(entry.Tags.Archetype), new string[0],
-                    entry.ExpandedCardIds().ToArray(), entry.Source?.Url, classic: false, wild: true, drafted: false);
-                if (entry.Sideboards.Count != 0)
-                {
-                    local.WithSideboards(entry.Sideboards.Select(board => new LocalSideboard
-                    {
-                        Source = board.Owner,
-                        Cards = board.Cards.SelectMany(c => Enumerable.Repeat(c.Id, c.Count)).ToList()
-                    }), complete: true, allowInactive: true);
-                }
+                var local = BuildLocalDeck(entry);
                 // Validate up front single-threaded so broken sparring/library decks fail immediately.
                 var built = local.Build();
                 int expectedCount = entry.Cards.Sum(c => c.Count);
@@ -995,6 +1718,22 @@ internal static class WildBench
                 ctx.LocalDecksById[id] = local;
             }
         }
+    }
+
+    private static LocalDeck BuildLocalDeck(NpcDeckEntry entry)
+    {
+        var local = new LocalDeck(entry.Id, entry.Name, entry.Hero, entry.Name,
+            "WildBench deck " + entry.Id, NpcDeckLibrary.StyleFor(entry.Tags.Archetype), new string[0],
+            entry.ExpandedCardIds().ToArray(), entry.Source?.Url, classic: false, wild: true, drafted: false);
+        if (entry.Sideboards.Count != 0)
+        {
+            local.WithSideboards(entry.Sideboards.Select(board => new LocalSideboard
+            {
+                Source = board.Owner,
+                Cards = board.Cards.SelectMany(c => Enumerable.Repeat(c.Id, c.Count)).ToList()
+            }), complete: true, allowInactive: true);
+        }
+        return local;
     }
 
     private static void InstallHooks(BenchContext ctx)
@@ -1015,6 +1754,17 @@ internal static class WildBench
 
     private static SkillProfile ResolveSkill(SkillCatalog catalog, string id)
     {
+        if (string.Equals(id, "fast", StringComparison.OrdinalIgnoreCase))
+        {
+            var master = catalog.Find("master");
+            Program.Require(master != null, "unknown base skill tier: master");
+            var mb = master.Budget;
+            var fastBudget = new Budget(10000, 2500, 500, 4, 3, 100, 12,
+                mb.Dedupe, mb.TurnSearchSeconds, mb.TurnWallSeconds, mb.Brain);
+            return new SkillProfile("fast", master.Tier, master.RatingMin, master.RatingMax,
+                fastBudget, 0, 1, master.ReplyBlendScale, new MistakeRule[0], 0)
+                { PersonalityStyle = master.PersonalityStyle };
+        }
         var skill = catalog.Find(id);
         Program.Require(skill != null, "unknown skill tier: " + id);
         return skill;
@@ -1028,6 +1778,7 @@ internal static class WildBench
             return;
         }
         s.Games++;
+        s.TotalGameMs += r.GameMs;
         if (r.Winner == 0) s.Draws++;
         else if ((r.Winner == 1) == targetIsSeat1) s.Wins++;
         else s.Losses++;
@@ -1112,6 +1863,181 @@ internal static class WildBench
             Console.WriteLine(string.Format("  {0,-40} {1,-8} {2,-8} T{3}  {4,2}-{5,2}-{6,2}  WR={7,5:0.0}%  Elo={8,6:0.0}  p95={9,5:0.0}ms  fb={10}",
                 id, d.Tags.Archetype, d.Admission, d.Tags.PowerTier, s.Wins, s.Losses, s.Draws,
                 s.WinRate * 100.0, ratings[id], Percentile(s.Latencies, 0.95), s.Fallbacks));
+        }
+    }
+
+    // =========================================================================
+    // Offline coordinate optimizer (--wild-tune) over PlaybookWeights.Active
+    // =========================================================================
+
+    private static readonly string[] TuneTargetIds =
+    {
+        "npc-wild-kingsbane-rogue",
+        "npc-wild-hostage-waygate-mage",
+        "npc-wild-infinite-shudderwock-shaman",
+        "npc-wild-warlock-discard",
+        "npc-wild-won-discard-warlock",
+        "npc-wild-big-priest"
+    };
+
+    private static readonly string[] TuneSentinelIds =
+    {
+        "npc-wild-priest-shadow-pirate",
+        "npc-wild-xl-blood-dk"
+    };
+
+    private static readonly string[] TuneOpponents =
+    {
+        "npc-wild-priest-shadow-pirate",
+        "npc-wild-paladin-handbuff",
+        "npc-wild-xl-blood-dk"
+    };
+
+    private sealed class TuneParam
+    {
+        public readonly string Name;
+        public readonly Func<PlaybookWeights, double> Get;
+        public readonly Action<PlaybookWeights, double> Set;
+        public readonly double Step;
+        public readonly double Min;
+        public readonly double Max;
+        public TuneParam(string name, Func<PlaybookWeights, double> get, Action<PlaybookWeights, double> set, double step, double min, double max)
+        { Name = name; Get = get; Set = set; Step = step; Min = min; Max = max; }
+    }
+
+    internal static void RunTune(int maxSteps, string skillId)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        var sw = Stopwatch.StartNew();
+        var ctx = LoadContext(null);
+        var skill = ResolveSkill(ctx.Skills, string.IsNullOrEmpty(skillId) ? "fast" : skillId);
+        var fixesOn = MakeFixes(true);
+        var targets = TuneTargetIds.Where(id => ctx.DecksById.ContainsKey(id)).ToArray();
+        var sentinels = TuneSentinelIds.Where(id => ctx.DecksById.ContainsKey(id)).ToArray();
+        var opps = TuneOpponents.Where(id => ctx.DecksById.ContainsKey(id)).ToArray();
+        PrepareDecks(ctx, targets.Concat(sentinels).Concat(opps).Distinct());
+        InstallHooks(ctx);
+        try
+        {
+
+        // Compact coordinate grid covering the key replay-sensitive parameters.
+        var parameters = new[]
+        {
+            new TuneParam("DefenderHoldDampen", w => w.DefenderHoldDampen, (w, v) => w.DefenderHoldDampen = v, 0.15, 0.1, 0.8),
+            new TuneParam("AggressorFaceBoost", w => w.AggressorFaceBoost, (w, v) => w.AggressorFaceBoost = v, 2.5, 2.0, 12.0),
+            new TuneParam("ComboDisruptionBoost", w => w.ComboDisruptionBoost, (w, v) => w.ComboDisruptionBoost = v, 3.0, 2.0, 14.0),
+            new TuneParam("KingsbaneAtkScale", w => w.KingsbaneAtkScale, (w, v) => w.KingsbaneAtkScale = v, 0.6, 1.4, 4.0),
+            new TuneParam("ShudderHoldBonus", w => w.ShudderHoldBonus, (w, v) => w.ShudderHoldBonus = v, 4.0, 8.0, 24.0),
+            new TuneParam("DirtyRatEarlyNoClearHold", w => w.DirtyRatEarlyNoClearHold, (w, v) => w.DirtyRatEarlyNoClearHold = v, 6.0, 16.0, 40.0),
+            new TuneParam("BonewebBoardPenalty", w => w.BonewebBoardPenalty, (w, v) => w.BonewebBoardPenalty = v, 4.0, 6.0, 20.0),
+            new TuneParam("SolidAlibiSaveBonus", w => w.SolidAlibiSaveBonus, (w, v) => w.SolidAlibiSaveBonus = v, 6.0, 8.0, 28.0),
+            new TuneParam("TwoTurnComboLethalBonus", w => w.TwoTurnComboLethalBonus, (w, v) => w.TwoTurnComboLethalBonus = v, 8.0, 14.0, 44.0)
+        };
+
+        Func<PlaybookWeights, (double targetScore, double sentinelScore, int errors)> eval = candidate =>
+        {
+            var prev = PlaybookWeights.Active;
+            PlaybookWeights.Active = candidate;
+            try
+            {
+                var jobs = new List<(string id, bool isSent, int pair, int seat)>();
+                foreach (var tid in targets)
+                    for (int p = 0; p < opps.Length; p++)
+                    { jobs.Add((tid, false, p, 0)); jobs.Add((tid, false, p, 1)); }
+                foreach (var sid in sentinels)
+                    for (int p = 0; p < opps.Length; p++)
+                    { jobs.Add((sid, true, p, 0)); jobs.Add((sid, true, p, 1)); }
+
+                var scores = new double[jobs.Count];
+                int errors = 0;
+                int threads = BenchThreads();
+                Parallel.For(0, jobs.Count, new ParallelOptions { MaxDegreeOfParallelism = threads }, j =>
+                {
+                    var job = jobs[j];
+                    var d = ctx.DecksById[job.id];
+                    var opp = ctx.DecksById[opps[job.pair]];
+                    int seed = StableHash("tune:" + job.id + ":" + opp.Id + ":" + job.pair);
+                    var r = job.seat == 0
+                        ? PlayGame(ctx, d, opp, fixesOn, fixesOn, true, true, skill, ctx.DefaultPersonality, seed, false)
+                        : PlayGame(ctx, opp, d, fixesOn, fixesOn, true, true, skill, ctx.DefaultPersonality, seed, false);
+                    if (r.Error != null)
+                    {
+                        Interlocked.Increment(ref errors);
+                        scores[j] = 0.0;
+                    }
+                    else
+                    {
+                        scores[j] = r.Winner == (job.seat == 0 ? 1 : 2) ? 1.0
+                            : r.Winner == 0 ? 0.5 : 0.0;
+                    }
+                });
+
+                double tw = 0, tc = 0, swSum = 0, sc = 0;
+                for (int j = 0; j < jobs.Count; j++)
+                {
+                    if (jobs[j].isSent) { swSum += scores[j]; sc++; }
+                    else { tw += scores[j]; tc++; }
+                }
+                return (tc > 0 ? tw / tc : 0, sc > 0 ? swSum / sc : 0, errors);
+            }
+            finally
+            {
+                PlaybookWeights.Active = prev;
+            }
+        };
+
+        var best = PlaybookWeights.Default.Clone();
+        var baseRes = eval(best);
+        if (baseRes.errors > 0)
+            throw new InvalidOperationException("WildTune baseline encountered " + baseRes.errors + " error(s)/timeout(s); aborting tuning.");
+        double bestTarget = baseRes.targetScore;
+        double baseSentinel = baseRes.sentinelScore;
+        Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+            "Wild Tune: targets={0} sentinels={1} opps={2} skill={3} steps={4} baseline targetWR={5:0.0}% sentinelWR={6:0.0}% ({7:0.0}s)",
+            targets.Length, sentinels.Length, opps.Length, skill.Id, maxSteps,
+            bestTarget * 100.0, baseSentinel * 100.0, sw.Elapsed.TotalSeconds));
+        Console.Out.Flush();
+
+        int evals = 0;
+        for (int i = 0; i < parameters.Length && evals < maxSteps; i++)
+        {
+            var prm = parameters[i];
+            double orig = prm.Get(best);
+            foreach (double dir in new[] { -1.0, 1.0 })
+            {
+                if (evals >= maxSteps) break;
+                double val = Math.Max(prm.Min, Math.Min(prm.Max, orig + dir * prm.Step));
+                if (Math.Abs(val - orig) < 1e-6) continue;
+                var cand = best.Clone();
+                prm.Set(cand, val);
+                evals++;
+                var res = eval(cand);
+                bool accepted = res.errors == 0 && res.targetScore > bestTarget + 0.01 && res.sentinelScore >= baseSentinel - 0.02;
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "  [{0}/{1}] {2}={3:0.##} (was {4:0.##}) -> targetWR={5:0.0}% sentinelWR={6:0.0}% err={7} {8} ({9:0.0}s)",
+                    evals, maxSteps, prm.Name, val, orig, res.targetScore * 100.0, res.sentinelScore * 100.0, res.errors,
+                    accepted ? "ACCEPT" : "reject", sw.Elapsed.TotalSeconds));
+                Console.Out.Flush();
+                if (accepted)
+                {
+                    best = cand;
+                    bestTarget = res.targetScore;
+                    orig = val;
+                    break;
+                }
+            }
+        }
+
+        Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+            "Wild Tune DONE: best targetWR={0:0.0}% (base {1:0.0}%) elapsed={2:0.0}s",
+            bestTarget * 100.0, baseRes.targetScore * 100.0, sw.Elapsed.TotalSeconds));
+        foreach (var prm in parameters)
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "  {0} = {1:0.##}", prm.Name, prm.Get(best)));
+        Console.Out.Flush();
+        }
+        finally
+        {
+            NpcWorldHooks.Reset();
         }
     }
 

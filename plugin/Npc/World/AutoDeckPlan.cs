@@ -24,11 +24,15 @@ public static class AutoDeckPlan
 
     private static readonly HashSet<string> PlaybookMulliganEngines = new HashSet<string>(StringComparer.Ordinal)
     {
-        "LOOT_542", "LOOT_033", "KAR_089", "LOOT_420", "BT_307", "MAW_016", "REV_923", "ICC_235", "TSC_086"
+        "LOOT_542", "LOOT_033", "TRL_124", "ETC_418", "KAR_089", "OG_109", "ULD_163",
+        "LOOT_420", "BT_307", "MAW_016", "SCH_428", "REV_923", "ICC_235", "KAR_114",
+        "UNG_029", "CORE_BAR_311", "DAL_558", "TSC_086", "CFM_020", "BT_020", "BT_026",
+        "GVG_006", "TTN_920"
     };
     private static readonly HashSet<string> NeverKeepMulligan = new HashSet<string>(StringComparer.Ordinal)
     {
-        "CFM_637", "TRL_300", "GDB_142", "TID_712"
+        "CFM_637", "TRL_300", "GDB_142", "TID_712", "CFM_790", "CORE_CFM_790",
+        "LOOT_516", "CORE_LOOT_516", "SCH_147", "OG_267", "CS2_233"
     };
 
     // Full derivation: CardRoleClassifier roles, curve, archetype -> aggression curve + evaluator weights,
@@ -65,9 +69,9 @@ public static class AutoDeckPlan
             Keep(new MulliganRule(c.CardId, condition: MulliganCondition.EarlyCurve, minimumEarlyPlays: 1));
             if (archetype == DeckArchetype.Aggro || archetype == DeckArchetype.Tempo) Keep(new MulliganRule(c.CardId, Matchup.Control));
         }
-        // Cheap Removal vs Aggro.
+        // Cheap Removal vs Aggro (in Wild, non-Aggro decks also keep <=2-cost removal vs Control class priors since Shadow Pirate Priest is a top aggro deck).
         foreach (var c in cards.Where(c => c.Cost <= 3 && (c.Roles & CardRole.Removal) != 0 && !Minion(c)))
-            Keep(new MulliganRule(c.CardId, Matchup.Aggro));
+            Keep(new MulliganRule(c.CardId, Matchup.Aggro | (usePlaybooks && deck.IsWild && archetype != DeckArchetype.Aggro && c.Cost <= 2 ? Matchup.Control : 0)));
         // One Refill vs Control: exclude cards already kept unconditionally so draw minions don't shadow Crystology/Trusty Companion.
         var refill = cards.Where(c => c.Cost <= 3 && (c.Roles & CardRole.Refill) != 0 && (c.Auto & AutoRole.Quest) == 0
                 && !kept.Contains(c.CardId + "|Any|Always") && !(c.Cost <= 2 && (c.Roles & CardRole.Development) != 0))

@@ -34,6 +34,12 @@ internal static class Program
             if (args.Length >= 1 && args.Length <= 4 && args[0] == "--wild-calibrate") {
                 WildBench.RunCalibrate(args.Length > 1 ? int.Parse(args[1]) : 8, args.Length > 2 ? args[2] : "master", args.Length > 3 ? args[3] : null); return 0;
             }
+            if (args.Length >= 1 && args.Length <= 4 && args[0] == "--extreme-ab") {
+                WildBench.RunExtremeAb(args.Length > 1 ? int.Parse(args[1]) : 4, args.Length > 2 ? args[2] : "master", args.Length > 3 ? args[3] : null); return 0;
+            }
+            if (args.Length >= 1 && args.Length <= 3 && args[0] == "--wild-tune") {
+                WildBench.RunTune(args.Length > 1 ? int.Parse(args[1]) : 10, args.Length > 2 ? args[2] : "fast"); return 0;
+            }
             if (args.Length == 1 && args[0] == "--world")
             {
                 DeckLibrarySuite.Run(); SkillSuite.Run(); QuestSuite.Run(); MistakeTargetSuite.Run(); ZeroCostBlunderSuite.Run(); DuelsDifficultyCurveSuite.Run(); AdaptiveTechSwapsSuite.Run();

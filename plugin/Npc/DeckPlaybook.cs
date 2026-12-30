@@ -21,7 +21,12 @@ public enum PlaybookKind
     FaceClockAggro = 512,
     ResurrectBigCheat = 1024,
     CubeDeathrattle = 2048,
-    DisruptionControl = 4096
+    DisruptionControl = 4096,
+    RazaAnduin = 8192,
+    MiracleSpellDiscount = 16384,
+    QuestlineTempoBurn = 32768,
+    RenoValuePile = 65536,
+    TribalSynergyBoard = 131072
 }
 
 // Declarative, fair-view-only archetype playbook inferred strictly from own decklist + static card definitions.
@@ -102,7 +107,7 @@ public sealed class DeckPlaybook
 
     internal static readonly HashSet<string> KnownDiscardEnablers = new HashSet<string>(StringComparer.Ordinal)
     {
-        "BT_301", "ULD_163", "DMF_119", "LOOT_417", "WON_100", "WON_103", "EX1_308"
+        "BT_301", "ULD_163", "DMF_119", "LOOT_417", "WON_100", "WON_103", "EX1_308", "OG_109"
     };
 
     internal static readonly HashSet<string> KnownDiscardEngines = new HashSet<string>(StringComparer.Ordinal)
@@ -114,14 +119,14 @@ public sealed class DeckPlaybook
     {
         "KAR_089", "BT_300", "BT_301", "RLK_534", "RLK_532", "AT_022", "KAR_205",
         "ULD_163", "DMF_119", "LOOT_417", "SCH_147", "WON_100", "WON_103",
-        "AT_021", "EX1_308"
+        "AT_021", "EX1_308", "OG_109", "WON_096", "BOT_568"
     };
 
     internal static readonly HashSet<string> KnownResurrectOrCheat = new HashSet<string>(StringComparer.Ordinal)
     {
         "ICC_235", "ICC_213", "LOOT_507", "DAL_724", "BRM_017",
         "KAR_114", "DAL_052", "BOT_099", "GVG_029", "REV_923",
-        "CS2_038", "FP1_025", "WON_335"
+        "CS2_038", "FP1_025", "WON_335", "TRL_097", "GIL_813"
     };
 
     internal static readonly HashSet<string> KnownResurrectSpells = new HashSet<string>(StringComparer.Ordinal)
@@ -202,6 +207,55 @@ public sealed class DeckPlaybook
         "LOOT_368", "LOOT_306", "FP1_012", "EX1_016", "CORE_EX1_016", "GVG_021", "REV_923", "LOOT_353"
     };
 
+    internal static readonly HashSet<string> KnownOneManaQuests = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "UNG_028", "SW_091", "SW_039", "SW_322", "SW_428", "SW_028", "SW_433"
+    };
+
+    internal static readonly HashSet<string> KnownQuestlineRewards = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "SW_091t4", "SW_039t3_t", "SW_322t4", "SW_428t4", "SW_028t5", "SW_433t3"
+    };
+
+    internal static readonly HashSet<string> KnownHighValueBounceTargets = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "ULD_003", "LOE_077", "CFM_790", "CORE_CFM_790", "TSC_908", "RLK_222",
+        "LOE_011", "CORE_LOE_011", "WW_0700", "WC_030", "REV_238", "FP1_030",
+        "GIL_820", "LOOT_358", "CFM_668", "DED_509", "SW_115", "BAR_860",
+        "AV_255", "TTN_800", "TTN_429", "TTN_960", "TTN_858", "VAC_507",
+        "RLK_803", "TSC_087", "BAR_748", "TOY_375", "CFM_020", "ICC_830"
+    };
+
+    internal static readonly HashSet<string> KnownTotemPayoffs = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "REV_921", "REV_917", "ULD_413", "OG_028", "REV_838", "ULD_171", "EX1_244", "WORK_011", "DEEP_008"
+    };
+
+    internal static readonly HashSet<string> KnownMechEngines = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "GVG_006", "TSC_642", "TSC_649", "TTN_920"
+    };
+
+    internal static readonly HashSet<string> KnownLibramReducers = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "BT_020", "BT_026", "VAC_460", "VAC_330"
+    };
+
+    internal static readonly HashSet<string> KnownLibramCards = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "BT_020", "BT_026", "BT_025", "BT_024", "BT_011", "VAC_460", "VAC_330", "MIS_709"
+    };
+
+    internal static readonly HashSet<string> KnownRenoAnchors = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "LOE_011", "CORE_LOE_011", "ULD_003", "WW_0700"
+    };
+
+    internal static readonly HashSet<string> KnownMiracleEngines = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "EX1_095", "VAC_507", "EX1_612"
+    };
+
     public static DeckPlaybook Infer(IEnumerable<string> cardIds, bool isAggro = false, bool isCombo = false)
     {
         if (cardIds == null) return Empty;
@@ -240,6 +294,11 @@ public sealed class DeckPlaybook
 
         int discardCount = 0;
         int pirateCount = 0;
+        int mechCount = 0;
+        int totemPayoffCount = 0;
+        int libramCount = 0;
+        int libramReducerCount = 0;
+        int cheapSpellCount = 0;
         bool hasResurrectCheat = false;
         bool hasDisruption = false;
 
@@ -260,12 +319,17 @@ public sealed class DeckPlaybook
             if (KnownComboPieces.Contains(id)) combos.Add(id);
             if (KnownResurrectOrCheat.Contains(id)) hasResurrectCheat = true;
             if (KnownDisruptionCards.Contains(id)) { hasDisruption = true; disruption.Add(id); }
+            if (KnownTotemPayoffs.Contains(id)) totemPayoffCount++;
+            if (KnownLibramCards.Contains(id)) libramCount++;
+            if (KnownLibramReducers.Contains(id)) libramReducerCount++;
 
             var card = Cards.FromId(id);
             if (card == null || card.Type == CardType.INVALID) continue;
+            if (card.Type == CardType.SPELL && card.Cost <= 2) cheapSpellCount++;
             if (card.Type == CardType.MINION)
             {
                 if (card.IsRace(Race.PIRATE)) pirateCount++;
+                if (card.IsRace(Race.MECHANICAL)) mechCount++;
                 bool hasDr = card.Power?.DeathrattleTask != null;
                 if (card.Cost >= 7 || (card.Cost >= 6 && (hasDr || card.IsRace(Race.DEMON) || card.Taunt)))
                     resurrectPayoffs.Add(id);
@@ -291,6 +355,27 @@ public sealed class DeckPlaybook
 
         if (hasDisruption)
             kinds |= PlaybookKind.DisruptionControl;
+
+        bool hasRenoAnchor = HasId("LOE_011") || HasId("CORE_LOE_011") || HasId("ULD_003") || HasId("WW_0700");
+        if (hasRenoAnchor)
+            kinds |= PlaybookKind.RenoValuePile;
+
+        if ((HasId("CFM_020") && HasId("ICC_830")) || (HasId("ICC_830") && hasRenoAnchor))
+            kinds |= PlaybookKind.RazaAnduin;
+
+        if (HasId("EX1_095") || HasId("VAC_507") || libramReducerCount >= 2
+            || (HasId("EX1_612") && cheapSpellCount >= 4)
+            || (HasId("EX1_145") && HasId("SW_446") && cheapSpellCount >= 3))
+            kinds |= PlaybookKind.MiracleSpellDiscount;
+
+        if (HasId("SW_322") || HasId("SW_428") || HasId("SW_028") || HasId("SW_433"))
+            kinds |= PlaybookKind.QuestlineTempoBurn;
+
+        bool hasMechEngine = HasId("GVG_006") || HasId("TSC_642") || HasId("TSC_649") || HasId("TTN_920");
+        if ((HasId("GIL_692") && totemPayoffCount >= 2)
+            || (hasMechEngine && mechCount >= 6)
+            || libramCount >= 3)
+            kinds |= PlaybookKind.TribalSynergyBoard;
 
         if (kinds == PlaybookKind.None) return Empty;
 
@@ -320,11 +405,19 @@ public sealed class DeckPlaybook
             string cid = source.CardId;
             double bonus = 0;
 
+            // Always prioritize 1-mana Quests / Questlines and completed Questline rewards first.
+            if (KnownOneManaQuests.Contains(cid))
+                bonus += 30;
+            else if (KnownQuestlineRewards.Contains(cid))
+                bonus += 28;
+
             // Setup/enablers first.
-            if (playbook.Has(PlaybookKind.DiscardSynergy) && KnownDiscardEngines.Contains(cid))
+            if (playbook.Has(PlaybookKind.DiscardSynergy))
             {
-                if (HandContainsAny(hand, KnownDiscardEnablers, source.EntityId))
+                if (KnownDiscardEngines.Contains(cid) && HandContainsAny(hand, KnownDiscardEnablers, source.EntityId))
                     bonus += 18;
+                else if (cid == "SCH_147" && (HandContainsAny(hand, KnownDiscardEnablers, source.EntityId) || DeckContainsAny(facts.OwnDeckKnowledge, KnownDiscardEnablers)))
+                    bonus -= 16;
             }
 
             if (KnownSpellChainEnablers.Contains(cid))
@@ -339,6 +432,22 @@ public sealed class DeckPlaybook
                 }
                 if (hasFollowup) bonus += 16;
             }
+
+            if (playbook.Has(PlaybookKind.RazaAnduin) && cid == "CFM_020")
+                bonus += 20;
+
+            if (playbook.Has(PlaybookKind.MiracleSpellDiscount))
+            {
+                if ((cid == "EX1_095" || cid == "VAC_507") && HasCheapSpellInHand(hand, source.EntityId))
+                    bonus += 18;
+                else if (KnownLibramReducers.Contains(cid))
+                    bonus += 18;
+                else if ((cid == "BT_025" || cid == "BT_011") && HandContainsAny(hand, KnownLibramReducers, source.EntityId))
+                    bonus -= 14;
+            }
+
+            if (playbook.Has(PlaybookKind.TribalSynergyBoard) && KnownMechEngines.Contains(cid) && HasCheapMechInHand(hand, source.EntityId))
+                bonus += 16;
 
             if (playbook.Has(PlaybookKind.HolyWrathCombo))
             {
@@ -367,10 +476,7 @@ public sealed class DeckPlaybook
             }
 
             if (KnownSurvivalStalls.Contains(cid) && own.EffectiveLife <= 15)
-                bonus += 18;
-
-            if (playbook.Has(PlaybookKind.DemonSeedQuest) && cid == "SW_091t4")
-                bonus += 25;
+                bonus += 22;
 
             // Face burn priority when in 2-turn lethal reach for FaceClockAggro.
             if (playbook.Has(PlaybookKind.FaceClockAggro)
@@ -391,9 +497,9 @@ public sealed class DeckPlaybook
             if (playbook.Has(PlaybookKind.DisruptionControl))
             {
                 if ((cid == "CFM_790" || cid == "CORE_CFM_790") && facts.Turn <= 4 && own.EffectiveLife > 14)
-                    bonus -= 15;
+                    bonus -= 18;
                 else if ((cid == "LOOT_516" || cid == "CORE_LOOT_516") && !HasHighValueFriendlyMinion(board))
-                    bonus -= 14;
+                    bonus -= 16;
             }
 
             if (playbook.Has(PlaybookKind.WaygateSpellChain) && cid == "UNG_028t")
@@ -403,6 +509,17 @@ public sealed class DeckPlaybook
             }
 
             return bonus;
+        }
+
+        if (action.Type == PlayerTaskType.HERO_POWER && own.HeroPower != null)
+        {
+            if (playbook.Has(PlaybookKind.RazaAnduin) && own.HeroPower.CardId == "ICC_830p" && hand.Count > 0)
+                return 18;
+            if (playbook.Has(PlaybookKind.QuestlineTempoBurn) && HasQuestEffect(own, "SW_322e2"))
+                return 16;
+            if (playbook.Has(PlaybookKind.TribalSynergyBoard) && own.HeroPower.Cost <= 1 && board.Count < 7
+                && HandContainsAny(hand, KnownTotemPayoffs, -1))
+                return 14;
         }
 
         if ((action.Type == PlayerTaskType.MINION_ATTACK || action.Type == PlayerTaskType.HERO_ATTACK)
@@ -428,16 +545,19 @@ public sealed class DeckPlaybook
         if (own.DeckOrderedHighToLow) return "setup";
         if (playbook.Has(PlaybookKind.KingsbaneWeapon) && own.Weapon != null && own.Weapon.CardId == "LOOT_542" && own.Weapon.Attack >= 3)
             return "setup";
-        if (playbook.Has(PlaybookKind.DemonSeedQuest))
-        {
-            for (int i = 0; i < own.QuestEffects.Count; i++)
-                if (own.QuestEffects[i].CardId == "SW_091t5") return "setup";
-        }
+        if (playbook.Has(PlaybookKind.DemonSeedQuest) && HasQuestEffect(own, "SW_091t5"))
+            return "setup";
+        if (playbook.Has(PlaybookKind.QuestlineTempoBurn) && HasQuestEffect(own, "SW_322e2"))
+            return "setup";
+        if (playbook.Has(PlaybookKind.RazaAnduin) && own.HeroPower != null && own.HeroPower.CardId == "ICC_830p")
+            return "setup";
         for (int i = 0; i < own.Board.Count; i++)
         {
             string cid = own.Board[i].CardId;
             if (cid == "KAR_089" || cid == "BT_255" || cid == "LOE_077" || cid == "SW_115"
-                || cid == "BAR_860" || cid == "EX1_608" || cid == "LOOT_161")
+                || cid == "BAR_860" || cid == "EX1_608" || cid == "LOOT_161"
+                || cid == "EX1_095" || cid == "VAC_507" || cid == "GVG_006" || cid == "TSC_642"
+                || cid == "TTN_920" || cid == "BT_020" || cid == "BT_026")
                 return "setup";
         }
         if (own.Weapon != null && own.Weapon.CardId == "LOOT_420") return "setup";
@@ -449,7 +569,9 @@ public sealed class DeckPlaybook
             string cid = c.CardId;
             if (cid == "GIL_820" || cid == "EX1_365" || cid == "UNG_028t" || cid == "BT_255"
                 || cid == "VAC_501" || cid == "EX1_050" || cid == "WW_0700"
-                || cid == "OG_133" || cid == "ICC_831" || cid == "AV_317")
+                || cid == "OG_133" || cid == "ICC_831" || cid == "AV_317"
+                || cid == "CFM_020" || cid == "ICC_830" || cid == "LOE_011" || cid == "CORE_LOE_011"
+                || cid == "ULD_003" || cid == "EX1_095" || cid == "VAC_507")
                 return "combo-hold";
         }
 
@@ -496,15 +618,55 @@ public sealed class DeckPlaybook
         return false;
     }
 
+    private static bool DeckContainsAny(IReadOnlyDictionary<string, int> deck, HashSet<string> ids)
+    {
+        if (deck == null) return false;
+        foreach (var kv in deck)
+            if (kv.Value > 0 && ids.Contains(kv.Key)) return true;
+        return false;
+    }
+
+    private static bool HasQuestEffect(FairPlayer own, string cardId)
+    {
+        for (int i = 0; i < own.QuestEffects.Count; i++)
+            if (own.QuestEffects[i].CardId == cardId) return true;
+        return false;
+    }
+
+    private static bool HasCheapSpellInHand(IReadOnlyList<FairCard> hand, int excludeEntityId)
+    {
+        for (int i = 0; i < hand.Count; i++)
+        {
+            var c = hand[i];
+            if (!c.Unknown && c.EntityId != excludeEntityId && c.Type == CardType.SPELL && c.Cost <= 2)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasCheapMechInHand(IReadOnlyList<FairCard> hand, int excludeEntityId)
+    {
+        for (int i = 0; i < hand.Count; i++)
+        {
+            var c = hand[i];
+            if (!c.Unknown && c.EntityId != excludeEntityId && c.Type == CardType.MINION && c.Cost <= 3)
+            {
+                var def = Cards.FromId(c.CardId);
+                if (def != null && def.IsRace(Race.MECHANICAL)) return true;
+            }
+        }
+        return false;
+    }
+
     private static bool HasHighValueFriendlyMinion(IReadOnlyList<FairCard> board)
     {
         for (int i = 0; i < board.Count; i++)
         {
             var m = board[i];
             if (m.Unknown || m.Untouchable) continue;
-            if (m.Cost >= 4 || KnownComboPieces.Contains(m.CardId) || KnownShudderCopy.Contains(m.CardId)
-                || KnownShudderBounce.Contains(m.CardId) || KnownShudderPayoffs.Contains(m.CardId)
-                || KnownDisruptionCards.Contains(m.CardId))
+            if (m.Cost >= 4 || KnownHighValueBounceTargets.Contains(m.CardId) || KnownComboPieces.Contains(m.CardId)
+                || KnownShudderCopy.Contains(m.CardId) || KnownShudderBounce.Contains(m.CardId)
+                || KnownShudderPayoffs.Contains(m.CardId) || KnownDisruptionCards.Contains(m.CardId))
                 return true;
         }
         return false;

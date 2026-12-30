@@ -180,14 +180,16 @@ internal static class WildPlaybookFairnessTests
             CounteredPolkeltAndOrderInTheCourtSemantics,
             DeadMinionIdsExcludesBurnedAndCounteredMinions,
             IncrementalHistorySummaryCachingAndReplyIsolation,
-            ExtraTurnsDetectedAcrossLegacyAndTurnQueuePaths
+            ExtraTurnsDetectedAcrossLegacyAndTurnQueuePaths,
+            NewFivePlaybooksAndPostureFairViewInvariance,
+            TimeWarpExtraTurnLookaheadFairViewInvariance
         })
         {
             try { test(); Console.WriteLine("PASS wild playbook fairness: " + test.Method.Name); }
             catch (Exception e) { failures.Add(test.Method.Name + ": " + e); }
         }
         Check(failures.Count == 0, string.Join("\n\n", failures));
-        Console.WriteLine("PASS wild playbook fairness: all 4 FairPlayer fields + 13 playbooks fair-view invariant, DeckOrderedHighToLow privacy/reset/ordering, Okani counter, death filtering, incremental cache, extra-turn queue, UnfairFullInfo");
+        Console.WriteLine("PASS wild playbook fairness: all 4 FairPlayer fields + 18 playbooks fair-view invariant, DeckOrderedHighToLow privacy/reset/ordering, Okani counter, death filtering, incremental cache, extra-turn queue, UnfairFullInfo");
     }
 
     // 1a. Real history with deaths on both sides, public plays on both sides, opponent-played unrevealed secrets
@@ -355,10 +357,27 @@ internal static class WildPlaybookFairnessTests
             new PlaybookFixture(PlaybookKind.DisruptionControl, CardClass.MAGE,
                 deckIds: new[] { "WW_0700", "CFM_790", "WC_030", "FP1_030", "LOOT_516", "CS2_024" },
                 handIds: new[] { "CFM_790", "FP1_030", "LOOT_516" },
-                boardIds: new[] { "CS2_182" })
+                boardIds: new[] { "CS2_182" }),
+            new PlaybookFixture(PlaybookKind.RazaAnduin, CardClass.PRIEST,
+                deckIds: new[] { "CFM_020", "ICC_830", "LOE_011", "CS2_231" },
+                handIds: new[] { "CFM_020", "ICC_830", "CS2_231" }),
+            new PlaybookFixture(PlaybookKind.MiracleSpellDiscount, CardClass.ROGUE,
+                deckIds: new[] { "EX1_095", "EX1_145", "CS2_008", "CS2_182" },
+                handIds: new[] { "CS2_008", "CS2_008" },
+                boardIds: new[] { "EX1_095" }),
+            new PlaybookFixture(PlaybookKind.QuestlineTempoBurn, CardClass.HUNTER,
+                deckIds: new[] { "SW_322", "CS2_029", "CS2_182" },
+                handIds: new[] { "SW_322", "CS2_029" }),
+            new PlaybookFixture(PlaybookKind.RenoValuePile, CardClass.WARLOCK,
+                deckIds: new[] { "LOE_011", "ULD_003", "CS2_182" },
+                handIds: new[] { "LOE_011", "ULD_003" }),
+            new PlaybookFixture(PlaybookKind.TribalSynergyBoard, CardClass.SHAMAN,
+                deckIds: new[] { "GIL_692", "REV_921", "OG_028", "CS2_182" },
+                handIds: new[] { "REV_921", "OG_028" },
+                boardIds: new[] { "CS2_052" })
         };
 
-        // Ensure all 13 non-None PlaybookKind flags are covered.
+        // Ensure all 18 non-None PlaybookKind flags are covered.
         PlaybookKind covered = PlaybookKind.None;
         foreach (var f in fixtures) covered |= f.Kind;
         foreach (PlaybookKind k in Enum.GetValues(typeof(PlaybookKind)))
@@ -1184,5 +1203,119 @@ internal static class WildPlaybookFairnessTests
             Check(view.Facts.Opponent.ExtraTurnsLeft == 1,
                 "Two consecutive queued opponent turns must report Opponent.ExtraTurnsLeft == 1, got " + view.Facts.Opponent.ExtraTurnsLeft);
         }
+    }
+
+    // All 5 new v2 DeckPlaybook kinds + ClassifyOpponentPosture/ResolveBeatdownRole must depend ONLY on fair-view info.
+    private static void NewFivePlaybooksAndPostureFairViewInvariance()
+    {
+        var fixtures = new[]
+        {
+            new PlaybookFixture(PlaybookKind.RazaAnduin, CardClass.PRIEST,
+                deckIds: new[] { "CFM_020", "ICC_830", "LOE_011", "CS2_231" },
+                handIds: new[] { "CFM_020", "ICC_830", "CS2_231" }),
+            new PlaybookFixture(PlaybookKind.MiracleSpellDiscount, CardClass.ROGUE,
+                deckIds: new[] { "EX1_095", "EX1_145", "CS2_008", "CS2_182" },
+                handIds: new[] { "CS2_008", "CS2_008" },
+                boardIds: new[] { "EX1_095" }),
+            new PlaybookFixture(PlaybookKind.QuestlineTempoBurn, CardClass.HUNTER,
+                deckIds: new[] { "SW_322", "CS2_029", "CS2_182" },
+                handIds: new[] { "SW_322", "CS2_029" }),
+            new PlaybookFixture(PlaybookKind.RenoValuePile, CardClass.WARLOCK,
+                deckIds: new[] { "LOE_011", "ULD_003", "CS2_182" },
+                handIds: new[] { "LOE_011", "ULD_003" }),
+            new PlaybookFixture(PlaybookKind.TribalSynergyBoard, CardClass.SHAMAN,
+                deckIds: new[] { "GIL_692", "REV_921", "OG_028", "CS2_182" },
+                handIds: new[] { "REV_921", "OG_028" },
+                boardIds: new[] { "CS2_052" })
+        };
+
+        foreach (var fx in fixtures)
+        {
+            var pb = DeckPlaybook.Infer(fx.DeckIds, fx.IsAggro, fx.IsCombo);
+            Check(pb.Has(fx.Kind), fx.Kind + " was not inferred from its deck fixture");
+            var plan = MakePlan("fair-v2-" + fx.Kind, pb);
+
+            var gameA = CreateMatch(fx.Class, 1, fx.DeckIds, new[] { "CS2_182", "CS2_200" }, randomSeed: 31);
+            var oppA = gameA.CurrentPlayer;
+            var ownA = oppA.Opponent;
+            // Opponent plays one public card (same in both twins) and keeps hidden hand cards (swapped in twin B).
+            var oppPublic = Entity.FromCard(oppA, Cards.FromId("CS2_231"), zone: oppA.HandZone);
+            Check(gameA.Process(PlayCardTask.Minion(oppA, oppPublic)), "opp public play");
+            var oppSecA = Entity.FromCard(oppA, Cards.FromId(SecretA), zone: oppA.HandZone);
+            Check(gameA.Process(PlayCardTask.Spell(oppA, oppSecA)), "opp secret A");
+            foreach (var h in new[] { "CS2_200", "EX1_414" }) Entity.FromCard(oppA, Cards.FromId(h), zone: oppA.HandZone);
+            Check(gameA.Process(EndTurnTask.Any(oppA)) && gameA.CurrentPlayer == ownA, "advance to own turn");
+            foreach (var c in ownA.HandZone.ToArray()) { ownA.HandZone.Remove(c); ownA.SetasideZone.Add(c); }
+            ownA.BaseMana = 10; ownA.UsedMana = 0;
+            foreach (var hid in fx.HandIds) Entity.FromCard(ownA, Cards.FromId(hid), zone: ownA.HandZone);
+            foreach (var bid in fx.BoardIds) Entity.FromCard(ownA, Cards.FromId(bid), zone: ownA.BoardZone);
+
+            var gameB = BuildHiddenTwin(gameA, 1, SecretB);
+            var viewA = FairBotState.Create(gameA, 1, 701, DeckStyle.Combo, GoldenOptions());
+            var viewB = FairBotState.Create(gameB, 1, 701, DeckStyle.Combo, GoldenOptions());
+            var eval = new DeckPlanEvaluator(plan);
+            eval.SetOpponentEvidence(viewA.Facts.Opponent.Class, viewA.Facts.Opponent.PlayedCardIds);
+            var evalB = new DeckPlanEvaluator(plan);
+            evalB.SetOpponentEvidence(viewB.Facts.Opponent.Class, viewB.Facts.Opponent.PlayedCardIds);
+
+            Check(eval.ClassifyOpponentPosture(viewA.Facts.Opponent) == evalB.ClassifyOpponentPosture(viewB.Facts.Opponent),
+                fx.Kind + ": ClassifyOpponentPosture leaked hidden state");
+            Check(viewA.Evaluate(eval) == viewB.Evaluate(evalB),
+                fx.Kind + ": Evaluate diverged on hidden twin");
+        }
+    }
+
+    // Time Warp 2nd-turn lookahead (ReplyModel extraTurnBeam) must execute within SearchAllowance,
+    // distinguish lethal vs non-lethal extra turns, and produce identical scores across hidden twins.
+    private static void TimeWarpExtraTurnLookaheadFairViewInvariance()
+    {
+        var deck = new[] { "UNG_028", "UNG_028t", "CS2_029", "CS2_182" };
+        var pb = DeckPlaybook.Infer(deck, isCombo: true);
+        var plan = MakePlan("fair-tw-extra", pb);
+        var profile = MakeProfile("fair-tw", plan.Id, unfair: false);
+
+        (double valA, double valB, int nodesA) RunCase(int oppHp, int replyNodes, int samples)
+        {
+            var gameA = CreateMatch(CardClass.MAGE, 1, deck, new[] { "CS2_182", "CS2_200" }, randomSeed: 47);
+            var oppA = gameA.CurrentPlayer;
+            var ownA = oppA.Opponent;
+            Entity.FromCard(oppA, Cards.FromId("CS2_200"), zone: oppA.HandZone);
+            Entity.FromCard(oppA, Cards.FromId("EX1_414"), zone: oppA.HandZone);
+            Check(gameA.Process(EndTurnTask.Any(oppA)) && gameA.CurrentPlayer == ownA, "advance to own turn");
+            foreach (var c in ownA.HandZone.ToArray()) { ownA.HandZone.Remove(c); ownA.SetasideZone.Add(c); }
+            ownA.BaseMana = 10; ownA.UsedMana = 0;
+            oppA.Hero.Damage = Math.Max(0, 30 - oppHp);
+            Entity.FromCard(ownA, Cards.FromId("CS2_182"), zone: ownA.BoardZone);
+            var tw = Entity.FromCard(ownA, Cards.FromId("UNG_028t"), zone: ownA.HandZone);
+            Entity.FromCard(ownA, Cards.FromId("CS2_029"), zone: ownA.HandZone);
+            Check(gameA.Process(PlayCardTask.Spell(ownA, tw)), "cast Time Warp A");
+
+            var gameB = BuildHiddenTwin(gameA, 1, SecretB);
+            var viewA = FairBotState.Create(gameA, 1, 888, DeckStyle.Combo, GoldenOptions());
+            var viewB = FairBotState.Create(gameB, 1, 888, DeckStyle.Combo, GoldenOptions());
+            var eval = new DeckPlanEvaluator(plan);
+
+            var jobA = new ReplyJob(viewA, profile, 99, eval, viewA.Facts.Opponent.PlayedCardIds, replyNodes, samples: samples);
+            var jobB = new ReplyJob(viewB, profile, 99, eval, viewB.Facts.Opponent.PlayedCardIds, replyNodes, samples: samples);
+            while (!jobA.IsDone) jobA.StepNode();
+            while (!jobB.IsDone) jobB.StepNode();
+            int allowance = ReplyModel.SearchAllowance(samples, replyNodes);
+            Check(jobA.Nodes <= allowance, $"extra-turn ReplyJob exceeded SearchAllowance ({jobA.Nodes} > {allowance})");
+            Check(jobA.Value == jobB.Value,
+                $"Time Warp extra-turn ReplyJob diverged across hidden twin ({jobA.Value} vs {jobB.Value})");
+            return (jobA.Value, jobB.Value, jobA.Nodes);
+        }
+
+        // Lethal extra turn (opp at 10 HP vs 4/5 Yeti + 6-dmg Fireball) must actually run extraTurnBeam and credit >= 850.
+        var lethal = RunCase(oppHp: 10, replyNodes: 80, samples: 2);
+        var nonLethal = RunCase(oppHp: 30, replyNodes: 80, samples: 2);
+        Check(lethal.nodesA > 1, "extraTurnBeam must execute (nodes > 1), got " + lethal.nodesA);
+        Check(lethal.valA >= 850.0, "lethal extra turn must credit >= 850.0, got " + lethal.valA);
+        Check(nonLethal.valA < 850.0, "non-lethal extra turn must stay < 850.0, got " + nonLethal.valA);
+
+        // Small budget and samples=0 must strictly respect SearchAllowance(samples, replyNodes).
+        RunCase(oppHp: 10, replyNodes: 8, samples: 1);
+        var zeroSamples = RunCase(oppHp: 10, replyNodes: 80, samples: 0);
+        Check(zeroSamples.nodesA == 1, "samples=0 must not spawn extraTurnBeam, got nodes=" + zeroSamples.nodesA);
     }
 }
