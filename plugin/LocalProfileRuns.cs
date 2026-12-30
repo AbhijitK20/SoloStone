@@ -579,7 +579,8 @@ public sealed partial class LocalProfile
         if (state.Offer != null)
             throw new InvalidOperationException("Choose the pending Duels reward before the next match.");
         int matchNumber = state.CompletedMatches + 1;
-        DuelsOpponent opponent = matchmaker.Choose(state.Seed, state.BossesDefeated, state.Losses, matchNumber);
+        DuelsOpponent opponent = matchmaker.Choose(state.Seed, state.BossesDefeated, state.Losses, matchNumber,
+            heroic: state.Heroic, difficultyId: NpcDifficultyIds.Resolve(next.NpcDifficulty));
         EncounterSpec spec = opponent.ToSpec(engine.Definition, state, engine,
             playerDuelsRating: state.Heroic ? slot.PaidRating : slot.CasualRating);
         slot.FightId = Guid.NewGuid().ToString();
