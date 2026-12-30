@@ -477,6 +477,33 @@ internal static partial class Program
         Check(NativeHistory(capture).Any(r => r.HasTagChange && r.TagChange.Entity == faceless.Id
             && r.TagChange.Tag == 4790 && r.TagChange.Value == 1),
             "transform-copy replays fourth-pip unavailable tag (4790=1) via CopyCompletionTags");
+        // Exercise remaining two Titan abilities on subsequent turns and verify TITAN_ABILITY_USED_1 and TITAN_ABILITY_USED_2 reach the wire.
+        foreach (var (abilityIdx, spentTag, label) in new[]
+        {
+            (0, GameTag.TITAN_ABILITY_USED_1, "TITAN_ABILITY_USED_1"),
+            (1, GameTag.TITAN_ABILITY_USED_2, "TITAN_ABILITY_USED_2")
+        })
+        {
+            Check(g.Process(EndTurnTask.Any(g.Player1)) && g.Process(EndTurnTask.Any(g.Player2)),
+                $"advance turn before {label}");
+            FlushHistory(match);
+            typeof(NativeMatch).GetMethod("SendHumanOptions", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(match, null);
+            var turnOpts = capture.Last<AllOptions>(14);
+            int idx = turnOpts.Options.FindIndex(o => o.MainOption?.Id == eonar.Id);
+            Check(idx >= 0, $"Titan option available before {label}");
+            int subIdx = turnOpts.Options[idx].SubOptions.FindIndex(s => s.Id == actorIds[abilityIdx]);
+            Check(subIdx >= 0, $"Titan sub-option available for {label}");
+            capture.Packets.Clear();
+            match.SendOption(turnOpts.Id, idx, 0, subIdx, 0);
+            var rows = NativeHistory(capture);
+            Check(rows.Any(r => r.HasTagChange && r.TagChange.Entity == eonar.Id
+                && r.TagChange.Tag == (int)spentTag && r.TagChange.Value == 1),
+                $"wire TAG_CHANGE emits {label}=1 on Titan body");
+            Check(rows.Any(r => r.HasTagChange && r.TagChange.Entity == actorIds[abilityIdx]
+                && r.TagChange.Tag == 1020 && r.TagChange.Value == 1),
+                $"wire TAG_CHANGE emits LITERALLY_UNPLAYABLE=1 on used ability actor for {label}");
+        }
+        Check(TitanRules.UsedAbilities(eonar) == 3, "all three Titan abilities marked used");
         capture.Packets.Clear();
         eonar.Silence();
         FlushHistory(match);

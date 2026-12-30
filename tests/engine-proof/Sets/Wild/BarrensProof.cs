@@ -497,6 +497,47 @@ internal static class BarrensProof
         Check(g.Player2.HandZone.Count == p2HandBefore && g.Player2.HandZone.Any(p => p.Id == target.Id),
             "BAR_080 returns board minion to hand");
 
+        // Buffed/damaged board minion resets cleanly when bounced; handbuffs on replacement survive onto board.
+        var gBuff = NewGame();
+        var boardTarget = Summon(gBuff.Player2, "CS2_182"); // 4/5 Chillwind Yeti
+        int baseAtk = boardTarget.Card.ATK;
+        int baseHealth = boardTarget.Card.Health;
+        Generic.AddEnchantmentBlock(gBuff, Cards.FromId("CS2_087e"), boardTarget, boardTarget); // +3/+0 Blessing of Might
+        boardTarget.Damage = 2;
+        Check(boardTarget.AttackDamage == baseAtk + 3 && boardTarget.Damage == 2,
+            "BAR_080 setup: board minion is buffed and damaged");
+        var handMinion = (Minion)PutInHand(gBuff.Player2, "CS2_120"); // 2/3 River Crocolisk
+        foreach (var extra in gBuff.Player2.HandZone.Where(x => x.Id != handMinion.Id).ToArray())
+            gBuff.Player2.HandZone.Remove(extra);
+        int handBaseAtk = handMinion.Card.ATK;
+        int handBaseHealth = handMinion.Card.Health;
+        Generic.AddEnchantmentBlock(gBuff, Cards.FromId("CS2_087e"), handMinion, handMinion); // +3/+0 handbuff
+        int handEntriesBefore = gBuff.HistoryFacts.Query.HandEntries().Count(f => f.EntityId == boardTarget.Id);
+        Play(gBuff, PutInHand(gBuff.Player1, "BAR_080"), boardTarget);
+        Check(gBuff.Player2.HandZone.Contains(boardTarget), "BAR_080 bounced buffed target to hand");
+        Check(boardTarget.AttackDamage == baseAtk && boardTarget.BaseHealth == baseHealth && boardTarget.Damage == 0
+            && (boardTarget.AppliedEnchantments?.Count ?? 0) == 0,
+            $"BAR_080 resets bounced minion buffs/enchantments/damage (atk={boardTarget.AttackDamage}, hp={boardTarget.BaseHealth}, dmg={boardTarget.Damage}, ench={boardTarget.AppliedEnchantments?.Count ?? 0})");
+        Check(gBuff.HistoryFacts.Query.HandEntries().Count(f => f.EntityId == boardTarget.Id) == handEntriesBefore + 1,
+            "BAR_080 records Facts.HandEntry for bounced minion");
+        Check(handMinion.Zone == gBuff.Player2.BoardZone
+            && handMinion.AttackDamage == handBaseAtk + 3 && handMinion.BaseHealth == handBaseHealth,
+            $"BAR_080 preserves handbuffs on replacement minion (atk={handMinion.AttackDamage}, hp={handMinion.BaseHealth})");
+
+        // Full-hand swap: removing replacement first frees a slot so chosen returns to hand instead of being destroyed.
+        var gFull = NewGame();
+        var fullTarget = Summon(gFull.Player2, "CS2_182");
+        Generic.AddEnchantmentBlock(gFull, Cards.FromId("CS2_087e"), fullTarget, fullTarget);
+        fullTarget.Damage = 1;
+        while (!gFull.Player2.HandZone.IsFull)
+            PutInHand(gFull.Player2, "CS2_120");
+        Check(gFull.Player2.HandZone.Count == 10, "BAR_080 full-hand setup: opponent has 10 cards");
+        Play(gFull, PutInHand(gFull.Player1, "BAR_080"), fullTarget);
+        Check(gFull.Player2.HandZone.Count == 10 && gFull.Player2.HandZone.Contains(fullTarget)
+            && fullTarget.AttackDamage == fullTarget.Card.ATK && fullTarget.Damage == 0
+            && gFull.Player2.BoardZone.Count == 1 && !gFull.Player2.BoardZone.Contains(fullTarget),
+            "BAR_080 full-hand swap frees slot, bounces and resets chosen, and summons replacement");
+
         var g2 = NewGame();
         int p1Hand = g2.Player1.HandZone.Count, p2Hand = g2.Player2.HandZone.Count;
         Play(g2, PutInHand(g2.Player1, "BAR_081"));

@@ -210,6 +210,9 @@ public sealed class NativeMatch
         (GameTag)2498, // MANATHIRST: TooltipPanelManager reads the Manathirst threshold.
         (GameTag)2589, // HAS_SIGNATURE_QUALITY: EntityBase.GetPremiumType and related-card actors.
         (GameTag)2772, // TITAN: EntityBase.IsTitan and TooltipPanelManager gate ability UI.
+        GameTag.TITAN_ABILITY_USED_1, // Actor/Titan UI tracks used ability 1 light.
+        GameTag.TITAN_ABILITY_USED_2, // Actor/Titan UI tracks used ability 2 light.
+        GameTag.TITAN_ABILITY_USED_3, // Actor/Titan UI tracks used ability 3 light.
         (GameTag)2785, // FORGE: EntityBase.IsForgeable enables deck-drop Forge and icon.
         (GameTag)2820, // FINALE: TooltipPanelManager reads the Finale keyword.
         (GameTag)2821, // OVERHEAL: EntityBase.HasOverheal enables overheal presentation.
@@ -245,6 +248,7 @@ public sealed class NativeMatch
         (GameTag)3482, // IGNORE_SUPPRESS_MILL_ANIMATION: Card.MillCard selects visible mill animation.
         (GameTag)3523, // QUEST_HIDE_PROGRESS: Entity.GetCustomObjectiveBannerText hides quest progress.
         (GameTag)3555, // STARSHIP: EntityBase.IsStarship and InputManager select starship interaction.
+        (GameTag)3563, // LAUNCHPAD: EntityBase.IsLaunchpad and Actor/Card control launchpad state.
         (GameTag)3564, // CORNER_REPLACEMENT_TYPE: CornerSpellReplacementManager selects hero board corners.
         (GameTag)3567, // IS_NIGHTMARE_BONUS: Actor description and TooltipPanelManager show Dark Gift help.
         (GameTag)3568, // STARSHIP_PIECE: StarshipHUDManager selects piece previews.
@@ -294,6 +298,7 @@ public sealed class NativeMatch
         (GameTag)4690, // DISGUISED: EntityBase.HasDisguisedAction selects disguised presentation.
         (GameTag)4754, // OLD_GOD: EntityBase.IsOldGod selects Old God presentation.
         (GameTag)4786, // ACTIVATABLE_MINION: EntityBase.IsActivatableMinion enables minion ability interaction.
+        (GameTag)4790, // TITAN fourth ability slot unavailable marker.
         (GameTag)4839, // INTERACTABLE_OBJECT_PASSIVE_ANIMATION_TYPE: Actor and EntityBase.HasActivate select object presentation.
         (GameTag)4911, // OLD_GOD_CTHUN_TOOLTIP: TooltipPanelManager selects C'Thun keyword help.
         (GameTag)4947, // ULDIR_QUARANTINE_TRACKER: Actor.UpdateUldirQuarantinePips renders the printed tracker.
