@@ -270,6 +270,7 @@ internal static partial class Program
         if (args.Contains("--start-universe-only")) { StartUniverseAndTrap(); return; }
         if (args.Contains("--deck-discover-hand-only")) { DeckDiscoverHandActor(); return; }
         if (args.Contains("--choice-retire-only")) { ChoiceActorRetirement(); DeckDiscoverHandActor(); return; }
+        if (args.Contains("--threshold-only")) { ThresholdCounterHistory(); return; }
         if (args.Contains("--opposing-choice-only")) { OpposingChoiceBacks(); return; }
         if (args.Contains("--choose-one-only")) { ChooseOneSubOptionHistory(); return; }
         if (args.Contains("--holy-bola-live-replay")) { HolyBolaLiveReplay(); return; }
@@ -425,6 +426,7 @@ internal static partial class Program
         DeckDiscoverHandActor();
         FinleyChoiceOverlay();
         ChoiceActorRetirement();
+        ThresholdCounterHistory();
         OpposingChoiceBacks();
         LocationOptions();
         LocationActivationHistory();

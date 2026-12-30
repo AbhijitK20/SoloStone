@@ -1465,7 +1465,11 @@ public sealed class NativeMatch
         foreach (int id in picks.Distinct())
         {
             bool lingering = proxies.Contains(id) || !retained.Contains(id)
-                && Game.IdEntityDic.TryGetValue(id, out var chosen) && chosen.Zone?.Type == EngineZone.SETASIDE
+                && Game.IdEntityDic.TryGetValue(id, out var chosen)
+                && (chosen.Zone?.Type == EngineZone.SETASIDE
+                    || (chosen.Zone == null && (!visibleTransportTags.TryGetValue(id, out var sent)
+                        || !sent.TryGetValue((int)GameTag.ZONE, out int sentZone)
+                        || sentZone == (int)EngineZone.SETASIDE)))
                 && Game.Player1.Choice?.Choices?.Contains(id) != true && Game.Player2.Choice?.Choices?.Contains(id) != true;
             if (lingering && retiredChoiceActors.Add(id)) retiring.Add(id);
         }
@@ -4659,6 +4663,9 @@ public sealed class NativeMatch
         GameTag.TAG_SCRIPT_DATA_NUM_1, GameTag.TAG_SCRIPT_DATA_NUM_2, (GameTag)955, (GameTag)1115, (GameTag)1116
     };
 
+    private static int PlayerCompletedSpellCasts(Controller controller) =>
+        controller == null ? 0 : controller.Game.HistoryFacts.Query.CompletedPlayerSpellCastCount(controller.Id);
+
     private static int AlternateCardText(string cardId, EngineZone zone, int number, int turnsLeft, int current)
     {
         switch (cardId)
@@ -5041,10 +5048,14 @@ public sealed class NativeMatch
             yield return new KeyValuePair<GameTag, int>(GameTag.TAG_SCRIPT_DATA_NUM_1, SabberStoneCore.Actions.LeylineRules.Magnitude(entity));
             yield return new KeyValuePair<GameTag, int>(GameTag.TAG_SCRIPT_DATA_NUM_2, SabberStoneCore.Actions.LeylineRules.Times(entity));
         }
-        // Threshold builder reads controller 412 but refreshes its actor on N1 changes.
+        // Threshold builders read controller tags (412/958/1025/1780/1828) but refresh their actor on N1 changes.
         int number = entity.Card.Id == "BE_055t"
             ? SabberStoneCore.Actions.PayloadRules.WeaponSpellReference(entity)
             : entity.Card.Id == "EDR_430" ? entity.Game.HistoryFacts.Query.FriendlyDeathCount(entity.Controller.Id)
+            : entity.Card.Id == "AV_145" ? entity.Game.HistoryFacts.Query.ArmorGainedAmount(entity.Controller.Id)
+            : entity.Card.Id == "BAR_547" || entity.Card.Id == "TRL_316" ? entity.Controller.NumHeroPowerDamageThisGame
+            : entity.Card.Id == "DAL_799" || entity.Card.Id == "TRL_545" ? entity.Controller.AmountHealedThisGame
+            : entity.Card.Id == "DMF_004" ? PlayerCompletedSpellCasts(entity.Controller)
             : entity[GameTag.TAG_SCRIPT_DATA_NUM_1];
         int number2 = entity[GameTag.TAG_SCRIPT_DATA_NUM_2];
         // The client resolves these through GameState.GetEntity; an entity this viewer cannot name prints "another card".
@@ -5117,14 +5128,22 @@ public sealed class NativeMatch
             packet.List.Insert(index++, change);
             TrackVisibility(change);
         }
-        // Public deaths are independent of whether any hidden threshold card exists.
-        int deaths = Game.HistoryFacts.Query.FriendlyDeathCount(HumanSeat.Id);
+        // Public player threshold tags are independent of whether any hidden threshold card exists.
         if (!visibleTransportTags.TryGetValue(HumanSeat.Id, out var playerTags))
             visibleTransportTags[HumanSeat.Id] = playerTags = new Dictionary<int, int>();
-        if (!playerTags.TryGetValue(412, out int before) || before != deaths)
+        var thresholdTags = new (int Tag, int Value)[]
         {
+            (412, Game.HistoryFacts.Query.FriendlyDeathCount(HumanSeat.Id)),
+            (958, HumanSeat.AmountHealedThisGame),
+            (1025, HumanSeat.NumHeroPowerDamageThisGame),
+            (1780, PlayerCompletedSpellCasts(HumanSeat)),
+            (1828, Game.HistoryFacts.Query.ArmorGainedAmount(HumanSeat.Id)),
+        };
+        foreach (var (tag, value) in thresholdTags)
+        {
+            if (playerTags.TryGetValue(tag, out int before) && before == value) continue;
             var change = new PowerHistoryData { TagChange = new PegasusGame.PowerHistoryTagChange {
-                Entity = HumanSeat.Id, Tag = 412, Value = deaths } };
+                Entity = HumanSeat.Id, Tag = tag, Value = value } };
             packet.List.Insert(index++, change);
             TrackVisibility(change);
         }
@@ -5151,6 +5170,9 @@ public sealed class NativeMatch
                 // Inactive text counters retain their captured snapshot values.
                 if (!active && CardTextTags.Contains(stat.Key)) continue;
 #endif
+                // Retired heroes retain their starting skin presentation tags (3211 / 3564); emitting CORNER_REPLACEMENT_TYPE=0
+                // triggers Card.OnTagChanged to reload attack spells onto the hidden SETASIDE hero actor (#791).
+                if (!active && entity is SabberStoneCore.Model.Entities.Hero && HeroSkinData.Tags.Contains((int)stat.Key)) continue;
                 visibleTransportTags[id].TryGetValue((int)stat.Key, out int previous);
                 if (previous == stat.Value) continue;
                 var change = new PowerHistoryData { TagChange = new PegasusGame.PowerHistoryTagChange {
