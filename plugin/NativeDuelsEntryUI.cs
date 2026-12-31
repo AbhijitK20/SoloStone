@@ -610,7 +610,7 @@ internal static class NativeDuelsEntryUI
     private static void EnsureBackButton()
     {
         if (backButton != null || widget == null) return;
-        if (widget.transform.GetComponentInParent<PopupRoot>() == null) return;
+        if (UniversalInputManager.UsePhoneUI && widget.transform.GetComponentInParent<PopupRoot>() == null) return;
         Camera popupCam = NativeUiTree.CameraOf(widget.gameObject);
         if (popupCam == null) return;
         CameraOverridePass popupPass = NativeUiTree.PhoneRenderPassOf(widget.gameObject);
@@ -653,7 +653,8 @@ internal static class NativeDuelsEntryUI
             float targetX = Mathf.Clamp(popupRect.center.x, margin + halfW, Mathf.Max(margin + halfW, Screen.width - margin - halfW));
             float targetY = Mathf.Clamp(popupRect.yMin - 18f * k - halfH, margin + halfH, Mathf.Max(margin + halfH, Screen.height - margin - halfH));
             Bounds positioned = NativeDuelsVaultUI.VisibleBounds(clone.gameObject);
-            NativeUiTree.MoveOnScreen(clone.transform, buttonCam, btnPass, positioned.center, new Vector2(targetX, targetY));
+            Vector2 fromScreen = ProjectBoundsRect(buttonCam, btnPass, positioned).center;
+            NativeUiTree.MoveOnScreen(clone.transform, buttonCam, btnPass, fromScreen, new Vector2(targetX, targetY));
 
             Rect finalRect = ProjectBoundsRect(buttonCam, btnPass, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
             if (finalRect.width <= 1f || finalRect.height <= 1f
