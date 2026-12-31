@@ -29,6 +29,9 @@ internal static class NativeDuelsEntryUI
     private static bool descriptionFitDone;
     private static int descriptionFitRetries;
     private static bool descriptionOffsetDone;
+    private static UIBButton backButton;
+    private static int backButtonRetries;
+    private static int openedFrame = -1;
     private static readonly HashSet<int> wiredIds = new HashSet<int>();
     private static bool normalClickableWired;
     private static bool heroicClickableWired;
@@ -41,6 +44,7 @@ internal static class NativeDuelsEntryUI
 
     internal static bool IsOpen => widget != null;
     internal static GameObject RootObject => widget?.gameObject;
+    internal static UIBButton BackButtonForTest => backButton;
 
     internal static void Initialize(ManualLogSource logger) => log = logger;
 
@@ -58,6 +62,8 @@ internal static class NativeDuelsEntryUI
         descriptionFitDone = false;
         descriptionFitRetries = 0;
         descriptionOffsetDone = false;
+        backButtonRetries = 0;
+        openedFrame = Time.frameCount;
         wiredIds.Clear();
         normalClickableWired = false;
         heroicClickableWired = false;
@@ -103,7 +109,7 @@ internal static class NativeDuelsEntryUI
             if (UniversalInputManager.UsePhoneUI && !phoneFitted && phoneFitRetries < 20)
             {
                 phoneFitRetries++;
-                if (NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.95f, 0.92f, out Rect fitted))
+                if (FitPhoneEntryPopup(out Rect fitted))
                 {
                     phoneFitted = true;
                     log?.LogInfo("DUELS entry layout rect=" + fitted.width.ToString("0") + "x" + fitted.height.ToString("0")
@@ -121,11 +127,19 @@ internal static class NativeDuelsEntryUI
                 if (EqualizeDescriptionFit(widget.gameObject, "HeroiclDescription", "NormalDescription"))
                     descriptionFitDone = true;
             }
-            if (!descriptionOffsetDone && (!UniversalInputManager.UsePhoneUI || phoneFitted || phoneFitRetries >= 20))
+            bool layoutSettled = !UniversalInputManager.UsePhoneUI || phoneFitted || phoneFitRetries >= 20;
+            if (!descriptionOffsetDone && layoutSettled)
             {
                 if (NudgeDescriptionsDown(widget.gameObject, "NormalDescription", "HeroiclDescription"))
                     descriptionOffsetDone = true;
             }
+            if (backButton == null && layoutSettled && backButtonRetries < 15)
+            {
+                backButtonRetries++;
+                EnsureBackButton();
+            }
+            SyncBackButtonVisibility();
+            PollOutsideDismiss();
             return;
         }
         if (!widget.IsReady || GameUtils.IsAnyTransitionActive()) return;
@@ -139,7 +153,8 @@ internal static class NativeDuelsEntryUI
                     widget.transform.localScale *= 1.65f;
                 widget.Show();
                 shown = true;
-                if (UniversalInputManager.UsePhoneUI && NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.95f, 0.92f, out Rect fitted))
+                openedFrame = Time.frameCount;
+                if (UniversalInputManager.UsePhoneUI && FitPhoneEntryPopup(out Rect fitted))
                 {
                     phoneFitted = true;
                     log?.LogInfo("DUELS entry layout rect=" + fitted.width.ToString("0") + "x" + fitted.height.ToString("0")
@@ -181,12 +196,19 @@ internal static class NativeDuelsEntryUI
         descriptionFitDone = false;
         descriptionFitRetries = 0;
         descriptionOffsetDone = false;
+        backButtonRetries = 0;
+        openedFrame = -1;
         wiredIds.Clear();
         normalClickableWired = false;
         heroicClickableWired = false;
         nextWireAt = 0f;
         onChosen = null;
         lastChooseFrame = -1;
+        if (backButton != null)
+        {
+            try { UnityEngine.Object.Destroy(backButton.gameObject); } catch { }
+            backButton = null;
+        }
         if (widget == null) return;
         try { UIContext.GetRoot()?.DismissPopup(widget.gameObject); } catch { }
         try { widget.gameObject.SetActive(false); UnityEngine.Object.Destroy(widget.gameObject); } catch { }
@@ -482,6 +504,126 @@ internal static class NativeDuelsEntryUI
             }
             log?.LogWarning("DUELS entry description fit skipped: " + error.Message);
             return true;
+        }
+    }
+
+    private static bool FitPhoneEntryPopup(out Rect fitted)
+    {
+        if (!NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.86f, 0.78f, out fitted))
+            return false;
+        Camera cam = NativeUiTree.CameraOf(widget.gameObject);
+        if (cam != null)
+        {
+            float lift = 34f * (Screen.height / 1080f);
+            Bounds b = NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject);
+            if (b.size.sqrMagnitude > 1e-6f)
+            {
+                Rect r = NativeDuelsVaultUI.ScreenRect(cam, b);
+                float maxCenterY = Screen.height - 20f * (Screen.height / 1080f) - r.height * 0.5f;
+                float targetY = Mathf.Min(r.center.y + lift, maxCenterY);
+                NativeDuelsVaultUI.MoveTo(cam, widget.transform, b.center, new Vector2(Screen.width * 0.5f, targetY));
+                fitted = NativeDuelsVaultUI.ScreenRect(cam, NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject));
+            }
+        }
+        return true;
+    }
+
+    private static void SyncBackButtonVisibility()
+    {
+        if (backButton == null) return;
+        bool want = shown && wired && DialogManager.Get()?.ShowingDialog() != true;
+        if (backButton.gameObject.activeSelf != want)
+            backButton.gameObject.SetActive(want);
+    }
+
+    private static void PollOutsideDismiss()
+    {
+        if (!shown || !wired || widget == null || Time.frameCount <= openedFrame + 2) return;
+        if (DialogManager.Get()?.ShowingDialog() == true) return;
+        if (!Input.GetMouseButtonDown(0)) return;
+        Camera cam = NativeUiTree.CameraOf(widget.gameObject);
+        if (cam == null) return;
+        Vector2 pos = Input.mousePosition;
+        float k = Screen.height / 1080f;
+        if (pos.x >= Screen.width - 140f * k && pos.y >= Screen.height - 90f * k) return;
+        Bounds pb = NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject);
+        if (pb.size.sqrMagnitude <= 1e-6f) return;
+        Rect popupRect = NativeDuelsVaultUI.ScreenRect(cam, pb);
+        if (popupRect.Contains(pos)) return;
+        if (backButton != null && backButton.gameObject.activeInHierarchy)
+        {
+            Camera btnCam = NativeUiTree.CameraOf(backButton.gameObject) ?? cam;
+            Rect backRect = NativeDuelsVaultUI.ScreenRect(btnCam, NativeDuelsVaultUI.VisibleBounds(backButton.gameObject));
+            if (backRect.Contains(pos)) return;
+        }
+        Dismiss();
+    }
+
+    private static void EnsureBackButton()
+    {
+        if (backButton != null || widget == null) return;
+        Camera popupCam = NativeUiTree.CameraOf(widget.gameObject);
+        if (popupCam == null) return;
+        Bounds pb = NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject);
+        if (pb.size.sqrMagnitude <= 1e-6f) return;
+        Rect popupRect = NativeDuelsVaultUI.ScreenRect(popupCam, pb);
+        if (popupRect.width <= 1f || popupRect.height <= 1f) return;
+
+        UIBButton clone = null;
+        try
+        {
+            Transform parent = NativeButtonKit.UniformParent(widget.transform) ?? widget.transform.parent;
+            clone = NativeButtonKit.CloneTextPlank(parent);
+            clone.name = "SoloStoneDuelsEntryBackButton";
+            clone.ClearEventListeners();
+            clone.BubbleUpEvent = "";
+            int layer = widget.gameObject.layer;
+            foreach (Transform t in clone.GetComponentsInChildren<Transform>(true))
+                t.gameObject.layer = layer;
+            clone.gameObject.SetActive(true);
+
+            Camera buttonCam = NativeUiTree.CameraOf(clone.gameObject) ?? popupCam;
+            string label = NativeStrings.Get("GLOBAL_BACK", "Back");
+            NativeButtonKit.FitPhonePlank(clone, buttonCam, label);
+            clone.transform.position = pb.center - buttonCam.transform.forward * 1.5f;
+
+            float k = Screen.height / 1080f;
+            float targetHeight = (UniversalInputManager.UsePhoneUI ? 74f : 62f) * k;
+            Rect initial = NativeDuelsVaultUI.ScreenRect(buttonCam, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
+            if (initial.height <= 0.01f)
+            {
+                UnityEngine.Object.Destroy(clone.gameObject);
+                return;
+            }
+            clone.transform.localScale *= Mathf.Clamp(targetHeight / initial.height, 0.05f, 100f);
+
+            Rect scaled = NativeDuelsVaultUI.ScreenRect(buttonCam, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
+            float margin = 12f * k;
+            float halfW = scaled.width * 0.5f;
+            float halfH = scaled.height * 0.5f;
+            float targetX = Mathf.Clamp(popupRect.center.x, margin + halfW, Mathf.Max(margin + halfW, Screen.width - margin - halfW));
+            float targetY = Mathf.Clamp(popupRect.yMin - 18f * k - halfH, margin + halfH, Mathf.Max(margin + halfH, Screen.height - margin - halfH));
+            Bounds positioned = NativeDuelsVaultUI.VisibleBounds(clone.gameObject);
+            NativeDuelsVaultUI.MoveTo(buttonCam, clone.transform, positioned.center, new Vector2(targetX, targetY));
+
+            Rect finalRect = NativeDuelsVaultUI.ScreenRect(buttonCam, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
+            if (finalRect.width <= 1f || finalRect.height <= 1f
+                || finalRect.xMin < 0f || finalRect.xMax > Screen.width
+                || finalRect.yMin < 0f || finalRect.yMax > Screen.height)
+            {
+                UnityEngine.Object.Destroy(clone.gameObject);
+                return;
+            }
+            clone.SetEnabled(true);
+            clone.AddEventListener(UIEventType.RELEASE, _ => Dismiss());
+            backButton = clone;
+            log?.LogInfo("DUELS entry back button created rect=" + finalRect.x.ToString("0") + ","
+                + finalRect.y.ToString("0") + "," + finalRect.width.ToString("0") + "x" + finalRect.height.ToString("0"));
+        }
+        catch (Exception error)
+        {
+            if (clone != null) UnityEngine.Object.Destroy(clone.gameObject);
+            log?.LogWarning("DUELS entry back button failed: " + error.Message);
         }
     }
 
