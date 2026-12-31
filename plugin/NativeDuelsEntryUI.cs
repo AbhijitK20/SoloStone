@@ -101,7 +101,7 @@ internal static class NativeDuelsEntryUI
             if (UniversalInputManager.UsePhoneUI && !phoneFitted && phoneFitRetries < 20)
             {
                 phoneFitRetries++;
-                if (NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.92f, 0.84f, out Rect fitted))
+                if (NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.95f, 0.92f, out Rect fitted))
                 {
                     phoneFitted = true;
                     log?.LogInfo("DUELS entry layout rect=" + fitted.width.ToString("0") + "x" + fitted.height.ToString("0")
@@ -132,7 +132,7 @@ internal static class NativeDuelsEntryUI
                     widget.transform.localScale *= 1.65f;
                 widget.Show();
                 shown = true;
-                if (UniversalInputManager.UsePhoneUI && NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.92f, 0.84f, out Rect fitted))
+                if (UniversalInputManager.UsePhoneUI && NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.95f, 0.92f, out Rect fitted))
                 {
                     phoneFitted = true;
                     log?.LogInfo("DUELS entry layout rect=" + fitted.width.ToString("0") + "x" + fitted.height.ToString("0")

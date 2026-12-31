@@ -196,8 +196,9 @@ internal static class NativeDuelsLobbyUI
             if (UniversalInputManager.UsePhoneUI && !phoneFitted && phoneFitRetries < 20)
             {
                 phoneFitRetries++;
-                if (NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.94f, 0.88f, out Rect fitted))
+                if (NativeDuelsVaultUI.FitPopupToScreen(widget.gameObject, 0.97f, 0.96f, out Rect fitted))
                 {
+                    AdaptPhoneLobbyControls(widget.gameObject);
                     phoneFitted = true;
                     log?.LogInfo("DUELS lobby phone layout rect=" + fitted.width.ToString("0") + "x" + fitted.height.ToString("0")
                         + " at (" + fitted.x.ToString("0") + "," + fitted.y.ToString("0") + ")");
@@ -252,6 +253,45 @@ internal static class NativeDuelsLobbyUI
         try { UIContext.GetRoot()?.DismissPopup(widget.gameObject); } catch { }
         try { widget.gameObject.SetActive(false); UnityEngine.Object.Destroy(widget.gameObject); } catch { }
         widget = null;
+    }
+
+    private static void AdaptPhoneLobbyControls(GameObject root)
+    {
+        Camera cam = NativeUiTree.CameraOf(root);
+        if (cam == null) return;
+        float k = Screen.height / 1080f;
+        float margin = 12f * k;
+        Transform play = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Play");
+        Transform back = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Back");
+        Rect playRect = Rect.zero;
+        if (play != null)
+        {
+            Bounds pb0 = NativeDuelsVaultUI.VisibleBounds(play.gameObject);
+            if (pb0.size.sqrMagnitude > 1e-6f)
+            {
+                Rect r0 = NativeDuelsVaultUI.ScreenRect(cam, pb0);
+                play.localScale *= 1.14f;
+                Bounds pb1 = NativeDuelsVaultUI.VisibleBounds(play.gameObject);
+                NativeDuelsVaultUI.MoveTo(cam, play, pb1.center, new Vector2(r0.center.x, r0.center.y + 22f * k));
+                playRect = NativeDuelsVaultUI.ScreenRect(cam, NativeDuelsVaultUI.VisibleBounds(play.gameObject));
+            }
+        }
+        if (back != null)
+        {
+            Bounds bb0 = NativeDuelsVaultUI.VisibleBounds(back.gameObject);
+            if (bb0.size.sqrMagnitude > 1e-6f)
+            {
+                Rect r0 = NativeDuelsVaultUI.ScreenRect(cam, bb0);
+                back.localScale *= 1.42f;
+                Bounds bb1 = NativeDuelsVaultUI.VisibleBounds(back.gameObject);
+                Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, bb1);
+                float targetX = Mathf.Clamp(r0.center.x, margin + r1.width * 0.5f, Screen.width - margin - r1.width * 0.5f);
+                float targetY = Mathf.Clamp(r0.center.y - 6f * k, margin + r1.height * 0.5f, Screen.height - margin - r1.height * 0.5f);
+                if (playRect.width > 1f && targetY + r1.height * 0.5f > playRect.yMin - 10f * k)
+                    targetY = Mathf.Max(margin + r1.height * 0.5f, playRect.yMin - 10f * k - r1.height * 0.5f);
+                NativeDuelsVaultUI.MoveTo(cam, back, bb1.center, new Vector2(targetX, targetY));
+            }
+        }
     }
 
     private static void WirePlayButton(GameObject root)

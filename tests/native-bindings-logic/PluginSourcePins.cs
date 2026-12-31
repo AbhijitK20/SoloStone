@@ -944,5 +944,20 @@ internal static class PluginSourcePins
             || !mode.Contains("profile.UnshownRunRewards(definition).Count == 0)", StringComparison.Ordinal)
             || !mode.Contains("var primary = receipts.Count > 0 ? receipts[0] : null;", StringComparison.Ordinal))
             failures.Add("Duels reward chest must guard the full chest lifecycle, invalidate stale callbacks, reset if bone disappears, disarm box timeout once shown, guard exit timeout, guard AfterRewardSelected, guard RunEndSeen, and present receipts one at a time");
+        string pollPopups = Body(mode, "private static void PollDuelsPopups(");
+        if (!pollPopups.Contains("if (primary != null)", StringComparison.Ordinal)
+            || !pollPopups.Contains("OpenDuelsRewardChest(", StringComparison.Ordinal)
+            || pollPopups.Contains("\"Open Vault\"", StringComparison.Ordinal))
+            failures.Add("Duels run end with rewards must open the native reward chest directly instead of showing an extra Open Vault popup");
+        string lobby = File.ReadAllText(Path.Combine(root, "plugin/NativeDuelsLobbyUI.cs"));
+        if (!lobby.Contains("AdaptPhoneLobbyControls(", StringComparison.Ordinal)
+            || !vault.Contains("VisiblePopupBounds(", StringComparison.Ordinal))
+            failures.Add("Duels Phone UI must exclude overlay backdrops in FitPopupToScreen and adapt lobby Play/Back controls for mobile");
+        string rewardUi = File.ReadAllText(Path.Combine(root, "plugin/NativeRewardUI.cs"));
+        string observeActor = Body(rewardUi, "private static void ObserveRewardActor(");
+        int fitDust = observeActor.IndexOf("FitLargeDustLabel(__0, __result);", StringComparison.Ordinal);
+        int ownerGuard = observeActor.IndexOf("if (__instance != display", StringComparison.Ordinal);
+        if (fitDust < 0 || ownerGuard < 0 || fitDust >= ownerGuard)
+            failures.Add("NativeRewardUI.ObserveRewardActor must widen 4+ digit dust labels before the post-match owner guard so Duels/Arena/Ranked chests are covered");
     }
 }

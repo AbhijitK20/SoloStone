@@ -1168,8 +1168,44 @@ internal static class NativeRewardUI
         else if (attempt != null) Loaded(attempt.MatchId, attempt.Generation, raw);
     }
 
+    private sealed class DustLabelWidened : MonoBehaviour { }
+
+    // Native m_RewardDust UberText is sized for 2-3 digit Arena dust payouts; widen it for 4+ digits so sides do not clip.
+    private static void FitLargeDustLabel(RewardData reward, GameObject actor)
+    {
+        if (!(reward is ArcaneDustRewardData dust) || dust.Amount < 1000 || actor == null) return;
+        try
+        {
+            Type uberType = GameTypes.ByName("UberText");
+            if (uberType == null) return;
+            int digits = dust.Amount.ToString().Length;
+            float factor = Mathf.Max(1.6f, digits / 2.4f);
+            PropertyInfo wordWrap = AccessTools.Property(uberType, "WordWrap");
+            foreach (Component ut in actor.GetComponentsInChildren(uberType, true))
+            {
+                if (ut == null || ut.gameObject.GetComponent<DustLabelWidened>() != null) continue;
+                ut.gameObject.AddComponent<DustLabelWidened>();
+                var wt = ut.GetComponent<Hearthstone.UI.WidgetTransform>();
+                if (wt != null)
+                {
+                    Rect r = wt.Rect;
+                    float widened = r.width * factor;
+                    wt.Rect = new Rect(r.center.x - widened * 0.5f, r.y, widened, r.height);
+                }
+                ProfileFormKit.ScaleRect(ut, "Width", factor);
+                if (wordWrap != null && wordWrap.CanWrite) wordWrap.SetValue(ut, false, null);
+                ProfileFormKit.UpdateNow(ut);
+            }
+        }
+        catch (Exception error)
+        {
+            log?.LogWarning("REWARD dust label widen failed: " + error.Message);
+        }
+    }
+
     private static void ObserveRewardActor(RewardBoxesDisplay __instance, RewardData __0, int __1, ref GameObject __result)
     {
+        FitLargeDustLabel(__0, __result);
         if (__instance != display || phase != LocalRewardPhase.Revealing) return;
         try
         {

@@ -1467,6 +1467,8 @@ internal static class NativeDuelsMode
     }
 
     private static string bannerSyncedFight;
+    private static readonly System.Reflection.FieldInfo PlayMatField = AccessTools.Field(typeof(AdventureDungeonCrawlDisplay), "m_playMat");
+    private static readonly System.Reflection.FieldInfo SubsceneCompleteField = AccessTools.Field(typeof(AdventureDungeonCrawlPlayMat), "m_subsceneTransitionComplete");
 
     private static void PollDuelsPopups(LocalProfile profile, RunState run)
     {
@@ -1480,8 +1482,15 @@ internal static class NativeDuelsMode
             bool needsRunEnd = run != null && run.Status != RunStatus.Active && !run.RunEndSeen;
             if (receipts.Count > 0 || needsRunEnd)
             {
-                rewardPopupOpen = true;
                 var primary = receipts.Count > 0 ? receipts[0] : null;
+                if (primary != null)
+                {
+                    AdventureDungeonCrawlDisplay display = AdventureDungeonCrawlDisplay.Get();
+                    var mat = display == null ? null : PlayMatField?.GetValue(display) as AdventureDungeonCrawlPlayMat;
+                    if (mat != null && SubsceneCompleteField?.GetValue(mat) is bool done && !done)
+                        return;
+                }
+                rewardPopupOpen = true;
                 var shownReceipts = primary != null ? new[] { primary } : Array.Empty<LocalRunRewardReceipt>();
                 var ids = primary != null ? new List<string> { primary.Id } : new List<string>();
                 bool markRunEnd = needsRunEnd && receipts.Count <= 1;
@@ -1502,6 +1511,13 @@ internal static class NativeDuelsMode
                     ? wins + (wins == 1 ? " Win" : " Wins") + " – " + losses + (losses == 1 ? " Loss" : " Losses")
                     : wins + (wins == 1 ? " Win" : " Wins");
                 string shortRecord = hasKnownLosses ? wins + "-" + losses : wins + (wins == 1 ? " Win" : " Wins");
+                NativeCrafting.RefreshProfileDust(profile);
+                int gen = rewardPresentationGen;
+                if (primary != null)
+                {
+                    OpenDuelsRewardChest(profile, run, shownReceipts, ids, markRunEnd, header, shortRecord, gen);
+                    return;
+                }
                 string ratingLine = hasKnownMode
                     ? "\n" + (heroic ? "Heroic Rating: " : "Casual Rating: ")
                         + (heroic ? profile.DuelsPaidRating(definition) : profile.DuelsCasualRating(definition))
@@ -1509,22 +1525,16 @@ internal static class NativeDuelsMode
                 string noReceiptMsg = wins <= 0 && !heroic
                     ? "0 wins — no rewards earned this run."
                     : "Rewards for this run have already been claimed.";
-                string body = recordText + ratingLine
-                    + "\n\n" + (primary != null ? "Your Vault is ready to open!" : noReceiptMsg);
-                NativeCrafting.RefreshProfileDust(profile);
-                int gen = rewardPresentationGen;
+                string body = recordText + ratingLine + "\n\n" + noReceiptMsg;
                 bool queued = dm.ShowUniquePopup(new AlertPopup.PopupInfo {
                     m_id = "SoloStone.Duels.RunEnd",
                     m_headerText = header,
                     m_text = body,
                     m_responseDisplay = AlertPopup.ResponseDisplay.OK,
-                    m_okText = primary != null ? "Open Vault" : NativeStrings.Get("GLOBAL_CONTINUE", "Continue"),
+                    m_okText = NativeStrings.Get("GLOBAL_CONTINUE", "Continue"),
                     m_responseCallback = (_, __) => {
                         if (gen != rewardPresentationGen) return;
-                        if (primary != null)
-                            OpenDuelsRewardChest(profile, run, shownReceipts, ids, markRunEnd, header, shortRecord, gen);
-                        else
-                            FinishDuelsRunEnd(profile, run, ids, markRunEnd, gen);
+                        FinishDuelsRunEnd(profile, run, ids, markRunEnd, gen);
                     },
                 });
                 if (!queued) rewardPopupOpen = false;
