@@ -92,6 +92,8 @@ internal static class NativeDuelsMode
     {
         rewardPresentationGen++;
         activeChestFallback = null;
+        chestWaitStartedAt = 0f;
+        chestWaitReceiptId = null;
         ClearChestObjects();
         rewardPopupOpen = false;
     }
@@ -1467,6 +1469,8 @@ internal static class NativeDuelsMode
     }
 
     private static string bannerSyncedFight;
+    private static float chestWaitStartedAt;
+    private static string chestWaitReceiptId;
     private static readonly System.Reflection.FieldInfo PlayMatField = AccessTools.Field(typeof(AdventureDungeonCrawlDisplay), "m_playMat");
     private static readonly System.Reflection.FieldInfo SubsceneCompleteField = AccessTools.Field(typeof(AdventureDungeonCrawlPlayMat), "m_subsceneTransitionComplete");
 
@@ -1487,8 +1491,28 @@ internal static class NativeDuelsMode
                 {
                     AdventureDungeonCrawlDisplay display = AdventureDungeonCrawlDisplay.Get();
                     var mat = display == null ? null : PlayMatField?.GetValue(display) as AdventureDungeonCrawlPlayMat;
-                    if (mat != null && SubsceneCompleteField?.GetValue(mat) is bool done && !done)
-                        return;
+                    bool playMatReady = display != null && mat != null
+                        && SubsceneCompleteField?.GetValue(mat) is bool done && done;
+                    bool popupsReady = PopupDisplayManager.Get()?.RewardPopups != null;
+                    if (!playMatReady || !popupsReady)
+                    {
+                        float now = UnityEngine.Time.realtimeSinceStartup;
+                        if (chestWaitStartedAt <= 0f || !string.Equals(chestWaitReceiptId, primary.Id, StringComparison.Ordinal))
+                        {
+                            chestWaitStartedAt = now;
+                            chestWaitReceiptId = primary.Id;
+                            return;
+                        }
+                        if (now - chestWaitStartedAt < 5f)
+                            return;
+                    }
+                    chestWaitStartedAt = 0f;
+                    chestWaitReceiptId = null;
+                }
+                else
+                {
+                    chestWaitStartedAt = 0f;
+                    chestWaitReceiptId = null;
                 }
                 rewardPopupOpen = true;
                 var shownReceipts = primary != null ? new[] { primary } : Array.Empty<LocalRunRewardReceipt>();

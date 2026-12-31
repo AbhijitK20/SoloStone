@@ -1178,13 +1178,28 @@ internal static class NativeRewardUI
         {
             Type uberType = GameTypes.ByName("UberText");
             if (uberType == null) return;
-            int digits = dust.Amount.ToString().Length;
-            float factor = Mathf.Max(1.6f, digits / 2.4f);
+            string amountText = dust.Amount.ToString();
+            float factor = Mathf.Max(1.6f, amountText.Length / 2.4f);
+            PropertyInfo textProp = AccessTools.Property(uberType, "Text");
+            PropertyInfo widthProp = AccessTools.Property(uberType, "Width");
             PropertyInfo wordWrap = AccessTools.Property(uberType, "WordWrap");
-            foreach (Component ut in actor.GetComponentsInChildren(uberType, true))
+            Component[] all = actor.GetComponentsInChildren(uberType, true);
+            var targets = new List<Component>();
+            foreach (Component ut in all)
             {
-                if (ut == null || ut.gameObject.GetComponent<DustLabelWidened>() != null) continue;
+                if (ut == null) continue;
+                string txt = textProp?.GetValue(ut, null) as string;
+                if (!string.IsNullOrEmpty(txt) && txt.Trim() == amountText)
+                    targets.Add(ut);
+            }
+            if (targets.Count == 0) return;
+            foreach (Component ut in targets)
+            {
+                if (ut.gameObject.GetComponent<DustLabelWidened>() != null) continue;
                 ut.gameObject.AddComponent<DustLabelWidened>();
+                float origWidth = widthProp != null && widthProp.CanRead && widthProp.PropertyType == typeof(float)
+                    ? (float)widthProp.GetValue(ut, null)
+                    : 0f;
                 var wt = ut.GetComponent<Hearthstone.UI.WidgetTransform>();
                 if (wt != null)
                 {
@@ -1192,7 +1207,8 @@ internal static class NativeRewardUI
                     float widened = r.width * factor;
                     wt.Rect = new Rect(r.center.x - widened * 0.5f, r.y, widened, r.height);
                 }
-                ProfileFormKit.ScaleRect(ut, "Width", factor);
+                if (origWidth > 0f && widthProp != null && widthProp.CanWrite)
+                    widthProp.SetValue(ut, origWidth * factor, null);
                 if (wordWrap != null && wordWrap.CanWrite) wordWrap.SetValue(ut, false, null);
                 ProfileFormKit.UpdateNow(ut);
             }

@@ -261,8 +261,14 @@ internal static class NativeDuelsLobbyUI
         if (cam == null) return;
         float k = Screen.height / 1080f;
         float margin = 12f * k;
+        float gap = 10f * k;
         Transform play = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Play");
         Transform back = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Back");
+
+        Vector2 ClampCenter(Vector2 center, Rect sizeRect) => new Vector2(
+            Mathf.Clamp(center.x, margin + sizeRect.width * 0.5f, Mathf.Max(margin + sizeRect.width * 0.5f, Screen.width - margin - sizeRect.width * 0.5f)),
+            Mathf.Clamp(center.y, margin + sizeRect.height * 0.5f, Mathf.Max(margin + sizeRect.height * 0.5f, Screen.height - margin - sizeRect.height * 0.5f)));
+
         Rect playRect = Rect.zero;
         if (play != null)
         {
@@ -272,7 +278,9 @@ internal static class NativeDuelsLobbyUI
                 Rect r0 = NativeDuelsVaultUI.ScreenRect(cam, pb0);
                 play.localScale *= 1.14f;
                 Bounds pb1 = NativeDuelsVaultUI.VisibleBounds(play.gameObject);
-                NativeDuelsVaultUI.MoveTo(cam, play, pb1.center, new Vector2(r0.center.x, r0.center.y + 22f * k));
+                Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, pb1);
+                Vector2 desiredPlay = ClampCenter(new Vector2(r0.center.x, r0.center.y + 22f * k), r1);
+                NativeDuelsVaultUI.MoveTo(cam, play, pb1.center, desiredPlay);
                 playRect = NativeDuelsVaultUI.ScreenRect(cam, NativeDuelsVaultUI.VisibleBounds(play.gameObject));
             }
         }
@@ -282,14 +290,37 @@ internal static class NativeDuelsLobbyUI
             if (bb0.size.sqrMagnitude > 1e-6f)
             {
                 Rect r0 = NativeDuelsVaultUI.ScreenRect(cam, bb0);
-                back.localScale *= 1.42f;
-                Bounds bb1 = NativeDuelsVaultUI.VisibleBounds(back.gameObject);
-                Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, bb1);
-                float targetX = Mathf.Clamp(r0.center.x, margin + r1.width * 0.5f, Screen.width - margin - r1.width * 0.5f);
-                float targetY = Mathf.Clamp(r0.center.y - 6f * k, margin + r1.height * 0.5f, Screen.height - margin - r1.height * 0.5f);
-                if (playRect.width > 1f && targetY + r1.height * 0.5f > playRect.yMin - 10f * k)
-                    targetY = Mathf.Max(margin + r1.height * 0.5f, playRect.yMin - 10f * k - r1.height * 0.5f);
-                NativeDuelsVaultUI.MoveTo(cam, back, bb1.center, new Vector2(targetX, targetY));
+                Vector3 baseScale = back.localScale;
+                Vector3 basePos = back.position;
+                bool placed = false;
+                foreach (float scaleFactor in new[] { 1.42f, 1.24f, 1.08f, 1.0f })
+                {
+                    back.localScale = baseScale * scaleFactor;
+                    back.position = basePos;
+                    Bounds bb1 = NativeDuelsVaultUI.VisibleBounds(back.gameObject);
+                    Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, bb1);
+                    Vector2 target = ClampCenter(new Vector2(r0.center.x, r0.center.y - 6f * k), r1);
+                    Rect candidate = new Rect(target.x - r1.width * 0.5f, target.y - r1.height * 0.5f, r1.width, r1.height);
+                    Rect paddedPlay = playRect.width > 1f
+                        ? Rect.MinMaxRect(playRect.xMin - gap, playRect.yMin - gap, playRect.xMax + gap, playRect.yMax + gap)
+                        : Rect.zero;
+                    if (playRect.width > 1f && candidate.Overlaps(paddedPlay))
+                    {
+                        target = ClampCenter(new Vector2(target.x, playRect.yMin - gap - r1.height * 0.5f), r1);
+                        candidate = new Rect(target.x - r1.width * 0.5f, target.y - r1.height * 0.5f, r1.width, r1.height);
+                    }
+                    if (playRect.width <= 1f || !candidate.Overlaps(paddedPlay))
+                    {
+                        NativeDuelsVaultUI.MoveTo(cam, back, bb1.center, target);
+                        placed = true;
+                        break;
+                    }
+                }
+                if (!placed)
+                {
+                    back.localScale = baseScale;
+                    back.position = basePos;
+                }
             }
         }
     }

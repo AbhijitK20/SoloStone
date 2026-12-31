@@ -279,17 +279,26 @@ internal static class NativeDuelsVaultUI
             {
                 Rect playRect = ScreenRect(cam, VisibleBounds(activePlayButton));
                 Rect scaledVault = ScreenRect(cam, vb);
-                if (playRect.width > 1f && scaledVault.width > 1f && scaledVault.xMax > playRect.xMin - 8f * k)
+                float rightLimit = playRect.xMin - 8f * k;
+                if (playRect.width > 1f && scaledVault.width > 1f && scaledVault.xMax > rightLimit)
                 {
-                    float availHalfW = playRect.xMin - 8f * k - vaultCenter.x;
-                    float shrink = Mathf.Clamp(availHalfW / (scaledVault.width * 0.5f), 0.72f, 1f);
+                    float leftLimit = 24f * k;
+                    float availHalfW = rightLimit - vaultCenter.x;
+                    float maxSpan = rightLimit - leftLimit;
+                    float targetCenterX = vaultCenter.x;
+                    float shrink = 1f;
+                    if (availHalfW > 1f)
+                        shrink = Mathf.Clamp(availHalfW / (scaledVault.width * 0.5f), 0.45f, 1f);
+                    if (scaledVault.width * shrink > maxSpan && maxSpan > 1f)
+                        shrink = Mathf.Clamp(maxSpan / scaledVault.width, 0.35f, shrink);
                     if (shrink < 0.999f)
-                    {
                         vaultWidget.transform.localScale *= shrink;
-                        vb = vaultFace == null ? VisibleBounds(vaultWidget.gameObject) : vaultFace.bounds;
-                        MoveTo(cam, vaultWidget.transform, vb.center, vaultCenter);
-                        vb = vaultFace == null ? VisibleBounds(vaultWidget.gameObject) : vaultFace.bounds;
-                    }
+                    vb = vaultFace == null ? VisibleBounds(vaultWidget.gameObject) : vaultFace.bounds;
+                    Rect afterScale = ScreenRect(cam, vb);
+                    if (targetCenterX + afterScale.width * 0.5f > rightLimit)
+                        targetCenterX = Mathf.Max(leftLimit + afterScale.width * 0.5f, rightLimit - afterScale.width * 0.5f);
+                    MoveTo(cam, vaultWidget.transform, vb.center, new Vector2(targetCenterX, vaultCenter.y));
+                    vb = vaultFace == null ? VisibleBounds(vaultWidget.gameObject) : vaultFace.bounds;
                 }
             }
 
