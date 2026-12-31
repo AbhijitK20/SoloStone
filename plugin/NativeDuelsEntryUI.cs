@@ -528,10 +528,41 @@ internal static class NativeDuelsEntryUI
         return true;
     }
 
+    private static bool IsModalOverlayOpen() =>
+        DialogManager.Get()?.ShowingDialog() == true
+        || GameMenu.Get()?.GameMenuIsShown() == true
+        || OptionsMenu.Get()?.IsShown() == true
+        || SoundOptionsMenu.Get()?.IsShown() == true
+        || UniversalInputManager.Get()?.IsTextInputActive() == true;
+
+    private static Rect ProjectBoundsRect(Camera cam, CameraOverridePass pass, Bounds b)
+    {
+        if (cam == null || b.size.sqrMagnitude <= 1e-6f) return Rect.zero;
+        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        for (int i = 0; i < 8; i++)
+        {
+            var corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+            Vector3 p = NativeUiTree.ProjectPoint(corner, cam, pass);
+            x0 = Mathf.Min(x0, p.x); y0 = Mathf.Min(y0, p.y); x1 = Mathf.Max(x1, p.x); y1 = Mathf.Max(y1, p.y);
+        }
+        return Rect.MinMaxRect(x0, y0, x1, y1);
+    }
+
+    private static bool ContainsAnyCollider(GameObject root, Camera cam, CameraOverridePass pass, Vector2 pos)
+    {
+        if (root == null || cam == null) return false;
+        foreach (Collider c in root.GetComponentsInChildren<Collider>(false))
+        {
+            if (c == null || !c.enabled || c.bounds.size.sqrMagnitude <= 1e-6f) continue;
+            if (ProjectBoundsRect(cam, pass, c.bounds).Contains(pos)) return true;
+        }
+        return false;
+    }
+
     private static void SyncBackButtonVisibility()
     {
         if (backButton == null) return;
-        bool want = shown && wired && DialogManager.Get()?.ShowingDialog() != true;
+        bool want = shown && wired && !IsModalOverlayOpen();
         if (backButton.gameObject.activeSelf != want)
             backButton.gameObject.SetActive(want);
     }
@@ -539,22 +570,39 @@ internal static class NativeDuelsEntryUI
     private static void PollOutsideDismiss()
     {
         if (!shown || !wired || widget == null || Time.frameCount <= openedFrame + 2) return;
-        if (DialogManager.Get()?.ShowingDialog() == true) return;
+        if (IsModalOverlayOpen()) return;
         if (!Input.GetMouseButtonDown(0)) return;
         Camera cam = NativeUiTree.CameraOf(widget.gameObject);
         if (cam == null) return;
         Vector2 pos = Input.mousePosition;
-        float k = Screen.height / 1080f;
-        if (pos.x >= Screen.width - 140f * k && pos.y >= Screen.height - 90f * k) return;
+
+        var gear = BnetBar.Get()?.m_menuButton;
+        if (gear != null && gear.gameObject.activeInHierarchy)
+        {
+            Camera gearCam = NativeUiTree.CameraOf(gear.gameObject);
+            if (gearCam != null)
+            {
+                CameraOverridePass gearPass = NativeUiTree.PhoneRenderPassOf(gear.gameObject);
+                Rect gearArt = ProjectBoundsRect(gearCam, gearPass, NativeDuelsVaultUI.VisibleBounds(gear.gameObject));
+                Rect gearHit = NativeRematchUI.ScreenRect(gearCam, gear.gameObject);
+                if ((gearArt.width > 1f && gearArt.Contains(pos))
+                    || (gearHit.width > 1f && gearHit.Contains(pos))
+                    || ContainsAnyCollider(gear.gameObject, gearCam, gearPass, pos))
+                    return;
+            }
+        }
+
+        CameraOverridePass popupPass = NativeUiTree.PhoneRenderPassOf(widget.gameObject);
         Bounds pb = NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject);
         if (pb.size.sqrMagnitude <= 1e-6f) return;
-        Rect popupRect = NativeDuelsVaultUI.ScreenRect(cam, pb);
-        if (popupRect.Contains(pos)) return;
+        Rect popupRect = ProjectBoundsRect(cam, popupPass, pb);
+        if (popupRect.Contains(pos) || ContainsAnyCollider(widget.gameObject, cam, popupPass, pos)) return;
         if (backButton != null && backButton.gameObject.activeInHierarchy)
         {
             Camera btnCam = NativeUiTree.CameraOf(backButton.gameObject) ?? cam;
-            Rect backRect = NativeDuelsVaultUI.ScreenRect(btnCam, NativeDuelsVaultUI.VisibleBounds(backButton.gameObject));
-            if (backRect.Contains(pos)) return;
+            CameraOverridePass btnPass = NativeUiTree.PhoneRenderPassOf(backButton.gameObject);
+            Rect backRect = ProjectBoundsRect(btnCam, btnPass, NativeDuelsVaultUI.VisibleBounds(backButton.gameObject));
+            if (backRect.Contains(pos) || ContainsAnyCollider(backButton.gameObject, btnCam, btnPass, pos)) return;
         }
         Dismiss();
     }
@@ -565,9 +613,10 @@ internal static class NativeDuelsEntryUI
         if (widget.transform.GetComponentInParent<PopupRoot>() == null) return;
         Camera popupCam = NativeUiTree.CameraOf(widget.gameObject);
         if (popupCam == null) return;
+        CameraOverridePass popupPass = NativeUiTree.PhoneRenderPassOf(widget.gameObject);
         Bounds pb = NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject);
         if (pb.size.sqrMagnitude <= 1e-6f) return;
-        Rect popupRect = NativeDuelsVaultUI.ScreenRect(popupCam, pb);
+        Rect popupRect = ProjectBoundsRect(popupCam, popupPass, pb);
         if (popupRect.width <= 1f || popupRect.height <= 1f) return;
 
         UIBButton clone = null;
@@ -582,13 +631,14 @@ internal static class NativeDuelsEntryUI
             clone.gameObject.SetActive(true);
 
             Camera buttonCam = NativeUiTree.CameraOf(clone.gameObject) ?? popupCam;
+            CameraOverridePass btnPass = NativeUiTree.PhoneRenderPassOf(clone.gameObject);
             string label = NativeStrings.Get("GLOBAL_BACK", "Back");
             NativeButtonKit.FitPhonePlank(clone, buttonCam, label);
             clone.transform.position = pb.center - buttonCam.transform.forward * 1.5f;
 
             float k = Screen.height / 1080f;
             float targetHeight = (UniversalInputManager.UsePhoneUI ? 74f : 62f) * k;
-            Rect initial = NativeDuelsVaultUI.ScreenRect(buttonCam, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
+            Rect initial = ProjectBoundsRect(buttonCam, btnPass, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
             if (initial.height <= 0.01f)
             {
                 UnityEngine.Object.Destroy(clone.gameObject);
@@ -596,16 +646,16 @@ internal static class NativeDuelsEntryUI
             }
             clone.transform.localScale *= Mathf.Clamp(targetHeight / initial.height, 0.05f, 100f);
 
-            Rect scaled = NativeDuelsVaultUI.ScreenRect(buttonCam, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
+            Rect scaled = ProjectBoundsRect(buttonCam, btnPass, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
             float margin = 12f * k;
             float halfW = scaled.width * 0.5f;
             float halfH = scaled.height * 0.5f;
             float targetX = Mathf.Clamp(popupRect.center.x, margin + halfW, Mathf.Max(margin + halfW, Screen.width - margin - halfW));
             float targetY = Mathf.Clamp(popupRect.yMin - 18f * k - halfH, margin + halfH, Mathf.Max(margin + halfH, Screen.height - margin - halfH));
             Bounds positioned = NativeDuelsVaultUI.VisibleBounds(clone.gameObject);
-            NativeDuelsVaultUI.MoveTo(buttonCam, clone.transform, positioned.center, new Vector2(targetX, targetY));
+            NativeUiTree.MoveOnScreen(clone.transform, buttonCam, btnPass, positioned.center, new Vector2(targetX, targetY));
 
-            Rect finalRect = NativeDuelsVaultUI.ScreenRect(buttonCam, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
+            Rect finalRect = ProjectBoundsRect(buttonCam, btnPass, NativeDuelsVaultUI.VisibleBounds(clone.gameObject));
             if (finalRect.width <= 1f || finalRect.height <= 1f
                 || finalRect.xMin < 0f || finalRect.xMax > Screen.width
                 || finalRect.yMin < 0f || finalRect.yMax > Screen.height)
