@@ -61,9 +61,8 @@ public sealed class GoldenPilot : IFrameSlicedGoldenPilot, IGoldenPilotHost
         this.mulligan = mulligan;
         Options = new DriverOptions { Rewind = KeepRewind, FairViewFactory = (game, owner, seed, style) => {
             var fallbackEval = DeckPlanEvaluator.ForFallback(Plan, Profile);
-            if (fallbackEval != null) fallbackEval.ArchetypePlaybooks = Profile.Fixes.On("archetype-playbooks");
             var fairOptions = new FairOptions {
-                RemoveOpponentSecrets = !Profile.UnfairFullInfo, UnfairFullInfo = Profile.UnfairFullInfo,
+                RemoveOpponentSecrets = true,
                 ShowOwnCarriedCards = Profile.Fixes.On("carried-cards"), ShowPublicCaptures = Profile.Fixes.On("death-value") && Profile.Fixes.On("death-held"),
                 FallbackEvaluator = fallbackEval,
 #if ENGINE_SOURCE
@@ -394,7 +393,6 @@ public sealed class GoldenDecisionJob : IGoldenDecisionJob, INpcThinkingCandidat
     private DeckPlanEvaluator DecisionEvaluator()
     {
         var evaluator = DeckPlanEvaluator.ForProfile(pilot.Plan, pilot.Profile);
-        evaluator.ArchetypePlaybooks = pilot.Profile.Fixes.On("archetype-playbooks");
         evaluator.SetOpponentEvidence(view.ReplyClass, (inputs?.OpponentPlayed ?? Enumerable.Empty<string>()).ToArray());
         if (evaluator.TriggerValue) evaluator.SetTriggerEvidence(view.OwnEvidence, view.OpponentEvidence);
         return evaluator;

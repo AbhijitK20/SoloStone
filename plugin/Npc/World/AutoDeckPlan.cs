@@ -44,7 +44,8 @@ public static class AutoDeckPlan
     {
         if (deck == null) throw new ArgumentNullException(nameof(deck));
         var archetype = deck.Tags.Archetype;
-        var playbook = usePlaybooks
+        bool useWildPlaybooks = usePlaybooks && deck.IsWild;
+        var playbook = useWildPlaybooks
             ? DeckPlaybook.Infer(deck.Cards.Select(c => c.Id), archetype == DeckArchetype.Aggro, archetype == DeckArchetype.Combo)
             : DeckPlaybook.Empty;
         var cards = CardRoleClassifier.ClassifyDeck(deck);
@@ -54,10 +55,10 @@ public static class AutoDeckPlan
 
         var mulligan = new List<MulliganRule>();
         var kept = new HashSet<string>(StringComparer.Ordinal);
-        void Keep(MulliganRule rule) { if ((!usePlaybooks || !NeverKeepMulligan.Contains(rule.CardId)) && kept.Add(rule.CardId + "|" + rule.Matchups + "|" + rule.Condition)) mulligan.Add(rule); }
+        void Keep(MulliganRule rule) { if ((!useWildPlaybooks || !NeverKeepMulligan.Contains(rule.CardId)) && kept.Add(rule.CardId + "|" + rule.Matchups + "|" + rule.Condition)) mulligan.Add(rule); }
         // Quests and deck-defining starters are kept in every matchup (what any human pilot does).
         foreach (var c in cards.Where(c => (c.Auto & AutoRole.Quest) != 0)) Keep(new MulliganRule(c.CardId));
-        if (usePlaybooks && playbook.Kinds != PlaybookKind.None)
+        if (useWildPlaybooks && playbook.Kinds != PlaybookKind.None)
             foreach (var c in cards.Where(c => PlaybookMulliganEngines.Contains(c.CardId)))
                 Keep(new MulliganRule(c.CardId, maxCopies: 1));
         // Cheap Development always; aggro keeps both copies of everything at <= 2.
@@ -71,7 +72,7 @@ public static class AutoDeckPlan
         }
         // Cheap Removal vs Aggro (in Wild, non-Aggro decks also keep <=2-cost removal vs Control class priors since Shadow Pirate Priest is a top aggro deck).
         foreach (var c in cards.Where(c => c.Cost <= 3 && (c.Roles & CardRole.Removal) != 0 && !Minion(c)))
-            Keep(new MulliganRule(c.CardId, Matchup.Aggro | (usePlaybooks && deck.IsWild && archetype != DeckArchetype.Aggro && c.Cost <= 2 ? Matchup.Control : 0)));
+            Keep(new MulliganRule(c.CardId, Matchup.Aggro | (useWildPlaybooks && archetype != DeckArchetype.Aggro && c.Cost <= 2 ? Matchup.Control : 0)));
         // One Refill vs Control: exclude cards already kept unconditionally so draw minions don't shadow Crystology/Trusty Companion.
         var refill = cards.Where(c => c.Cost <= 3 && (c.Roles & CardRole.Refill) != 0 && (c.Auto & AutoRole.Quest) == 0
                 && !kept.Contains(c.CardId + "|Any|Always") && !(c.Cost <= 2 && (c.Roles & CardRole.Development) != 0))
@@ -112,7 +113,7 @@ public static class AutoDeckPlan
         if (archetype == DeckArchetype.Combo && cards.Any(c => c.CardId == "SW_322"))
             aggression = AggressionFor(DeckArchetype.Tempo);
         var derived = new DeckPlan(PlanIdFor(deck.Id), deck.Id, Matchups, mulligan, roles, holds, thresholds, aggression,
-            new PlanHint[0], new DiscoverPreference[0], new RewindPreference[0], weights, playbook);
+            new PlanHint[0], new DiscoverPreference[0], new RewindPreference[0], weights, playbook, isWild: deck.IsWild);
         return deck.IsClassic ? Overlay(derived, DeckPlans.ClassicOverlay(deck.Id)) : derived;
     }
 
@@ -134,7 +135,7 @@ public static class AutoDeckPlan
             Pick(handWritten.RemovalThresholds, derived.RemovalThresholds), Pick(handWritten.AggressionCurve, derived.AggressionCurve),
             handWritten.Hints, Pick(handWritten.DiscoverPreferences, derived.DiscoverPreferences),
             Pick(handWritten.RewindPreferences, derived.RewindPreferences), handWritten.Weights ?? derived.Weights,
-            handWritten.Playbook ?? derived.Playbook);
+            handWritten.Playbook ?? derived.Playbook, isWild: derived.IsWild || handWritten.IsWild);
     }
 
     // Archetype priors used by Derive (data, so calibration can tune them without code changes later).

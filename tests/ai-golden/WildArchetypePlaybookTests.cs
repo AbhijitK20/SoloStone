@@ -96,7 +96,8 @@ public static class WildArchetypePlaybookTests
             Array.Empty<DiscoverPreference>(),
             Array.Empty<RewindPreference>(),
             weights,
-            pb);
+            pb,
+            isWild: true);
     }
 
     private static List<Card> PadDeck(IEnumerable<string> remainingInDeck, bool singleton = false, int total = 30)

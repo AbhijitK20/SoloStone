@@ -204,7 +204,7 @@ public sealed class DeckPlaybook
 
     internal static readonly HashSet<string> KnownCubeHighTargets = new HashSet<string>(StringComparer.Ordinal)
     {
-        "LOOT_368", "LOOT_306", "FP1_012", "EX1_016", "CORE_EX1_016", "GVG_021", "REV_923", "LOOT_353"
+        "LOOT_368", "CORE_LOOT_368", "EX1_310", "CORE_EX1_310", "LOOT_306", "FP1_012", "EX1_016", "CORE_EX1_016", "GVG_021", "REV_923", "LOOT_353"
     };
 
     internal static readonly HashSet<string> KnownOneManaQuests = new HashSet<string>(StringComparer.Ordinal)
@@ -385,6 +385,9 @@ public sealed class DeckPlaybook
 
     // Lightweight O(hand + board) ordering bias for TurnBeam.Order(); zero LINQ/allocations.
     public static double ActionOrderBonus(FairFacts facts, BotAction action, DeckPlaybook playbook)
+        => ActionOrderBonus(facts, action, playbook, sotaOrder: false);
+
+    public static double ActionOrderBonus(FairFacts facts, BotAction action, DeckPlaybook playbook, bool sotaOrder)
     {
         if (playbook == null || playbook.Kinds == PlaybookKind.None || facts == null || action == null)
             return 0;
@@ -476,7 +479,27 @@ public sealed class DeckPlaybook
             }
 
             if (KnownSurvivalStalls.Contains(cid) && own.EffectiveLife <= 15)
-                bonus += 22;
+                bonus += sotaOrder && own.EffectiveLife <= 12 ? 32 : 22;
+
+            if (sotaOrder)
+            {
+                // Kael'thas 3-spell chain ordering: classify payoffs by printed cost (>= 4) because Kael'thas's
+                // aura discounts the 3rd spell's effective cost to 1, while using effective cost for cheap starters.
+                if (playbook.Has(PlaybookKind.KaelthasSpellChain) && source.Type == CardType.SPELL && HasUnsilencedBoardCard(board, "BT_255"))
+                {
+                    int mod = own.SpellsPlayedThisTurn % 3;
+                    int printedCost = Cards.FromId(cid)?.Cost ?? source.Cost;
+                    if (mod == 2 && printedCost >= 4) bonus += 26;
+                    else if (mod != 2 && source.Cost <= 1 && HasSpellPrintedCostAtLeast(hand, 4, source.EntityId)) bonus += 16;
+                }
+                // Flurgl + Toxfin clear sequencing.
+                if (enemy.Board.Count >= 2)
+                {
+                    if (cid == "DAL_077" && HasBoardCard(board, "BAR_860")) bonus += 24;
+                    else if (cid == "BAR_860" && HandContains(hand, "DAL_077")) bonus += 22;
+                    else if (cid == "DAL_077" && HandContains(hand, "BAR_860") && !HasBoardCard(board, "BAR_860")) bonus -= 18;
+                }
+            }
 
             // Face burn priority when in 2-turn lethal reach for FaceClockAggro.
             if (playbook.Has(PlaybookKind.FaceClockAggro)
@@ -585,6 +608,34 @@ public sealed class DeckPlaybook
     {
         for (int i = 0; i < hand.Count; i++)
             if (!hand[i].Unknown && hand[i].CardId == cardId) return true;
+        return false;
+    }
+
+    private static bool HasBoardCard(IReadOnlyList<FairCard> board, string cardId)
+    {
+        for (int i = 0; i < board.Count; i++)
+            if (board[i].CardId == cardId) return true;
+        return false;
+    }
+
+    private static bool HasUnsilencedBoardCard(IReadOnlyList<FairCard> board, string cardId)
+    {
+        for (int i = 0; i < board.Count; i++)
+            if (board[i].CardId == cardId && DeckPlanEvaluator.Tag(board[i], GameTag.SILENCED) == 0) return true;
+        return false;
+    }
+
+    private static bool HasSpellPrintedCostAtLeast(IReadOnlyList<FairCard> hand, int minCost, int excludeEntityId)
+    {
+        for (int i = 0; i < hand.Count; i++)
+        {
+            var c = hand[i];
+            if (!c.Unknown && c.EntityId != excludeEntityId && c.Type == CardType.SPELL)
+            {
+                int printedCost = Cards.FromId(c.CardId)?.Cost ?? c.Cost;
+                if (printedCost >= minCost) return true;
+            }
+        }
         return false;
     }
 

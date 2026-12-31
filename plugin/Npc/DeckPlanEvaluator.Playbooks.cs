@@ -50,6 +50,8 @@ public sealed partial class DeckPlanEvaluator
 {
     // archetype-playbooks (AiFixes): default ON; wired from profile.Fixes in TurnPlanner and GoldenPilot.
     internal bool ArchetypePlaybooks { get; set; } = true;
+    // sota-playbook-v3 (AiFixes): Wild-scoped playbook evaluation upgrades.
+    internal bool SotaPlaybookV3 { get; set; } = false;
 
     private static readonly ConcurrentDictionary<string, bool> weaponBuffCache =
         new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
@@ -271,19 +273,19 @@ public sealed partial class DeckPlanEvaluator
         }
 
         if ((kinds & PlaybookKind.KingsbaneWeapon) != 0)
-            total += ScoreKingsbane(own, ownLife, enemyLife, ownDeck, hand, pw);
+            total += ScoreKingsbane(own, ownLife, enemyLife, enemyAtk, ownDeck, hand, facts, reversed, pw, SotaPlaybookV3);
 
         if ((kinds & PlaybookKind.ShudderwockCombo) != 0)
-            total += ScoreShudderwock(own, ownLife, enemyAtk, hand, holdScale, pw);
+            total += ScoreShudderwock(own, enemy, ownLife, enemyAtk, hand, holdScale, pw, SotaPlaybookV3);
 
         if ((kinds & PlaybookKind.HolyWrathCombo) != 0)
-            total += ScoreHolyWrath(own, ownLife, ownDeck, hand, facts, reversed, pw);
+            total += ScoreHolyWrath(own, ownLife, enemyAtk, ownDeck, hand, facts, reversed, pw, SotaPlaybookV3);
 
         if ((kinds & PlaybookKind.WaygateSpellChain) != 0)
-            total += ScoreWaygate(own, ownLife, enemyAtk, hand, secrets, role, pw);
+            total += ScoreWaygate(own, ownLife, enemyAtk, hand, secrets, role, pw, SotaPlaybookV3);
 
         if ((kinds & PlaybookKind.KaelthasSpellChain) != 0)
-            total += ScoreKaelthas(own, hand, holdScale);
+            total += ScoreKaelthas(own, hand, holdScale, SotaPlaybookV3);
 
         if ((kinds & PlaybookKind.ArannaFatigueQuest) != 0)
             total += ScoreAranna(own, hand, holdScale);
@@ -304,7 +306,7 @@ public sealed partial class DeckPlanEvaluator
             total += ScoreResurrect(own, ownLife, ownDeck, hand, pb, facts, reversed);
 
         if ((kinds & PlaybookKind.CubeDeathrattle) != 0)
-            total += ScoreCube(own, ownLife, hand, pb, holdScale);
+            total += ScoreCube(own, ownLife, hand, pb, holdScale, SotaPlaybookV3);
 
         if ((kinds & PlaybookKind.DisruptionControl) != 0)
             total += ScoreDisruption(own, enemy, turn, ownLife, enemyLife, enemyAtk, hand, facts, reversed, posture, holdScale, pw);
@@ -333,8 +335,8 @@ public sealed partial class DeckPlanEvaluator
     }
 
     // 1. KingsbaneWeapon
-    private static double ScoreKingsbane(FairPlayer own, long ownLife, long enemyLife,
-        IReadOnlyDictionary<string, int> ownDeck, IReadOnlyList<FairCard> hand, PlaybookWeights pw)
+    private static double ScoreKingsbane(FairPlayer own, long ownLife, long enemyLife, int enemyAtk,
+        IReadOnlyDictionary<string, int> ownDeck, IReadOnlyList<FairCard> hand, FairFacts facts, bool reversed, PlaybookWeights pw, bool sotaV3)
     {
         double score = 0;
         bool equipped = own.Weapon != null && own.Weapon.CardId == "LOOT_542" && own.Weapon.Durability > 0;
@@ -366,16 +368,17 @@ public sealed partial class DeckPlanEvaluator
             bool kbInDeck = ownDeck != null && ownDeck.TryGetValue("LOOT_542", out int kbCnt) && kbCnt > 0;
             if (buffCount > 0 && (kbInHand || kbInDeck))
                 score += Math.Min(11.0, buffCount * 3.5);
-            // Unconditionally penalize breaking Kingsbane into a tutorless deck when non-lethal and not dying right now.
-            if (!kbInHand && kbInDeck && !hasTutor && enemyLife > 8 && ownLife > 10)
+            // Penalize breaking Kingsbane into a tutorless deck when non-lethal and not threatened with lethal.
+            bool threatened = sotaV3 && (enemyAtk >= ownLife || PublicThreatBound(facts, reversed) >= ownLife);
+            if (!threatened && !kbInHand && kbInDeck && !hasTutor && enemyLife > 8 && ownLife > 10)
                 score -= pw.KingsbaneBreakPenalty;
         }
         return score;
     }
 
     // 2a. ShudderwockCombo
-    private static double ScoreShudderwock(FairPlayer own, long ownLife, int enemyAtk,
-        IReadOnlyList<FairCard> hand, double holdScale, PlaybookWeights pw)
+    private static double ScoreShudderwock(FairPlayer own, FairPlayer enemy, long ownLife, int enemyAtk,
+        IReadOnlyList<FairCard> hand, double holdScale, PlaybookWeights pw, bool sotaV3)
     {
         double score = 0;
         DeckPlaybook.CountShudderPrereqs(own.PlayedCardIds, out int copyPlayed, out int bouncePlayed, out int payoffPlayed);
@@ -384,7 +387,7 @@ public sealed partial class DeckPlanEvaluator
             || (copyPlayed >= 1 && payoffPlayed >= 1);
 
         int battlecriesInHand = 0;
-        bool hasMacaw = false, hasBolner = false, hasShudder = false;
+        bool hasMacaw = false, hasBolner = false, hasShudder = false, hasFlurgl = false, hasToxfin = false;
         int bolnerCost = 0;
         int minOtherBattlecryCost = int.MaxValue;
 
@@ -396,6 +399,8 @@ public sealed partial class DeckPlanEvaluator
             if (cid == "GIL_820") hasShudder = true;
             else if (cid == "DED_509") hasMacaw = true;
             else if (cid == "SW_115") { hasBolner = true; bolnerCost = c.Cost; }
+            else if (cid == "BAR_860") hasFlurgl = true;
+            else if (cid == "DAL_077") hasToxfin = true;
             else if (c.Type == CardType.MINION && Cards.FromId(cid)[GameTag.BATTLECRY] != 0)
             {
                 battlecriesInHand++;
@@ -420,12 +425,16 @@ public sealed partial class DeckPlanEvaluator
         if (hasBolner && (battlecriesInHand == 0 || bolnerCost + minOtherBattlecryCost > own.Mana) && safeToHold)
             score += 5.5 * holdScale;
 
+        // Preserve Flurgl + Toxfin pair until enemy presents a board worth clearing.
+        if (sotaV3 && hasFlurgl && hasToxfin && enemy.Board.Count < 2 && safeToHold)
+            score += 7.5 * holdScale;
+
         return score;
     }
 
     // 2b. HolyWrathCombo
-    private static double ScoreHolyWrath(FairPlayer own, long ownLife, IReadOnlyDictionary<string, int> ownDeck,
-        IReadOnlyList<FairCard> hand, FairFacts facts, bool reversed, PlaybookWeights pw)
+    private static double ScoreHolyWrath(FairPlayer own, long ownLife, int enemyAtk, IReadOnlyDictionary<string, int> ownDeck,
+        IReadOnlyList<FairCard> hand, FairFacts facts, bool reversed, PlaybookWeights pw, bool sotaV3)
     {
         double score = 0;
         int holyWrathCount = 0;
@@ -473,7 +482,9 @@ public sealed partial class DeckPlanEvaluator
                 score += Math.Min(12.0, maxDeckCost * 0.45);
         }
 
-        if (hasTimeOut && ownLife > 16 && PublicThreatBound(facts, reversed) < ownLife)
+        if (sotaV3 && own.Hero.Immune && (ownLife <= 12 || enemyAtk >= ownLife))
+            score += 32.0;
+        else if (hasTimeOut && ownLife > 16 && PublicThreatBound(facts, reversed) < ownLife)
             score += 8.0;
 
         if (hasBanker)
@@ -493,7 +504,7 @@ public sealed partial class DeckPlanEvaluator
 
     // 2c. WaygateSpellChain
     private static double ScoreWaygate(FairPlayer own, long ownLife, int enemyAtk,
-        IReadOnlyList<FairCard> hand, IEnumerable<FairCard> secrets, BeatdownRole role, PlaybookWeights pw)
+        IReadOnlyList<FairCard> hand, IEnumerable<FairCard> secrets, BeatdownRole role, PlaybookWeights pw, bool sotaV3)
     {
         double score = 0;
         bool hasTimeWarp = false, hasWaygateFinisher = false, hasCycloneOrApprentice = false;
@@ -544,26 +555,32 @@ public sealed partial class DeckPlanEvaluator
 
         // Solid Alibi (REV_504): strongly reward casting when threatened, only hold when completely safe.
         if (own.HeroDamageCappedToOne && (ownLife <= 14 || enemyAtk >= 10))
-            score += pw.SolidAlibiSaveBonus;
+            score += sotaV3 && (ownLife <= 10 || enemyAtk >= ownLife) ? 28.0 : pw.SolidAlibiSaveBonus;
         else if (hasSolidAlibi && ownLife > 20 && enemyAtk < 6)
             score += 4.0;
 
         if (secrets != null && (ownLife <= 18 || role == BeatdownRole.Defender))
         {
             foreach (var s in secrets)
-                if (s.CardId == "EX1_295") { score += 14.0; break; }
+                if (s.CardId == "EX1_295")
+                {
+                    score += sotaV3 && (ownLife <= 10 || enemyAtk >= ownLife) ? 38.0
+                        : sotaV3 && ownLife <= 14 ? 22.0 : 14.0;
+                    break;
+                }
         }
 
         return score;
     }
 
-    // 2d. KaelthasSpellChain
-    private static double ScoreKaelthas(FairPlayer own, IReadOnlyList<FairCard> hand, double holdScale)
+    // 2d. KaelthasSpellChain (pinned BT_255: every 3rd spell costs 1; Druid deck payoffs are 4-5 cost)
+    private static double ScoreKaelthas(FairPlayer own, IReadOnlyList<FairCard> hand, double holdScale, bool sotaV3)
     {
         double score = 0;
         bool hasKaelInHand = false;
         int kaelCost = 0;
         int cheapSpells = 0, bigSpells = 0;
+        int bigThreshold = sotaV3 ? 4 : 6;
 
         for (int i = 0; i < hand.Count; i++)
         {
@@ -572,8 +589,9 @@ public sealed partial class DeckPlanEvaluator
             if (c.CardId == "BT_255") { hasKaelInHand = true; kaelCost = c.Cost; }
             else if (c.Type == CardType.SPELL)
             {
-                if (c.Cost <= 1) cheapSpells++;
-                else if (c.Cost >= 6) bigSpells++;
+                int printedCost = Cards.FromId(c.CardId)?.Cost ?? c.Cost;
+                if (c.Cost <= 1 && (!sotaV3 || printedCost < bigThreshold)) cheapSpells++;
+                else if (sotaV3 ? printedCost >= bigThreshold : c.Cost >= bigThreshold) bigSpells++;
             }
         }
 
@@ -594,9 +612,12 @@ public sealed partial class DeckPlanEvaluator
 
         if (kaelOnBoard)
         {
+            int cycles = own.SpellsPlayedThisTurn / 3;
             int mod = own.SpellsPlayedThisTurn % 3;
-            if (mod == 1) score += 3.0;
-            else if (mod == 2 && bigSpells > 0) score += 7.0;
+            if (sotaV3 && cycles > 0)
+                score += Math.Min(24.0, cycles * 12.0);
+            if (mod == 1) score += sotaV3 ? 3.5 : 3.0;
+            else if (mod == 2 && bigSpells > 0) score += sotaV3 ? 9.0 : 7.0;
         }
 
         return score;
@@ -993,7 +1014,7 @@ public sealed partial class DeckPlanEvaluator
 
     // 5b. CubeDeathrattle
     private static double ScoreCube(FairPlayer own, long ownLife, IReadOnlyList<FairCard> hand,
-        DeckPlaybook pb, double holdScale)
+        DeckPlaybook pb, double holdScale, bool sotaV3)
     {
         double score = 0;
         bool hasCubeInHand = false, hasDarkPact = false, hasActivator = false;
@@ -1015,13 +1036,24 @@ public sealed partial class DeckPlanEvaluator
                 bigDemonsInHand++;
         }
 
-        bool hasGoodCubeTarget = false, hasCubeWithHeld = false, hasLackeyOnBoard = false;
+        bool hasGoodCubeTarget = false, hasCubeWithHeld = false, hasCubeWithHighHeld = false, hasLackeyOnBoard = false;
         for (int i = 0; i < own.Board.Count; i++)
         {
             var m = own.Board[i];
             if (m.Untouchable || m.Unknown) continue;
             if (m.CardId == "LOOT_306") hasLackeyOnBoard = true;
-            if (m.CardId == "LOOT_161" && m.Held != null && m.Held.Count > 0) hasCubeWithHeld = true;
+            if (m.CardId == "LOOT_161" && m.Held != null && m.Held.Count > 0)
+            {
+                for (int h = 0; h < m.Held.Count; h++)
+                {
+                    string hid = m.Held[h];
+                    if (pb.IsCubeTarget(hid) || DeckPlaybook.KnownCubeHighTargets.Contains(hid))
+                    { hasCubeWithHeld = true; hasCubeWithHighHeld = true; break; }
+                    var hdef = Cards.FromId(hid);
+                    if (hdef != null && hdef.Cost >= 4)
+                        hasCubeWithHeld = true;
+                }
+            }
             if (pb.IsCubeTarget(m.CardId) || DeckPlaybook.KnownCubeHighTargets.Contains(m.CardId)
                 || (m.Cost >= 5 && m.DeathValue.Any))
                 hasGoodCubeTarget = true;
@@ -1031,7 +1063,9 @@ public sealed partial class DeckPlanEvaluator
             score += 22.0;
 
         if (hasCubeWithHeld)
-            score += hasActivator ? 10.0 : 6.0;
+            score += sotaV3 && hasCubeWithHighHeld
+                ? (hasActivator ? 22.0 : 18.0)
+                : (hasActivator ? 10.0 : 6.0);
 
         if (hasDarkPact && ownLife > 14 && !hasLackeyOnBoard && !hasCubeWithHeld)
             score += 6.5;

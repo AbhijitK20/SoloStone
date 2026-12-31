@@ -92,9 +92,13 @@ internal sealed class TurnLine
         get {
             if (attacksKey != null) return attacksKey;
             var f = State.Facts;
-            var own = f.Own.Board.Concat(new[] { f.Own.Hero }).ToDictionary(c => c.EntityId);
+            var own = new Dictionary<int, FairCard>(f.Own.Board.Count + 1);
+            for (int i = 0; i < f.Own.Board.Count; i++) own[f.Own.Board[i].EntityId] = f.Own.Board[i];
+            if (f.Own.Hero != null) own[f.Own.Hero.EntityId] = f.Own.Hero;
             return attacksKey = string.Join(",", State.Actions.Where(IsAttack).Select(a => a.Source).Distinct().OrderBy(id => id)
-                .Select(id => id + ":" + own[id].Attack + ":" + (own[id].AttackLimit - own[id].AttacksThisTurn)));
+                .Select(id => own.TryGetValue(id, out var c)
+                    ? id + ":" + c.Attack + ":" + (c.AttackLimit - c.AttacksThisTurn)
+                    : id + ":0:0"));
         }
     }
     // Protect distinct kills and intercepting blockers; ordinary body changes use the normal reply slots.
@@ -678,7 +682,7 @@ internal sealed class TurnBeam : INodeJob
             score += fifth ? (payoff ? 30 : -20) : (payoff ? -10 : 10);
         }
         if (plan.ArchetypePlaybooks && plan.Plan.Playbook != null && plan.Plan.Playbook.Kinds != PlaybookKind.None)
-            score += DeckPlaybook.ActionOrderBonus(f, a, plan.Plan.Playbook);
+            score += DeckPlaybook.ActionOrderBonus(f, a, plan.Plan.Playbook, plan.SotaPlaybookV3);
         return score;
     }
     private void Finish()
@@ -765,7 +769,7 @@ public sealed class TurnPlannerJob : INodeJob
     public TurnPlannerJob(FairBotState state, NpcProfile profile, DeckPlan plan, int seed, int cap, IEnumerable<string> publiclyPlayed, GoldenPublicInputs inputs = null,
         BotAction firstAction = null, IEnumerable<int> heldSources = null, bool comparePass = false)
     {
-        this.comparePass = comparePass; forced = firstAction != null; root = state; this.profile = profile; evaluator = DeckPlanEvaluator.ForProfile(plan, profile); evaluator.ArchetypePlaybooks = profile.Fixes.On("archetype-playbooks"); this.seed = seed;
+        this.comparePass = comparePass; forced = firstAction != null; root = state; this.profile = profile; evaluator = DeckPlanEvaluator.ForProfile(plan, profile); this.seed = seed;
         soulPyre = BossTurnRules.HasSoulPyre(state.Facts.Own);
         this.cap = Math.Max(1, cap); played = (publiclyPlayed ?? Enumerable.Empty<string>()).ToArray();
         evaluator.SetOpponentEvidence(state.ReplyClass, played);
@@ -1324,7 +1328,7 @@ public sealed class TurnPlannerJob : INodeJob
     private WinningDraws draws;
     private void CountDraws()
     {
-        if (verdict == null || steps >= cap || root.IsUnfairFullInfo || Result.Line.LastOrDefault()?.Type != PlayerTaskType.END_TURN || !WinningDraws.Applies(root.Facts, Result.Line)) return;
+        if (verdict == null || steps >= cap || Result.Line.LastOrDefault()?.Type != PlayerTaskType.END_TURN || !WinningDraws.Applies(root.Facts, Result.Line)) return;
         draws = new WinningDraws(root, new TurnLine { Actions = Result.Line.ToList(), Survival = verdict.Survival, EndTurnAction = verdict.EndTurnAction }, ScoreDraw);
     }
     private void StepDraws()

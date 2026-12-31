@@ -24,21 +24,10 @@ internal static class WildPlaybookFairnessTests
         RemoveOpponentSecrets = true
     };
 
-    private static FairOptions UnfairOptions() => new FairOptions
-    {
-        TrackOwnDeck = true,
-        MaterializeOwnDeckTriggers = true,
-        RemoveOpponentSecrets = false,
-        UnfairFullInfo = true
-    };
+    private static NpcProfile MakeProfile(string id, string planId) =>
+        new NpcProfile(id, 1, id, planId, "HERO_08", 0, NeutralPersonality, FastGoldenBudget, planId);
 
-    private static NpcProfile MakeProfile(string id, string planId, bool unfair = false)
-    {
-        var profile = new NpcProfile(id, 1, id, planId, "HERO_08", 0, NeutralPersonality, FastGoldenBudget, planId);
-        return unfair ? profile.WithUnfairFullInfo(true) : profile;
-    }
-
-    private static DeckPlan MakePlan(string id, DeckPlaybook playbook) => new DeckPlan(
+    private static DeckPlan MakePlan(string id, DeckPlaybook playbook, bool isWild = true) => new DeckPlan(
         id, id,
         Array.Empty<MatchupClasses>(),
         Array.Empty<MulliganRule>(),
@@ -50,7 +39,8 @@ internal static class WildPlaybookFairnessTests
         Array.Empty<DiscoverPreference>(),
         Array.Empty<RewindPreference>(),
         BaseWeights,
-        playbook);
+        playbook,
+        isWild: isWild);
 
     private static Game CreateMatch(CardClass ownClass, int seat, IEnumerable<string> ownDeckSeed, IEnumerable<string> oppDeckSeed = null, int randomSeed = 17)
     {
@@ -175,21 +165,27 @@ internal static class WildPlaybookFairnessTests
             FairViewHistoryAndFieldInvariance,
             PlaybookInvarianceAllThirteen,
             DeckOrderedHighToLowPrivacy,
-            UnfairFullInfoBoundaryAndNonMutation,
             OrderedDeckSimulationPreservedAcrossReplanSeedAndReply,
             CounteredPolkeltAndOrderInTheCourtSemantics,
             DeadMinionIdsExcludesBurnedAndCounteredMinions,
             IncrementalHistorySummaryCachingAndReplyIsolation,
             ExtraTurnsDetectedAcrossLegacyAndTurnQueuePaths,
             NewFivePlaybooksAndPostureFairViewInvariance,
-            TimeWarpExtraTurnLookaheadFairViewInvariance
+            TimeWarpExtraTurnLookaheadFairViewInvariance,
+            JointMultiSecretSamplingInvariance,
+            CarnivorousCubeMeasuredAndLegacyDoubleCopy,
+            FairReplierPolicyHiddenHandInvariance,
+            FairReplierPolicyNeutralWeightsAndOwnerDrawInvariance,
+            FairReplierPolicyOwnerDeckMaskingAndActualScoring,
+            CounteredSpellDoesNotIncrementSpellsPlayedThisTurn,
+            WildSotaScopeExcludesStandardClassicArenaAndBossDecks
         })
         {
             try { test(); Console.WriteLine("PASS wild playbook fairness: " + test.Method.Name); }
             catch (Exception e) { failures.Add(test.Method.Name + ": " + e); }
         }
         Check(failures.Count == 0, string.Join("\n\n", failures));
-        Console.WriteLine("PASS wild playbook fairness: all 4 FairPlayer fields + 18 playbooks fair-view invariant, DeckOrderedHighToLow privacy/reset/ordering, Okani counter, death filtering, incremental cache, extra-turn queue, UnfairFullInfo");
+        Console.WriteLine("PASS wild playbook fairness: all 4 FairPlayer fields + 18 playbooks fair-view invariant, DeckOrderedHighToLow privacy/reset/ordering, Okani counter, death filtering, incremental cache, extra-turn queue, joint multi-secret, Cube 2x, fair replier policy, Wild scope");
     }
 
     // 1a. Real history with deaths on both sides, public plays on both sides, opponent-played unrevealed secrets
@@ -451,8 +447,7 @@ internal static class WildPlaybookFairnessTests
             string beforeTwin = Authority(twin);
 
             var plan = MakePlan("test-" + fx.Kind, pbA);
-            var profile = MakeProfile("npc.fair." + fx.Kind, plan.Id, unfair: false);
-            Check(!profile.UnfairFullInfo, "Standard profile must have UnfairFullInfo == false");
+            var profile = MakeProfile("npc.fair." + fx.Kind, plan.Id);
 
             var pilotA = new GoldenPilot(profile, plan);
             var pilotB = new GoldenPilot(profile, plan);
@@ -460,7 +455,6 @@ internal static class WildPlaybookFairnessTests
 
             var viewA = pilotA.Options.FairViewFactory(game, seat, seed, DeckStyle.Combo);
             var viewB = pilotB.Options.FairViewFactory(twin, seat, seed, DeckStyle.Combo);
-            Check(!viewA.IsUnfairFullInfo && !viewB.IsUnfairFullInfo, fx.Kind + ": standard pilot created unfair view");
 
             AssertFairFieldsIdentical(viewA.Facts, viewB.Facts, fx.Kind.ToString());
             Check(FairViewTests.FactsFingerprint(viewA) == FairViewTests.FactsFingerprint(viewB), fx.Kind + ": FairFacts diverged");
@@ -639,224 +633,6 @@ internal static class WildPlaybookFairnessTests
                 var afterCounter = FairBotState.Create(game, seat, 207, DeckStyle.Combo, GoldenOptions());
                 Check(!afterCounter.Facts.Own.DeckOrderedHighToLow, "Countered MAW_016 must not set DeckOrderedHighToLow=true");
             }
-        }
-    }
-
-    // 3. Opt-in UnfairFullInfo = true boundary, non-mutation of authoritative source, ReplyModel exact world,
-    // and default UnfairFullInfo == false zero-leak guarantee.
-    private static void UnfairFullInfoBoundaryAndNonMutation()
-    {
-        // Verify default flags are strictly false and WithUnfairFullInfo is immutable.
-        Check(!new FairOptions().UnfairFullInfo, "Default FairOptions.UnfairFullInfo must be false");
-        foreach (var catalogProfile in NpcCatalog.All)
-            Check(!catalogProfile.UnfairFullInfo, "Catalog profile must default to UnfairFullInfo=false: " + catalogProfile.Id);
-        var baseProfile = MakeProfile("npc.boundary", "plan.boundary", unfair: false);
-        Check(!baseProfile.UnfairFullInfo, "New NpcProfile must default to UnfairFullInfo=false");
-        var extremeProfile = baseProfile.WithUnfairFullInfo(true);
-        Check(!baseProfile.UnfairFullInfo && extremeProfile.UnfairFullInfo, "WithUnfairFullInfo(true) must not mutate base profile");
-        Check(!extremeProfile.WithUnfairFullInfo(false).UnfairFullInfo && extremeProfile.UnfairFullInfo, "WithUnfairFullInfo(false) must return fair copy");
-
-        foreach (int seat in new[] { 1, 2 })
-        {
-            // 3a. Visibility, live secrets, deck order preservation, and non-mutation via FairOptions + GoldenPilot.
-            string[] ownOrderedDeck = { "CS2_231", "CS2_024", "CS2_182", "CS2_200", "CS2_032", "EX1_414" };
-            string[] oppOrderedDeck = { "EX1_414", "CS2_032", "CS2_200", "CS2_182", "CS2_024", "CS2_231" };
-            var game = CreateMatch(CardClass.MAGE, seat, ownOrderedDeck, oppOrderedDeck, randomSeed: 41);
-            var opp = game.CurrentPlayer;
-            var own = opp.Opponent;
-
-            var oppIceBlock = Entity.FromCard(opp, Cards.FromId(SecretA), zone: opp.HandZone);
-            Check(game.Process(PlayCardTask.Spell(opp, oppIceBlock)), "opp arms Ice Block");
-            string[] realOppHand = { "CS2_029", "CS2_024", "EX1_414" };
-            foreach (var hid in realOppHand) Entity.FromCard(opp, Cards.FromId(hid), zone: opp.HandZone);
-            Check(game.Process(EndTurnTask.Any(opp)) && game.CurrentPlayer == own, "advance to own turn");
-
-            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
-            own.BaseMana = 10; own.UsedMana = 0;
-            var fireball = Entity.FromCard(own, Cards.FromId("CS2_029"), zone: own.HandZone);
-            Entity.FromCard(own, Cards.FromId("CS2_182"), zone: own.HandZone);
-            opp.Hero.Damage = 24; // 6 HP left: Fireball triggers Ice Block if secret is live.
-
-            string beforeAuth = Authority(game);
-            byte[] beforeSnapshot = game.SaveSnapshot();
-            string[] expectedOwnDeckIds = own.DeckZone.Select(c => c.Card.Id).ToArray();
-            string[] expectedOppDeckIds = opp.DeckZone.Select(c => c.Card.Id).ToArray();
-
-            // Direct FairOptions { UnfairFullInfo = true }.
-            var unfairView = FairBotState.Create(game, seat, 301, DeckStyle.Tempo, UnfairOptions());
-            Check(unfairView.IsUnfairFullInfo, "Unfair view must report IsUnfairFullInfo == true");
-            Check(unfairView.Facts.Opponent.Hand.All(c => !c.Unknown), "Unfair view must reveal opponent hand cards");
-            Check(unfairView.Facts.Opponent.Hand.Select(c => c.CardId).SequenceEqual(realOppHand),
-                "Unfair view opponent hand must match real authoritative hand order");
-            Check(unfairView.Facts.OpponentSecretCount == 1 && unfairView.Facts.Opponent.SecretEntityIds.Count == 1,
-                "Unfair view must expose opponent secret count and entity id");
-
-            var unfairCopy = FairViewTests.Copy(unfairView);
-            var unfairOwn = PlayerBySeat(unfairCopy, seat);
-            var unfairOpp = unfairOwn.Opponent;
-            Check(unfairOpp.SecretZone.Count(c => c.IsSecret && c.Card.Id == SecretA && c.ActivatedTrigger != null) == 1,
-                "Unfair view must keep real opponent secret live and armed");
-            Check(unfairOwn.DeckZone.Select(c => c.Card.Id).SequenceEqual(expectedOwnDeckIds),
-                "Unfair view must preserve own deck order");
-            Check(unfairOpp.DeckZone.Select(c => c.Card.Id).SequenceEqual(expectedOppDeckIds),
-                "Unfair view must preserve opponent deck order");
-
-            // WithArtificialSeed on unfair view must still preserve deck order and never mutate source.
-            var reseeded = unfairView.WithArtificialSeed(7);
-            Check(reseeded.IsUnfairFullInfo, "WithArtificialSeed must preserve IsUnfairFullInfo");
-            Check(PlayerBySeat(FairViewTests.Copy(reseeded), seat).DeckZone.Select(c => c.Card.Id).SequenceEqual(expectedOwnDeckIds),
-                "WithArtificialSeed on unfair view must preserve own deck order");
-
-            // Stepping a lethal Fireball into real Ice Block triggers Ice Block (hero stays alive/immune, not WON).
-            var fbAction = unfairView.Actions.First(a => a.Source == fireball.Id && a.Target == opp.Hero.Id);
-            var afterFbUnfair = unfairView.Apply(fbAction);
-            Check(afterFbUnfair.IsUnfairFullInfo, "Apply must preserve IsUnfairFullInfo");
-            Check(afterFbUnfair.Facts.Own.PlayState != PlayState.WON && afterFbUnfair.Facts.Opponent.Hero.Immune,
-                "Unfair view must trigger real opponent Ice Block on lethal Fireball");
-
-            // Via NpcProfile.WithUnfairFullInfo(true) + GoldenPilot.
-            var plan = MakePlan("plan.unfair." + seat, DeckPlaybook.Empty);
-            var unfairProfile = MakeProfile("npc.extreme." + seat, plan.Id, unfair: true);
-            var unfairPilot = new GoldenPilot(unfairProfile, plan);
-            var pilotUnfairView = unfairPilot.Options.FairViewFactory(game, seat, 301, DeckStyle.Tempo);
-            Check(pilotUnfairView.IsUnfairFullInfo, "GoldenPilot with UnfairFullInfo profile must build unfair view");
-            Check(pilotUnfairView.Facts.Opponent.Hand.Select(c => c.CardId).SequenceEqual(realOppHand),
-                "GoldenPilot unfair view must reveal real opponent hand");
-            var unfairDecision = unfairPilot.Decide(pilotUnfairView, new GoldenContext(game.Turn, 1, 301, unfairProfile, unfairPilot.PublicInputs));
-            Check(pilotUnfairView.Actions.Any(a => a.Equals(unfairDecision.Action)), "Extreme GoldenPilot must return a legal action");
-
-            // Authoritative source MUST be completely untouched by unfair creation, stepping, reseed, and search.
-            Check(beforeAuth == Authority(game), "UnfairFullInfo view/search mutated authoritative game state");
-            Check(beforeSnapshot.SequenceEqual(game.SaveSnapshot()), "UnfairFullInfo view/search mutated authoritative snapshot bytes");
-
-            // Default FairOptions / standard GoldenPilot (UnfairFullInfo == false) MUST NEVER leak hidden state.
-            var stdProfile = MakeProfile("npc.std." + seat, plan.Id, unfair: false);
-            var stdPilot = new GoldenPilot(stdProfile, plan);
-            var fairView = stdPilot.Options.FairViewFactory(game, seat, 301, DeckStyle.Tempo);
-            Check(!fairView.IsUnfairFullInfo, "Standard view must have IsUnfairFullInfo == false");
-            Check(fairView.Facts.Opponent.Hand.All(c => c.Unknown && c.CardId == null),
-                "Standard view leaked opponent hand identity");
-            Check(!FairViewTests.Copy(fairView).IdEntityDic.Values.Any(c => c.Card.Id == SecretA),
-                "Standard view leaked opponent secret identity");
-            Check(fairView.Facts.OpponentSecretCount == 1, "Standard view must still track public secret count");
-            var afterFbFair = fairView.Apply(fairView.Actions.First(a => a.Source == fireball.Id && a.Target == opp.Hero.Id));
-            Check(afterFbFair.Facts.Own.PlayState == PlayState.WON, "Standard fair view removes opponent secrets");
-
-            var twin = BuildHiddenTwin(game, seat, swapSecretTo: SecretB);
-            var stdPilotTwin = new GoldenPilot(stdProfile, plan);
-            var fairTwinView = stdPilotTwin.Options.FairViewFactory(twin, seat, 301, DeckStyle.Tempo);
-            Check(FairViewTests.Fingerprint(fairView) == FairViewTests.Fingerprint(fairTwinView),
-                "Standard mode leaked hidden hand/secret/deck into fair view");
-            var stdDecA = stdPilot.Decide(fairView, new GoldenContext(game.Turn, 1, 301, stdProfile, stdPilot.PublicInputs));
-            var stdDecB = stdPilotTwin.Decide(fairTwinView, new GoldenContext(twin.Turn, 1, 301, stdProfile, stdPilotTwin.PublicInputs));
-            Check(DecisionSignature(stdDecA) == DecisionSignature(stdDecB), "Standard mode GoldenPilot leaked hidden info");
-            Check(beforeAuth == Authority(game), "Standard search mutated authoritative game");
-        }
-
-        // 3b. ReplyModel on IsUnfairFullInfo == true (1 exact world against actual opponent hand) vs standard sampling.
-        {
-            var game = CreateMatch(CardClass.MAGE, 1, new[] { "CS2_182", "CS2_200" }, new[] { "CS2_182", "CS2_200" }, randomSeed: 53);
-            var opp = game.CurrentPlayer;
-            var own = opp.Opponent;
-            // Opponent holds exact 12-damage lethal in hand (two Fireballs), 10 mana next turn.
-            Entity.FromCard(opp, Cards.FromId("CS2_029"), zone: opp.HandZone);
-            Entity.FromCard(opp, Cards.FromId("CS2_029"), zone: opp.HandZone);
-            Check(game.Process(EndTurnTask.Any(opp)) && game.CurrentPlayer == own, "own turn for ReplyModel check");
-            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
-            own.BaseMana = 10; own.UsedMana = 0;
-            own.Hero.Damage = 18; // 12 HP remaining -> double Fireball is exact lethal!
-
-            string beforeReply = Authority(game);
-            byte[] beforeReplyBytes = game.SaveSnapshot();
-
-            var plan = MakePlan("plan.reply", DeckPlaybook.Empty);
-            var unfairProfile = MakeProfile("npc.reply.unfair", plan.Id, unfair: true);
-            var fairProfile = MakeProfile("npc.reply.fair", plan.Id, unfair: false);
-            var eval = DeckPlanEvaluator.ForProfile(plan, unfairProfile);
-
-            var unfairLeaf = FairBotState.Create(game, 1, 401, DeckStyle.Tempo, UnfairOptions());
-            var unfairReply = ReplyModel.Job(unfairLeaf, unfairProfile, 401, eval, replyNodes: 80, samples: 4);
-            var unfairSched = new NodeScheduler(ReplyModel.NodeAllowance(1, 80, ownSecrets: false) + 32);
-            unfairSched.Enqueue(unfairReply);
-            while (!unfairReply.IsDone && !unfairSched.IsBudgetExhausted) unfairSched.Step(500);
-
-            Check(unfairReply.IsDone, "Unfair ReplyModel job did not finish");
-            Check(unfairReply.Samples.Count == 1 && unfairReply.Samples[0].Cards.Count == 0 && unfairReply.Samples[0].Weight == 1.0,
-                "Unfair ReplyModel must evaluate exactly 1 exact world with empty sample overlay");
-            Check(unfairReply.Survival.HasValue && unfairReply.Survival.Value == 0.0,
-                "Unfair ReplyModel must detect guaranteed lethal against opponent's real double Fireball, got survival=" + unfairReply.Survival);
-            Check(unfairReply.LethalWitnesses.Count == 1, "Unfair ReplyModel must record the verified lethal witness");
-
-            // Compare against standard fair ReplyModel on the exact same game AND a twin where opponent holds useless Yetis.
-            var fairLeaf = FairBotState.Create(game, 1, 401, DeckStyle.Tempo, GoldenOptions());
-            var fairReply = ReplyModel.Job(fairLeaf, fairProfile, 401, eval, replyNodes: 80, samples: 4);
-            var fairSched = new NodeScheduler(ReplyModel.NodeAllowance(4, 80, ownSecrets: false) + 32);
-            fairSched.Enqueue(fairReply);
-            while (!fairReply.IsDone && !fairSched.IsBudgetExhausted) fairSched.Step(500);
-
-            Check(fairReply.IsDone && fairReply.Samples.Count == 4, "Standard ReplyModel must sample K=4 worlds");
-            Check((fairReply.Survival ?? 1.0) > unfairReply.Survival.Value,
-                $"Standard ReplyModel survival ({fairReply.Survival}) should differ from unfair guaranteed lethal ({unfairReply.Survival})");
-
-            // Swap opponent's real hand from double Fireball to double Yeti: unfair flips to safe, standard stays identical!
-            var safeTwin = game.CloneExact(history: true);
-            foreach (var old in safeTwin.Player2.HandZone.ToArray())
-                safeTwin.Player2.HandZone.ChangeEntity(old, Entity.FromCard(safeTwin.Player2, Cards.FromId("CS2_182"), id: old.Id));
-
-            var unfairSafeLeaf = FairBotState.Create(safeTwin, 1, 401, DeckStyle.Tempo, UnfairOptions());
-            var unfairSafeReply = ReplyModel.Job(unfairSafeLeaf, unfairProfile, 401, eval, replyNodes: 80, samples: 4);
-            var unfairSafeSched = new NodeScheduler(ReplyModel.NodeAllowance(1, 80, ownSecrets: false) + 32);
-            unfairSafeSched.Enqueue(unfairSafeReply);
-            while (!unfairSafeReply.IsDone && !unfairSafeSched.IsBudgetExhausted) unfairSafeSched.Step(500);
-            Check(unfairSafeReply.IsDone && unfairSafeReply.LethalWitnesses.Count == 0 && (unfairSafeReply.Survival ?? 1.0) == 1.0,
-                "Unfair ReplyModel must see no lethal when opponent actually holds Yetis");
-
-            var fairSafeLeaf = FairBotState.Create(safeTwin, 1, 401, DeckStyle.Tempo, GoldenOptions());
-            var fairSafeReply = ReplyModel.Job(fairSafeLeaf, fairProfile, 401, eval, replyNodes: 80, samples: 4);
-            var fairSafeSched = new NodeScheduler(ReplyModel.NodeAllowance(4, 80, ownSecrets: false) + 32);
-            fairSafeSched.Enqueue(fairSafeReply);
-            while (!fairSafeReply.IsDone && !fairSafeSched.IsBudgetExhausted) fairSafeSched.Step(500);
-            Check(BitConverter.DoubleToInt64Bits(fairReply.Value) == BitConverter.DoubleToInt64Bits(fairSafeReply.Value)
-                && fairReply.Survival == fairSafeReply.Survival,
-                "Standard ReplyModel must be invariant to opponent's actual hidden hand");
-
-            Check(beforeReply == Authority(game) && beforeReplyBytes.SequenceEqual(game.SaveSnapshot()),
-                "ReplyModel on UnfairFullInfo mutated authoritative source game");
-        }
-
-        // 3c. UnfairFullInfo GoldenPilot plays around a real opponent Counterspell to secure lethal,
-        // while standard mode cannot see Counterspell and casts Fireball directly.
-        {
-            var game = CreateMatch(CardClass.MAGE, 1, new[] { "CS2_182" }, new[] { "CS2_182" }, randomSeed: 61);
-            var opp = game.CurrentPlayer;
-            var own = opp.Opponent;
-            var cs = Entity.FromCard(opp, Cards.FromId(Counterspell), zone: opp.HandZone); // Counterspell
-            Check(game.Process(PlayCardTask.Spell(opp, cs)), "opp plays Counterspell");
-            Check(game.Process(EndTurnTask.Any(opp)) && game.CurrentPlayer == own, "own turn vs Counterspell");
-            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
-            own.BaseMana = 10; own.UsedMana = 0;
-            opp.Hero.Damage = 24; // 6 HP left
-            var mirror = Entity.FromCard(own, Cards.FromId("CS2_027"), zone: own.HandZone); // 1-mana Mirror Image (baits Counterspell)
-            var fb = Entity.FromCard(own, Cards.FromId("CS2_029"), zone: own.HandZone); // 4-mana Fireball (6 lethal damage)
-
-            string beforeSecret = Authority(game);
-            var plan = MakePlan("plan.secret-play", DeckPlaybook.Empty);
-
-            var unfairProfile = MakeProfile("npc.secret.unfair", plan.Id, unfair: true);
-            var unfairPilot = new GoldenPilot(unfairProfile, plan);
-            var unfairView = unfairPilot.Options.FairViewFactory(game, 1, 501, DeckStyle.Tempo);
-            var unfairDec = unfairPilot.Decide(unfairView, new GoldenContext(game.Turn, 1, 501, unfairProfile, unfairPilot.PublicInputs));
-            Check(unfairDec.Action.Source == mirror.Id,
-                "UnfairFullInfo GoldenPilot should bait real Counterspell with Mirror Image before Fireball, got " + unfairDec.Action);
-
-            var fairProfile = MakeProfile("npc.secret.fair", plan.Id, unfair: false);
-            var fairPilot = new GoldenPilot(fairProfile, plan);
-            var fairView = fairPilot.Options.FairViewFactory(game, 1, 501, DeckStyle.Tempo);
-            var fairDec = fairPilot.Decide(fairView, new GoldenContext(game.Turn, 1, 501, fairProfile, fairPilot.PublicInputs));
-            Check(fairDec.Action.Source == fb.Id && fairDec.Action.Target == opp.Hero.Id,
-                "Standard fair GoldenPilot (removed opponent secret) should Fireball face directly, got " + fairDec.Action);
-
-            Check(beforeSecret == Authority(game), "Secret-baiting UnfairFullInfo search mutated authoritative source");
         }
     }
 
@@ -1272,7 +1048,7 @@ internal static class WildPlaybookFairnessTests
         var deck = new[] { "UNG_028", "UNG_028t", "CS2_029", "CS2_182" };
         var pb = DeckPlaybook.Infer(deck, isCombo: true);
         var plan = MakePlan("fair-tw-extra", pb);
-        var profile = MakeProfile("fair-tw", plan.Id, unfair: false);
+        var profile = MakeProfile("fair-tw", plan.Id);
 
         (double valA, double valB, int nodesA) RunCase(int oppHp, int replyNodes, int samples)
         {
@@ -1317,5 +1093,386 @@ internal static class WildPlaybookFairnessTests
         RunCase(oppHp: 10, replyNodes: 8, samples: 1);
         var zeroSamples = RunCase(oppHp: 10, replyNodes: 80, samples: 0);
         Check(zeroSamples.nodesA == 1, "samples=0 must not spawn extraTurnBeam, got nodes=" + zeroSamples.nodesA);
+
+        // Non-Wild decks (e.g. Standard Zarimi Priest) must NEVER enter Wild extra-turn lookahead or its 850 floor.
+        {
+            var nonWildPlan = MakePlan("fair-std-extra", pb, isWild: false);
+            var nonWildEval = DeckPlanEvaluator.ForProfile(nonWildPlan, profile);
+            Check(!nonWildEval.ArchetypePlaybooks, "non-Wild ForProfile must have ArchetypePlaybooks=false");
+            var g = CreateMatch(CardClass.MAGE, 1, deck, new[] { "CS2_182", "CS2_200" }, randomSeed: 47);
+            var opp = g.CurrentPlayer; var own = opp.Opponent;
+            Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance to own turn (non-Wild)");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 10; own.UsedMana = 0;
+            opp.Hero.Damage = 20; // 10 HP lethal on extra turn
+            Entity.FromCard(own, Cards.FromId("CS2_182"), zone: own.BoardZone);
+            var tw = Entity.FromCard(own, Cards.FromId("UNG_028t"), zone: own.HandZone);
+            Entity.FromCard(own, Cards.FromId("CS2_029"), zone: own.HandZone);
+            Check(g.Process(PlayCardTask.Spell(own, tw)), "cast Time Warp (non-Wild)");
+            var view = FairBotState.Create(g, 1, 888, DeckStyle.Combo, GoldenOptions());
+            var job = new ReplyJob(view, profile, 99, nonWildEval, view.Facts.Opponent.PlayedCardIds, replyNodes: 80, samples: 2);
+            while (!job.IsDone) job.StepNode();
+            Check(job.Nodes == 1, "non-Wild deck must not run extraTurnBeam (nodes=1), got " + job.Nodes);
+            Check(job.Value < 850.0, "non-Wild deck must not receive extra-turn 850 floor, got " + job.Value);
+        }
+    }
+
+    // Joint multi-secret sampling fix: changing the second real own Secret must NEVER alter the replier policy's
+    // sampled Secret belief for any slot.
+    private static void JointMultiSecretSamplingInvariance()
+    {
+        var deck = new[] { "UNG_028", "EX1_295", "EX1_289", "EX1_287", "CS2_029" };
+        FairBotState BuildTwoSecretEnd(string sec1, string sec2)
+        {
+            var g = CreateMatch(CardClass.MAGE, 1, deck, new[] { "CS2_182", "CS2_200" }, randomSeed: 61);
+            var opp = g.CurrentPlayer;
+            var own = opp.Opponent;
+            Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.HandZone);
+            Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance to own turn");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 10; own.UsedMana = 0;
+            var s1 = Entity.FromCard(own, Cards.FromId(sec1), zone: own.HandZone);
+            Check(g.Process(PlayCardTask.Spell(own, s1)), "play sec1");
+            var s2 = Entity.FromCard(own, Cards.FromId(sec2), zone: own.HandZone);
+            Check(g.Process(PlayCardTask.Spell(own, s2)), "play sec2");
+            var view = FairBotState.Create(g, 1, 412, DeckStyle.Combo, GoldenOptions());
+            return view.ForReplyEndTurn();
+        }
+
+        var endA = BuildTwoSecretEnd("EX1_295", "EX1_289"); // Ice Block + Ice Barrier
+        var endB = BuildTwoSecretEnd("EX1_295", "EX1_287"); // Ice Block + Counterspell
+        int oppUnknown = endA.Facts.Opponent.Hand.Count(c => c.Unknown);
+        var sample = new HandSample(Enumerable.Repeat("CS2_182", oppUnknown).ToArray(), 1.0);
+        for (int s = 1; s <= 8; s++)
+        {
+            var polA = ReplyModel.SampleRoots(endA, sample, 900 + s * 37, keepDeckOrder: true, searchPolicy: true).Policy;
+            var polB = ReplyModel.SampleRoots(endB, sample, 900 + s * 37, keepDeckOrder: true, searchPolicy: true).Policy;
+            Check(polA != null && polB != null, "policy root must exist when owner has Secrets");
+            var idsA = polA.FingerprintGame.Player1.SecretZone.Where(c => c.IsSecret).Select(c => c.Card.Id).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var idsB = polB.FingerprintGame.Player1.SecretZone.Where(c => c.IsSecret).Select(c => c.Card.Id).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            Check(idsA.SequenceEqual(idsB),
+                "Joint multi-secret sampling leaked real second secret into policy belief: " + string.Join(",", idsA) + " vs " + string.Join(",", idsB));
+        }
+    }
+
+    // Metamorphic M4 proof: changing owner's private hand cards must NOT alter the simulated replier's chosen actions
+    // under sota-fair-reply-policy (no omniscient replier peeking at owner's combo hand).
+    private static void FairReplierPolicyHiddenHandInvariance()
+    {
+        var deck = new[] { "GIL_820", "LOOT_358", "LOOT_516", "CFM_668", "FP1_030", "CS2_182", "CS2_200" };
+        var pb = DeckPlaybook.Infer(deck, isCombo: true);
+        var plan = MakePlan("fair-m4-replier", pb);
+        var profile = MakeProfile("fair-m4", plan.Id);
+
+        List<string> CollectReplyLines(string[] ownHandIds)
+        {
+            var g = CreateMatch(CardClass.SHAMAN, 1, deck, new[] { "CS2_182", "CS2_200" }, randomSeed: 73);
+            var opp = g.CurrentPlayer;
+            var own = opp.Opponent;
+            Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.HandZone);
+            Entity.FromCard(opp, Cards.FromId("CS2_120"), zone: opp.HandZone);
+            Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance to own turn");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 7; own.UsedMana = 0;
+            Entity.FromCard(own, Cards.FromId("CS2_182"), zone: own.BoardZone);
+            foreach (var id in ownHandIds) Entity.FromCard(own, Cards.FromId(id), zone: own.HandZone);
+
+            var view = FairBotState.Create(g, 1, 555, DeckStyle.Combo, GoldenOptions());
+            var eval = DeckPlanEvaluator.ForProfile(plan, profile);
+            var job = new ReplyJob(view, profile, 123, eval, Array.Empty<string>(), replyNodes: 100, samples: 4);
+            var lines = new List<string>();
+            job.ObserveSample = (_, line, __) => lines.Add(line == null ? "" : string.Join(";", line));
+            while (!job.IsDone) job.StepNode();
+            return lines;
+        }
+
+        var linesComboHand = CollectReplyLines(new[] { "GIL_820", "LOOT_358", "LOOT_516" });
+        var linesVanillaHand = CollectReplyLines(new[] { "CS2_182", "CS2_200", "CS2_120" });
+        Check(linesComboHand.Count == 4 && linesComboHand.SequenceEqual(linesVanillaHand),
+            "M4 fair replier policy must be invariant to owner's hidden hand cards: "
+            + string.Join(" | ", linesComboHand) + " vs " + string.Join(" | ", linesVanillaHand));
+    }
+
+    // Regression (#3): ReplierPolicyValue must be bit-for-bit invariant across radically different owner DeckPlans
+    // (weights, aggression curve, BrainOptions, playbooks) AND across different concrete cards drawn into owner's hand.
+    private static void FairReplierPolicyNeutralWeightsAndOwnerDrawInvariance()
+    {
+        var deck = new[] { "GIL_820", "LOOT_358", "LOOT_516", "CS2_182", "CS2_200" };
+        var gA = CreateMatch(CardClass.SHAMAN, 1, deck, new[] { "CS2_182", "CS2_200" }, randomSeed: 501);
+        var oppA = gA.CurrentPlayer; var ownA = oppA.Opponent;
+        Check(gA.Process(EndTurnTask.Any(oppA)) && gA.CurrentPlayer == ownA, "advance A");
+        ownA.BaseMana = 6; ownA.UsedMana = 0;
+        var gB = gA.CloneExact();
+        var ownB = gB.Player1;
+        // Inject radically different concrete card identities into owner's hand (simulating a concrete draw during reply).
+        foreach (var c in ownA.HandZone.ToArray()) { ownA.HandZone.Remove(c); ownA.SetasideZone.Add(c); }
+        foreach (var c in ownB.HandZone.ToArray()) { ownB.HandZone.Remove(c); ownB.SetasideZone.Add(c); }
+        Entity.FromCard(ownA, Cards.FromId("GIL_820"), zone: ownA.HandZone);
+        Entity.FromCard(ownA, Cards.FromId("EX1_295"), zone: ownA.HandZone);
+        Entity.FromCard(ownB, Cards.FromId("CS2_231"), zone: ownB.HandZone);
+        Entity.FromCard(ownB, Cards.FromId("CS2_120"), zone: ownB.HandZone);
+
+        var endA = FairBotState.Create(gA, 1, 111, DeckStyle.Combo, GoldenOptions()).ForReplyEndTurn();
+        var endB = FairBotState.Create(gB, 1, 111, DeckStyle.Combo, GoldenOptions()).ForReplyEndTurn();
+        var oppHandA = Enumerable.Repeat("CS2_182", endA.Facts.Opponent.Hand.Count(c => c.Unknown)).ToArray();
+        var oppHandB = Enumerable.Repeat("CS2_182", endB.Facts.Opponent.Hand.Count(c => c.Unknown)).ToArray();
+        var replyA = endA.SampleReplyRoots(oppHandA, 222, keepDeckOrder: true, searchPolicy: false).Actual;
+        var replyB = endB.SampleReplyRoots(oppHandB, 222, keepDeckOrder: true, searchPolicy: false).Actual;
+
+        var aggroWeights = new EvaluatorWeights(0.4, 2.5, 3.2, 0.8, 0.9, 1.0, 4, 4, 4, 4, 4, 4);
+        var controlWeights = new EvaluatorWeights(2.0, 0.4, 1.8, 2.2, 2.5, 3.0, 0, 0, 0, 0, 0, 0);
+        var planAggro = new DeckPlan("p-aggro", "npc-wild-a", Array.Empty<MatchupClasses>(), Array.Empty<MulliganRule>(),
+            Array.Empty<CardRoleEntry>(), Array.Empty<HoldRule>(), Array.Empty<RemovalThreshold>(),
+            new[] { new AggressionPoint(1, int.MaxValue, int.MaxValue, 2.5) },
+            Array.Empty<PlanHint>(), Array.Empty<DiscoverPreference>(), Array.Empty<RewindPreference>(),
+            aggroWeights, DeckPlaybook.Infer(deck, isCombo: true), isWild: true);
+        var planControl = new DeckPlan("p-ctrl", "npc-wild-b", Array.Empty<MatchupClasses>(), Array.Empty<MulliganRule>(),
+            Array.Empty<CardRoleEntry>(), Array.Empty<HoldRule>(), Array.Empty<RemovalThreshold>(),
+            new[] { new AggressionPoint(1, int.MaxValue, int.MaxValue, 0.3) },
+            Array.Empty<PlanHint>(), Array.Empty<DiscoverPreference>(), Array.Empty<RewindPreference>(),
+            controlWeights, DeckPlaybook.Empty, isWild: true);
+
+        var brainA = new BrainOptions(scales: new Dictionary<string, double> { ["ownBoard"] = 2.0, ["enemyLife"] = 2.0 });
+        var evalA = new DeckPlanEvaluator(planAggro, brainA) { ArchetypePlaybooks = true, SotaPlaybookV3 = true };
+        var evalB = new DeckPlanEvaluator(planControl, brain: null) { ArchetypePlaybooks = false, SotaPlaybookV3 = false };
+
+        double valA = evalA.ReplierPolicyValue(replyA.Facts);
+        double valB = evalB.ReplierPolicyValue(replyB.Facts);
+        Check(valA == valB, $"ReplierPolicyValue must be invariant to owner weights/brain/hand draws: {valA} vs {valB}");
+
+        // Varying owner BrainOptions (including Prune=true vs Prune=false) must NOT alter replier policy lines under fairReplyPolicy.
+        List<string> CollectPruneLines(BrainOptions brain)
+        {
+            var g = CreateMatch(CardClass.SHAMAN, 1, deck, new[] { "CS2_182", "CS2_200" }, randomSeed: 517);
+            var opp = g.CurrentPlayer; var own = opp.Opponent;
+            // Duplicate friendly and enemy minions create equivalence classes that TurnBeam pruning would collapse if enabled.
+            Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.BoardZone);
+            Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.BoardZone);
+            Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.HandZone);
+            Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.HandZone);
+            Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance prune test");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 7; own.UsedMana = 0;
+            Entity.FromCard(own, Cards.FromId("CS2_120"), zone: own.BoardZone);
+            Entity.FromCard(own, Cards.FromId("CS2_120"), zone: own.BoardZone);
+
+            var prof = MakeProfile("fair-prune", planAggro.Id).WithBudget(FastGoldenBudget.WithBrain(brain));
+            var eval = DeckPlanEvaluator.ForProfile(planAggro, prof);
+            var view = FairBotState.Create(g, 1, 519, DeckStyle.Combo, GoldenOptions());
+            var job = new ReplyJob(view, prof, 131, eval, Array.Empty<string>(), replyNodes: 60, samples: 3);
+            var lines = new List<string>();
+            job.ObserveSample = (_, line, __) => lines.Add(line == null ? "" : string.Join(";", line));
+            while (!job.IsDone) job.StepNode();
+            return lines;
+        }
+
+        var linesPruneOn = CollectPruneLines(new BrainOptions(scales: new Dictionary<string, double> { ["ownBoard"] = 2.5 }, prune: true));
+        var linesPruneOff = CollectPruneLines(new BrainOptions(scales: new Dictionary<string, double> { ["ownBoard"] = 0.5 }, prune: false));
+        Check(linesPruneOn.Count == 3 && linesPruneOn.SequenceEqual(linesPruneOff),
+            "fairReplyPolicy replier lines must be invariant to owner BrainOptions.Prune: "
+            + string.Join(" | ", linesPruneOn) + " vs " + string.Join(" | ", linesPruneOff));
+    }
+
+    // Regression (Pass 1 #1): Under fairReplyPolicy, replier Policy must mask owner's materialized deck (identities, triggers, order)
+    // so forced-draw plays (e.g. Coldlight Oracle EX1_050) produce identical policy lines across different owner topdecks,
+    // while Actual still replays on owner's real materialized deck and scores real outcomes (e.g. Casts-When-Drawn lethal).
+    private static void FairReplierPolicyOwnerDeckMaskingAndActualScoring()
+    {
+        var deckIds = new[] { "GIL_820", "LOOT_358", "LOOT_516", "CS2_182", "CS2_200" };
+        var pb = DeckPlaybook.Infer(deckIds, isCombo: true);
+        var plan = MakePlan("fair-owner-deck-mask", pb, isWild: true);
+        var profile = MakeProfile("fair-owner-deck-mask", plan.Id);
+
+        (FairBotState View, Game Game) BuildState(string topDeckCardId, bool addCompetingYeti, bool orderDeck = false)
+        {
+            var g = CreateMatch(CardClass.SHAMAN, 1, deckIds, new[] { "CS2_182", "CS2_200" }, randomSeed: 613);
+            var opp = g.CurrentPlayer; var own = opp.Opponent;
+            // Make EX1_050 (Coldlight Oracle) publicly known in opponent's hand via Youthful Brewmaster bounce so ReplyJob always has it.
+            opp.BaseMana = 10; opp.UsedMana = 0;
+            var oracle = (Minion)Entity.FromCard(opp, Cards.FromId("EX1_050"), zone: opp.BoardZone);
+            var brew1 = Entity.FromCard(opp, Cards.FromId("EX1_049"), zone: opp.HandZone);
+            Check(g.Process(PlayCardTask.Any(opp, brew1, oracle)), "opp bounces Coldlight Oracle");
+            if (addCompetingYeti)
+            {
+                var yeti = (Minion)Entity.FromCard(opp, Cards.FromId("CS2_182"), zone: opp.BoardZone);
+                var brew2 = Entity.FromCard(opp, Cards.FromId("EX1_049"), zone: opp.HandZone);
+                Check(g.Process(PlayCardTask.Any(opp, brew2, yeti)), "opp bounces Yeti");
+            }
+            // Clear the Brewmasters so board is clean and opponent mana next turn is 4.
+            foreach (var m in opp.BoardZone.ToArray()) { m.Damage = m.Health + 5; }
+            g.DeathProcessingAndAuraUpdate();
+            opp.BaseMana = 3; // Next turn opp draws 1 unknown card (or has 4 mana).
+            Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance to own turn");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 4; own.UsedMana = 0;
+            own.Hero.Damage = 20; // Own at 10 HP: drawing GVG_056t (Burrowing Mine, 10 dmg) is lethal!
+            if (orderDeck)
+            {
+                var polkelt = Entity.FromCard(own, Cards.FromId("SCH_428"), zone: own.HandZone);
+                Check(g.Process(PlayCardTask.Minion(own, polkelt)), "own plays Polkelt");
+                foreach (var m in own.BoardZone.ToArray()) { m.Damage = m.Health + 5; }
+                g.DeathProcessingAndAuraUpdate();
+            }
+            var view = FairBotState.Create(g, 1, 619, DeckStyle.Combo, GoldenOptions()).WithDeckOf(topDeckCardId);
+            return (view, g);
+        }
+
+        // Part A: With competing Yeti + Coldlight Oracle, Policy masks owner's deck so Bomb vs Wisp produces IDENTICAL policy lines.
+        var (viewBombChoice, _) = BuildState("GVG_056t", addCompetingYeti: true);
+        var (viewWispChoice, _) = BuildState("CS2_231", addCompetingYeti: true);
+
+        var endBombChoice = viewBombChoice.ForReplyEndTurn();
+        var endWispChoice = viewWispChoice.ForReplyEndTurn();
+        int oppUnknownChoice = endBombChoice.Facts.Opponent.Hand.Count(c => c.Unknown);
+        var choiceSample = new HandSample(Enumerable.Repeat("CS2_231", oppUnknownChoice).ToArray(), 1.0);
+        var rootsBomb = ReplyModel.SampleRoots(endBombChoice, choiceSample, 777, keepDeckOrder: true, searchPolicy: true, maskOwnerDeckInPolicy: true);
+        var rootsWisp = ReplyModel.SampleRoots(endWispChoice, choiceSample, 777, keepDeckOrder: true, searchPolicy: true, maskOwnerDeckInPolicy: true);
+        Check(rootsBomb.Policy != null && rootsWisp.Policy != null, "maskOwnerDeckInPolicy must fork Policy when own deck is materialized");
+        Check(rootsBomb.Policy.FingerprintGame.Player1.DeckZone.All(c => c is SabberStoneCore.Model.Entities.Unknown),
+            "Policy root must mask all owner deck cards to Unknown");
+        Check(rootsBomb.Actual.FingerprintGame.Player1.DeckZone.Any(c => c.Card.Id == "GVG_056t"),
+            "Actual root must preserve owner's real materialized deck");
+        Check(rootsBomb.Policy.FingerprintGame.Player1.DeckZone.Select(c => c.Id)
+            .SequenceEqual(rootsWisp.Policy.FingerprintGame.Player1.DeckZone.Select(c => c.Id)),
+            "Policy root must canonicalize owner deck order identically across topdecks");
+
+        (List<string> Lines, double Value, double? Survival) RunReply(FairBotState view)
+        {
+            var eval = DeckPlanEvaluator.ForProfile(plan, profile);
+            var job = new ReplyJob(view, profile, 313, eval, view.Facts.Opponent.PlayedCardIds, replyNodes: 80, samples: 2);
+            var lines = new List<string>();
+            job.ObserveSample = (_, line, __) => lines.Add(line == null ? "" : string.Join(";", line));
+            while (!job.IsDone) job.StepNode();
+            return (lines, job.Value, job.Survival);
+        }
+
+        var resBombChoice = RunReply(viewBombChoice);
+        var resWispChoice = RunReply(viewWispChoice);
+        Check(resBombChoice.Lines.Count == 2 && resBombChoice.Lines.SequenceEqual(resWispChoice.Lines),
+            "Replier policy lines must be identical regardless of owner's materialized topdeck (Bomb vs Wisp): "
+            + string.Join(" | ", resBombChoice.Lines) + " vs " + string.Join(" | ", resWispChoice.Lines));
+
+        // Part B: With Coldlight Oracle as opponent's only real play, both produce the same policy line (playing Oracle),
+        // while Actual still replays on the real owner deck so GVG_056t kills the 10-HP owner and lowers Survival/Value!
+        var (viewBombForced, _) = BuildState("GVG_056t", addCompetingYeti: false);
+        var (viewWispForced, _) = BuildState("CS2_231", addCompetingYeti: false);
+        var resBombForced = RunReply(viewBombForced);
+        var resWispForced = RunReply(viewWispForced);
+        Check(resBombForced.Lines.Count == 2 && resBombForced.Lines.SequenceEqual(resWispForced.Lines),
+            "Forced-draw replier policy lines must match across Bomb vs Wisp decks");
+        Check(resBombForced.Survival.HasValue && resBombForced.Survival.Value < 1.0 && !resWispForced.Survival.HasValue,
+            $"Actual must score real Bomb death on forced draw while Wisp survives (bombSurvival={resBombForced.Survival}, wispSurvival={resWispForced.Survival})");
+
+        // Part C: Ordered-deck state (SCH_428) with keepDeckOrder=true still masks owner deck order in Policy.
+        var (viewOrderedBomb, _) = BuildState("GVG_056t", addCompetingYeti: true, orderDeck: true);
+        var (viewOrderedWisp, _) = BuildState("CS2_231", addCompetingYeti: true, orderDeck: true);
+        var resOrdBomb = RunReply(viewOrderedBomb);
+        var resOrdWisp = RunReply(viewOrderedWisp);
+        Check(resOrdBomb.Lines.Count == 2 && resOrdBomb.Lines.SequenceEqual(resOrdWisp.Lines),
+            "Ordered owner deck must still be masked in Policy under keepDeckOrder=true");
+    }
+
+    // Regression (Pass 1 #5): Countered spell (EX1_287 Counterspell) must NOT increment SpellsPlayedThisTurn,
+    // matching HistoryFacts.PlayerCastsThisTurn (CasterKind == Player && Outcome == Completed).
+    private static void CounteredSpellDoesNotIncrementSpellsPlayedThisTurn()
+    {
+        foreach (int seat in new[] { 1, 2 })
+        {
+            var g = CreateMatch(CardClass.DRUID, seat, new[] { "BT_255", "CS2_008", "CS2_182" });
+            var opp = g.CurrentPlayer; var own = opp.Opponent;
+            var cs = Entity.FromCard(opp, Cards.FromId(Counterspell), zone: opp.HandZone);
+            Check(g.Process(PlayCardTask.Spell(opp, cs)), "opp arms Counterspell");
+            Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance to own turn");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 10; own.UsedMana = 0;
+
+            var counteredSpell = Entity.FromCard(own, Cards.FromId("CS2_008"), zone: own.HandZone);
+            Check(g.Process(PlayCardTask.Any(own, counteredSpell, opp.Hero)), "own casts Moonfire into Counterspell");
+            Check(!opp.SecretZone.Any(c => c.IsSecret), "Counterspell should have fired");
+
+            var afterCounterView = FairBotState.Create(g, seat, 721, DeckStyle.Combo, GoldenOptions());
+            Check(afterCounterView.Facts.Own.SpellsPlayedThisTurn == 0,
+                $"Countered spell must NOT increment Own.SpellsPlayedThisTurn (seat={seat}, got={afterCounterView.Facts.Own.SpellsPlayedThisTurn})");
+
+            // Next completed spell DOES increment SpellsPlayedThisTurn (both via incremental Apply and fresh FairBotState.Create).
+            var realSpell = Entity.FromCard(own, Cards.FromId("CS2_008"), zone: own.HandZone);
+            var viewBeforeReal = FairBotState.Create(g, seat, 722, DeckStyle.Combo, GoldenOptions());
+            var simAfterReal = viewBeforeReal.Apply(viewBeforeReal.Actions.First(a => a.Source == realSpell.Id && a.Target == opp.Hero.Id));
+            Check(simAfterReal.Facts.Own.SpellsPlayedThisTurn == 1,
+                $"Completed spell via Apply must increment Own.SpellsPlayedThisTurn to 1 (seat={seat}, got={simAfterReal.Facts.Own.SpellsPlayedThisTurn})");
+
+            Check(g.Process(PlayCardTask.Any(own, realSpell, opp.Hero)), "own casts second Moonfire");
+            var afterRealView = FairBotState.Create(g, seat, 723, DeckStyle.Combo, GoldenOptions());
+            Check(afterRealView.Facts.Own.SpellsPlayedThisTurn == 1,
+                $"Completed spell must increment Own.SpellsPlayedThisTurn to 1 (seat={seat}, got={afterRealView.Facts.Own.SpellsPlayedThisTurn})");
+        }
+    }
+
+    // Regression (#4): Wild SOTA scope must strictly exclude non-Wild plans (Standard/Classic/boss) and Arena profiles
+    // even when DeckPlaybook.Infer produces a non-empty playbook (e.g. FaceClockAggro), and only register PR #1's flags.
+    private static void WildSotaScopeExcludesStandardClassicArenaAndBossDecks()
+    {
+        Check(AiFixes.Registered.Contains("archetype-playbooks", StringComparer.Ordinal), "archetype-playbooks must be registered");
+        Check(AiFixes.Registered.Contains("sota-playbook-v3", StringComparer.Ordinal), "sota-playbook-v3 must be registered");
+        Check(AiFixes.Registered.Contains("sota-fair-reply-policy", StringComparer.Ordinal), "sota-fair-reply-policy must be registered");
+
+        var aggroPb = DeckPlaybook.Infer(new[] { "TSC_086", "CFM_637", "DRG_056", "CS2_146" }, isAggro: true);
+        Check(aggroPb.Has(PlaybookKind.FaceClockAggro), "fixture must infer FaceClockAggro");
+        var stdPlan = MakePlan("npc-std-pirates", aggroPb, isWild: false);
+        var classicPlan = MakePlan("npc-classic-aggro", aggroPb, isWild: false);
+        var wildPlan = MakePlan("npc-wild-pirates", aggroPb, isWild: true);
+        var emptyWildPlan = MakePlan("npc-wild-vanilla", DeckPlaybook.Empty, isWild: true);
+        var prof = MakeProfile("scope-prof", wildPlan.Id);
+
+        Check(!stdPlan.IsWild && !AiFixes.IsWildSotaScope(stdPlan, prof), "Standard deck must NOT enter Wild SOTA scope");
+        Check(!classicPlan.IsWild && !AiFixes.IsWildSotaScope(classicPlan, prof), "Classic deck must NOT enter Wild SOTA scope");
+        Check(!DeckPlans.DragonWarrior.IsWild && !AiFixes.IsWildSotaScope(DeckPlans.DragonWarrior, prof), "Run-boss DragonWarrior must NOT enter Wild SOTA scope");
+        Check(!AiFixes.IsWildSotaScope(emptyWildPlan, prof), "Empty-playbook Wild deck must NOT enter Wild SOTA scope");
+        Check(wildPlan.IsWild && AiFixes.IsWildSotaScope(wildPlan, prof), "Wild playbook deck MUST enter Wild SOTA scope");
+
+        var stdEval = DeckPlanEvaluator.ForProfile(stdPlan, prof);
+        Check(!stdEval.ArchetypePlaybooks && !stdEval.SotaPlaybookV3,
+            "DeckPlanEvaluator.ForProfile must keep playbooks and SOTA off for non-Wild plans");
+        var stdFallback = DeckPlanEvaluator.ForFallback(stdPlan, prof);
+        Check(stdFallback == null || (!stdFallback.ArchetypePlaybooks && !stdFallback.SotaPlaybookV3),
+            "DeckPlanEvaluator.ForFallback must keep playbooks and SOTA off for non-Wild plans");
+        var wildEval = DeckPlanEvaluator.ForProfile(wildPlan, prof);
+        Check(wildEval.ArchetypePlaybooks && wildEval.SotaPlaybookV3,
+            "DeckPlanEvaluator.ForProfile must enable playbooks and SOTA for Wild playbook plans");
+
+        // Arena profile must be excluded identically in IsWildSotaScope, ForProfile, and ForFallback even on a Wild DeckPlan.
+        var arenaProf = prof.WithArenaPlay(new ArenaPlay(ArenaStyle.Tempo, Array.Empty<string>()));
+        Check(!AiFixes.IsWildSotaScope(wildPlan, arenaProf), "Arena profile must NOT enter Wild SOTA scope");
+        var arenaEval = DeckPlanEvaluator.ForProfile(wildPlan, arenaProf);
+        Check(!arenaEval.ArchetypePlaybooks && !arenaEval.SotaPlaybookV3,
+            "DeckPlanEvaluator.ForProfile must disable playbooks and SOTA for Arena profiles");
+        var arenaFallback = DeckPlanEvaluator.ForFallback(wildPlan, arenaProf);
+        Check(arenaFallback != null && !arenaFallback.ArchetypePlaybooks && !arenaFallback.SotaPlaybookV3,
+            "DeckPlanEvaluator.ForFallback must disable playbooks and SOTA for Arena profiles");
+    }
+
+    // Regression (#9): Carnivorous Cube (LOOT_161e) must encode TWO full-health printed copies in both legacy DeathValue and measured Death.
+    private static void CarnivorousCubeMeasuredAndLegacyDoubleCopy()
+    {
+        var g = CreateMatch(CardClass.WARLOCK, 1, new[] { "LOOT_161", "CORE_LOOT_368", "CS2_182" }, new[] { "CS2_182" }, randomSeed: 601);
+        var opp = g.CurrentPlayer; var own = opp.Opponent;
+        Check(g.Process(EndTurnTask.Any(opp)) && g.CurrentPlayer == own, "advance to own turn");
+        own.BaseMana = 10; own.UsedMana = 0;
+        var voidlord = Entity.FromCard(own, Cards.FromId("CORE_LOOT_368"), zone: own.BoardZone);
+        var cube = Entity.FromCard(own, Cards.FromId("LOOT_161"), zone: own.HandZone);
+        var playCube = own.Options().FirstOrDefault(t => t.PlayerTaskType == PlayerTaskType.PLAY_CARD
+            && t.Source?.Id == cube.Id && t.ActionTarget?.Id == voidlord.Id);
+        Check(playCube != null && g.Process(playCube), "play Carnivorous Cube targeting Voidlord");
+
+        var facts = FairBotState.Create(g, 1, 611, DeckStyle.Control, GoldenOptions()).Facts;
+        var cubeCard = facts.Own.Board.FirstOrDefault(m => m.CardId == "LOOT_161");
+        Check(cubeCard != null, "Cube must be on board");
+        var printedVoidlord = Cards.FromId("CORE_LOOT_368");
+        Check(cubeCard.DeathValue.Bodies == 2 && cubeCard.DeathValue.Health == 2 * printedVoidlord.Health
+            && cubeCard.DeathValue.Attack == 2 * printedVoidlord.ATK,
+            $"Cube legacy DeathValue must represent 2 full-health copies: bodies={cubeCard.DeathValue.Bodies} atk={cubeCard.DeathValue.Attack} hp={cubeCard.DeathValue.Health}");
+        Check(cubeCard.Death != null && cubeCard.Death.Now.Bodies == 2 && cubeCard.Death.Now.Health == 2 * printedVoidlord.Health,
+            $"Cube measured Death must represent 2 full-health copies: bodies={cubeCard.Death?.Now.Bodies} hp={cubeCard.Death?.Now.Health}");
+        Check(cubeCard.Held != null && cubeCard.Held.Contains("CORE_LOOT_368"), "Cube Held must contain swallowed Voidlord");
     }
 }

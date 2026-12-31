@@ -129,16 +129,6 @@ internal static class WildBench
     private const string DefaultDumpFilter =
         "kingsbane-rogue,hostage-waygate-mage,warlock-discard,won-discard-warlock,infinite-shudderwock-shaman,big-priest,sparring-greedy-reno-priest";
 
-    private static readonly string[] ExtremeOpponentIds =
-    {
-        "npc-wild-priest-shadow-pirate",
-        "npc-wild-won-even-shaman",
-        "npc-wild-paladin-handbuff",
-        "npc-wild-xl-blood-dk",
-        "sparring-sargeras-vona-warlock",
-        "sparring-greedy-reno-priest"
-    };
-
     private sealed class SeatSpec
     {
         public NpcDeckEntry Deck;
@@ -146,7 +136,6 @@ internal static class WildBench
         public DeckPlan Plan;
         public SkillProfile Skill;
         public AiFixes Fixes;
-        public bool UnfairFullInfo;
     }
 
     private sealed class DumpConfig
@@ -190,25 +179,12 @@ internal static class WildBench
         public int Moves;
         public int FallbacksA;
         public int FallbacksB;
-        public int SwapsApplied;
         public double GameMs;
         public double[] LatenciesA;
         public double[] LatenciesB;
         public List<BlunderHit> Blunders;
         public string Replay;
         public string Error;
-    }
-
-    private sealed class ExtremeAbJob
-    {
-        public int Index;
-        public bool ExtremeArm;
-        public string Category;
-        public string TargetId;
-        public string OpponentId;
-        public int PairIndex;
-        public bool TargetIsSeat1;
-        public int Seed;
     }
 
     private sealed class ActiveJobState
@@ -874,253 +850,6 @@ internal static class WildBench
         }
     }
 
-    internal static void RunExtremeAb(int pairsPerDeck, string skillId, string filter)
-    {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        Program.Require(pairsPerDeck >= 1, "pairsPerDeck must be >= 1");
-        var sparringDecks = BuildSparringDecks(NpcDeckLibrary.Parse(Program.Data("wild-decks-v1.json")));
-        var ctx = LoadContext(sparringDecks);
-        var hardSkill = ResolveSkill(ctx.Skills, skillId);
-        var eliteSkill = ctx.Skills.Find("elite");
-        var extremeSkill = BuildExtremeSkill(hardSkill, eliteSkill);
-
-        var targets = new List<KeyValuePair<string, string>>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var cat in AbCategories)
-        {
-            foreach (var id in cat.DeckIds)
-            {
-                if (!ctx.DecksById.ContainsKey(id)) continue;
-                if (!string.IsNullOrEmpty(filter) && id.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                if (seen.Add(id))
-                {
-                    targets.Add(new KeyValuePair<string, string>(cat.Name, id));
-                    ctx.CategoryById[id] = cat.Name;
-                }
-            }
-        }
-        Program.Require(targets.Count > 0, "no Extreme A/B target decks matched filter: " + (filter ?? "<none>"));
-
-        var opponents = ExtremeOpponentIds.Where(id => ctx.DecksById.ContainsKey(id)).ToArray();
-        Program.Require(opponents.Length > 0, "no Extreme A/B opponents found");
-
-        PrepareDecks(ctx, targets.Select(t => t.Value).Concat(opponents));
-
-        var jobs = new List<ExtremeAbJob>();
-        int idx = 0;
-        for (int p = 0; p < pairsPerDeck; p++)
-        {
-            foreach (var target in targets)
-            {
-                var oppId = opponents[p % opponents.Length];
-                if (oppId == target.Value && opponents.Length > 1)
-                    oppId = opponents[(p + 1) % opponents.Length];
-                int seed = StableSeed.Derive(882001, StableHash(target.Value), StableHash(oppId), p);
-                for (int swap = 0; swap < 2; swap++)
-                {
-                    bool targetIsSeat1 = swap == 0;
-                    jobs.Add(new ExtremeAbJob
-                    {
-                        Index = idx++, ExtremeArm = true, Category = target.Key,
-                        TargetId = target.Value, OpponentId = oppId, PairIndex = p,
-                        TargetIsSeat1 = targetIsSeat1, Seed = seed
-                    });
-                    jobs.Add(new ExtremeAbJob
-                    {
-                        Index = idx++, ExtremeArm = false, Category = target.Key,
-                        TargetId = target.Value, OpponentId = oppId, PairIndex = p,
-                        TargetIsSeat1 = targetIsSeat1, Seed = seed
-                    });
-                }
-            }
-        }
-
-        int threads = BenchThreads();
-        Console.WriteLine(string.Format(
-            "Wild Extreme A/B: targets={0} opponents={1} pairsPerDeck={2} games={3} baseSkill={4} extremeSkill={5} threads={6}",
-            targets.Count, opponents.Length, pairsPerDeck, jobs.Count, hardSkill.Id, extremeSkill.Id,
-            threads));
-        Console.Out.Flush();
-
-        var dump = DumpConfig.FromEnv();
-        var fixesOn = MakeFixes(true);
-        var results = new GameResult[jobs.Count];
-        int done = 0;
-        var wall = Stopwatch.StartNew();
-        InstallHooks(ctx);
-        using (var watchdog = new Watchdog())
-        try
-        {
-            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = threads }, job =>
-            {
-                var targetEntry = ctx.DecksById[job.TargetId];
-                var oppEntry = ctx.DecksById[job.OpponentId];
-
-                SeatSpec targetSeat;
-                int swapsApplied = 0;
-                if (job.ExtremeArm)
-                {
-                    var swapResult = AdaptiveTechSwaps.ApplyInstantCounterTech(
-                        targetEntry, oppEntry.ExpandedCardIds().ToList(), job.Seed, isWild: true);
-                    swapsApplied = swapResult.Swaps.Count;
-                    var swappedDeck = swapResult.Deck;
-                    var swappedLocal = BuildLocalDeck(swappedDeck);
-                    swappedLocal.Build();
-                    var swappedPlan = AutoDeckPlan.Derive(swappedDeck, true);
-                    targetSeat = new SeatSpec
-                    {
-                        Deck = swappedDeck, Local = swappedLocal, Plan = swappedPlan,
-                        Skill = extremeSkill, Fixes = fixesOn, UnfairFullInfo = true
-                    };
-                }
-                else
-                {
-                    targetSeat = new SeatSpec
-                    {
-                        Deck = targetEntry, Local = ctx.LocalDecksById[job.TargetId],
-                        Plan = ctx.PlansOnByDeckId[job.TargetId],
-                        Skill = hardSkill, Fixes = fixesOn, UnfairFullInfo = false
-                    };
-                }
-
-                var oppSeat = new SeatSpec
-                {
-                    Deck = oppEntry, Local = ctx.LocalDecksById[job.OpponentId],
-                    Plan = ctx.PlansOnByDeckId[job.OpponentId],
-                    Skill = hardSkill, Fixes = fixesOn, UnfairFullInfo = false
-                };
-
-                var s1 = job.TargetIsSeat1 ? targetSeat : oppSeat;
-                var s2 = job.TargetIsSeat1 ? oppSeat : targetSeat;
-                string arm = "extreme-ab:" + (job.ExtremeArm ? "EXT" : "HARD");
-                var state = watchdog.Enter(job.Index, arm, s1.Deck.Id, s2.Deck.Id, job.Seed);
-                try
-                {
-                    bool recordReplay = dump.Enabled && dump.Matches(job.TargetId);
-                    var r = PlayGameSeats(s1, s2, ctx.DefaultPersonality, job.Seed, recordReplay, recordReplay,
-                        arm, state);
-                    r.SwapsApplied = swapsApplied;
-                    results[job.Index] = r;
-                }
-                finally
-                {
-                    watchdog.Exit(job.Index);
-                }
-                int c = Interlocked.Increment(ref done);
-                if (c % 20 == 0 || c == jobs.Count)
-                {
-                    Console.WriteLine(string.Format("  progress {0}/{1} ({2:0.0}s)", c, jobs.Count, wall.Elapsed.TotalSeconds));
-                    Console.Out.Flush();
-                }
-            });
-        }
-        finally
-        {
-            NpcWorldHooks.Reset();
-        }
-        wall.Stop();
-
-        if (dump.Enabled)
-        {
-            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            var selectedReplays = new List<string>();
-            for (int i = 0; i < jobs.Count; i++)
-            {
-                var job = jobs[i];
-                var r = results[i];
-                if (string.IsNullOrEmpty(r.Replay)) continue;
-                bool targetLostOrDrew = r.Winner == 0 || (r.Winner == 1) != job.TargetIsSeat1;
-                if (job.ExtremeArm && targetLostOrDrew && dump.Matches(job.TargetId))
-                {
-                    int cur; counts.TryGetValue(job.TargetId, out cur);
-                    if (cur < dump.MaxPerDeck)
-                    {
-                        counts[job.TargetId] = cur + 1;
-                        selectedReplays.Add(r.Replay);
-                    }
-                }
-            }
-            WriteReplayDump(dump.OutputPath, selectedReplays);
-        }
-
-        var extStats = targets.ToDictionary(t => t.Value, t => new DeckStats { DeckId = t.Value, Category = t.Key }, StringComparer.Ordinal);
-        var hardStats = targets.ToDictionary(t => t.Value, t => new DeckStats { DeckId = t.Value, Category = t.Key }, StringComparer.Ordinal);
-        var swapTotals = targets.ToDictionary(t => t.Value, _ => 0, StringComparer.Ordinal);
-        var swapGames = targets.ToDictionary(t => t.Value, _ => 0, StringComparer.Ordinal);
-        int totalErrors = 0;
-        for (int i = 0; i < jobs.Count; i++)
-        {
-            var job = jobs[i];
-            var r = results[i];
-            if (r.Error != null) totalErrors++;
-            var s = (job.ExtremeArm ? extStats : hardStats)[job.TargetId];
-            RecordTarget(s, r, job.TargetIsSeat1);
-            if (job.ExtremeArm && r.Error == null)
-            {
-                swapTotals[job.TargetId] += r.SwapsApplied;
-                swapGames[job.TargetId]++;
-            }
-        }
-
-        Console.WriteLine();
-        Console.WriteLine(string.Format("{0,-38} {1,-17} {2,7} {3,7} {4,7} {5,6} {6,7} {7,7} {8,6} {9,6}",
-            "Deck", "Category", "WR_EXT", "WR_HARD", "dElo", "swaps", "meanMs", "p95Ms", "sec/g", "fbEXT"));
-        Console.WriteLine(new string('-', 118));
-        foreach (var target in targets)
-        {
-            var ex = extStats[target.Value];
-            var hd = hardStats[target.Value];
-            double dElo = EloFromWinRate(ex.WinRate) - EloFromWinRate(hd.WinRate);
-            double avgSwaps = swapGames[target.Value] == 0 ? 0.0 : (double)swapTotals[target.Value] / swapGames[target.Value];
-            Console.WriteLine(string.Format("{0,-38} {1,-17} {2,6:0.0}% {3,6:0.0}% {4,7:+0.0;-0.0;0.0} {5,6:0.00} {6,7:0.0} {7,7:0.0} {8,6:0.0} {9,6}",
-                target.Value, target.Key, ex.WinRate * 100.0, hd.WinRate * 100.0, dElo, avgSwaps,
-                Mean(ex.Latencies), Percentile(ex.Latencies, 0.95), ex.SecPerGame, ex.Fallbacks));
-        }
-
-        Console.WriteLine();
-        Console.WriteLine("Category Rollups:");
-        Console.WriteLine(string.Format("  {0,-20} {1,5} {2,7} {3,7} {4,7} {5,6} {6,7}", "Category", "Decks", "WR_EXT", "WR_HARD", "dElo", "swaps", "Errors"));
-        foreach (var grp in targets.GroupBy(t => t.Key))
-        {
-            double wEx = grp.Sum(g => extStats[g.Value].Wins + 0.5 * extStats[g.Value].Draws);
-            int nEx = grp.Sum(g => extStats[g.Value].Games);
-            double wHd = grp.Sum(g => hardStats[g.Value].Wins + 0.5 * hardStats[g.Value].Draws);
-            int nHd = grp.Sum(g => hardStats[g.Value].Games);
-            int sw = grp.Sum(g => swapTotals[g.Value]);
-            int swN = grp.Sum(g => swapGames[g.Value]);
-            int errs = grp.Sum(g => extStats[g.Value].Errors + hardStats[g.Value].Errors);
-            double pEx = nEx == 0 ? 0.5 : wEx / nEx;
-            double pHd = nHd == 0 ? 0.5 : wHd / nHd;
-            Console.WriteLine(string.Format("  {0,-20} {1,5} {2,6:0.0}% {3,6:0.0}% {4,7:+0.0;-0.0;0.0} {5,6:0.00} {6,7}",
-                grp.Key, grp.Count(), pEx * 100.0, pHd * 100.0, EloFromWinRate(pEx) - EloFromWinRate(pHd),
-                swN == 0 ? 0.0 : (double)sw / swN, errs));
-        }
-        Console.WriteLine(string.Format("Done in {0:0.0}s (errors={1}).", wall.Elapsed.TotalSeconds, totalErrors));
-    }
-
-    private static SkillProfile BuildExtremeSkill(SkillProfile baseSkill, SkillProfile elite)
-    {
-        var b = baseSkill.Budget;
-        var eb = elite != null ? elite.Budget : null;
-        var budget = new Budget(
-            Math.Max(b.TurnNodes, eb != null ? eb.TurnNodes : 280000),
-            Math.Max(b.PlanNodes, eb != null ? eb.PlanNodes : 70000),
-            Math.Max(b.LethalNodes, eb != null ? eb.LethalNodes : 4000),
-            Math.Max(b.ReplyK, eb != null ? eb.ReplyK : 14),
-            Math.Max(b.ReplyL, eb != null ? eb.ReplyL : 9),
-            Math.Max(b.ReplyR, eb != null ? eb.ReplyR : 160),
-            Math.Max(b.OwnBeamWidth, eb != null ? eb.OwnBeamWidth : 25),
-            b.Dedupe || (eb != null && eb.Dedupe),
-            b.TurnSearchSeconds > 0 ? b.TurnSearchSeconds : (eb != null ? eb.TurnSearchSeconds : 45),
-            b.TurnWallSeconds > 0 ? b.TurnWallSeconds : (eb != null ? eb.TurnWallSeconds : 55),
-            b.Brain);
-        return new SkillProfile(baseSkill.Id + "+" + NpcDifficultyIds.Extreme,
-            elite != null ? elite.Tier : baseSkill.Tier,
-            baseSkill.RatingMin, baseSkill.RatingMax, budget, 0, 1,
-            Math.Max(1, baseSkill.ReplyBlendScale), new MistakeRule[0], 0)
-            { PersonalityStyle = baseSkill.PersonalityStyle };
-    }
-
     // =========================================================================
     // Headless game runner + blunder mining
     // =========================================================================
@@ -1136,8 +865,7 @@ internal static class WildBench
             Local = ctx.LocalDecksById[deckA.Id],
             Plan = (playbooksA ? ctx.PlansOnByDeckId : ctx.PlansOffByDeckId)[deckA.Id],
             Skill = skill,
-            Fixes = fixesA,
-            UnfairFullInfo = false
+            Fixes = fixesA
         };
         var seatB = new SeatSpec
         {
@@ -1145,8 +873,7 @@ internal static class WildBench
             Local = ctx.LocalDecksById[deckB.Id],
             Plan = (playbooksB ? ctx.PlansOnByDeckId : ctx.PlansOffByDeckId)[deckB.Id],
             Skill = skill,
-            Fixes = fixesB,
-            UnfairFullInfo = false
+            Fixes = fixesB
         };
         return PlayGameSeats(seatA, seatB, personality, seed, trackBlunders, recordReplay, modeLabel, watch);
     }
@@ -1179,16 +906,14 @@ internal static class WildBench
                     decks[i].Id + ".p" + (i + 1), 1, decks[i].Name, decks[i].Id, null, 0,
                     pers, sp.Skill.Budget, decks[i].EffectivePlanId,
                     fixes: sp.Fixes.ForSoftmax(sp.Skill.Temperature));
-                if (sp.UnfairFullInfo) prof = prof.WithUnfairFullInfo(true);
                 profiles[i] = prof;
                 pilots[i] = new GoldenPilot(profiles[i], plans[i]);
             }
 
             if (replay != null)
             {
-                replay.AppendLine(string.Format("=== GAME mode={0} seat1={1} seat2={2} seed={3} unfair1={4} unfair2={5} ===",
-                    modeLabel ?? "bench", deckA.Id, deckB.Id, seed,
-                    seatSpecA.UnfairFullInfo ? 1 : 0, seatSpecB.UnfairFullInfo ? 1 : 0));
+                replay.AppendLine(string.Format("=== GAME mode={0} seat1={1} seat2={2} seed={3} ===",
+                    modeLabel ?? "bench", deckA.Id, deckB.Id, seed));
             }
 
             Game game;
