@@ -864,6 +864,7 @@ internal static class RunProfileChecks
         MonsterHuntFeatChecks.Run(dir);
         SoloBrawlFeatChecks.Run(dir);
         AdventureFeatChecks.Run(dir);
+        DuelsFeatChecks.Run(dir);
         RunCatalogChecks.Run();
         int Packs(LocalProfile profile) => profile.PackInventory.Sum(pack => pack.Count);
         // Drives a run of cls to a chosen end: bosses wins first (its offers drained), then a loss, a retire, or all eight.
@@ -1643,10 +1644,10 @@ internal static class RunProfileChecks
             upgraded.GrantGoldForTest(10);
         }
         var v34Xml = XDocument.Load(v33Path);
-        Check(LocalProfile.SaveVersion == 35 && v34Xml.Root.Element("Version").Value == "35" && goldBeforeUpgrade == 123,
-            "V33 profile upgrades cleanly to V35 without losing gold");
+        Check(LocalProfile.SaveVersion == 36 && v34Xml.Root.Element("Version").Value == "36" && goldBeforeUpgrade == 123,
+            "V33 profile upgrades cleanly to V36 without losing gold");
 
-        // 1b. V34 -> V35 upgrade creates .v34.bak and preserves gold.
+        // 1b. V34 -> V36 upgrade creates .v34.bak and preserves gold.
         string v34Path = Path.Combine(dir, "upgrade-v34.xml");
         using (var seeded = new LocalProfile(v34Path)) seeded.GrantGoldForTest(77);
         var seed34 = XDocument.Load(v34Path);
@@ -1659,8 +1660,8 @@ internal static class RunProfileChecks
             upgraded.GrantGoldForTest(5);
         }
         var v35Xml = XDocument.Load(v34Path);
-        Check(v35Xml.Root.Element("Version").Value == "35" && goldFromV34 == 77 && File.Exists(v34Path + ".v34.bak"),
-            "V34 profile upgrades cleanly to V35 with .v34.bak backup");
+        Check(v35Xml.Root.Element("Version").Value == "36" && goldFromV34 == 77 && File.Exists(v34Path + ".v34.bak"),
+            "V34 profile upgrades cleanly to V36 with .v34.bak backup");
 
         // 2. 12-boss unclipped payout & XP, plus Heroic Duels RecoverInterrupted() loss settlement and 3-loss payout.
         const string duelsJson = @"{
