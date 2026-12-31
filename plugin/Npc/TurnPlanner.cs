@@ -1328,7 +1328,7 @@ public sealed class TurnPlannerJob : INodeJob
     private WinningDraws draws;
     private void CountDraws()
     {
-        if (verdict == null || steps >= cap || Result.Line.LastOrDefault()?.Type != PlayerTaskType.END_TURN || !WinningDraws.Applies(root.Facts, Result.Line)) return;
+        if (verdict == null || steps >= cap || root.IsUnfairFullInfo || Result.Line.LastOrDefault()?.Type != PlayerTaskType.END_TURN || !WinningDraws.Applies(root.Facts, Result.Line)) return;
         draws = new WinningDraws(root, new TurnLine { Actions = Result.Line.ToList(), Survival = verdict.Survival, EndTurnAction = verdict.EndTurnAction }, ScoreDraw);
     }
     private void StepDraws()

@@ -22,6 +22,8 @@ public static class NpcWorldRuntime
 
     private static readonly object planGate = new object();
     private static readonly Dictionary<string, DeckPlan> plans = new Dictionary<string, DeckPlan>(StringComparer.Ordinal);
+    private static string activeSwappedPlanId;
+    private static DeckPlan activeSwappedPlan;
     public static LadderMatchmaker ClassicRanked { get; private set; }
     public static CasualMatchmaker ClassicCasual { get; private set; }
     public static LadderMatchmaker WildRanked { get; private set; }
@@ -48,7 +50,7 @@ public static class NpcWorldRuntime
         ClearClassic();
         World = world; Matchmaker = matchmaker; Active = null; Casual = null; Arena = null; ClassicArena = null;
         Legend = (matchmaker as LadderMatchmaker)?.Legend ?? new NpcLegendField(world);
-        lock (planGate) plans.Clear();
+        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; }
         deckResolver = world.Catalogs.Decks.LocalDeckResolver(NameForDeck, true, IsReferencedDeck);
         NpcWorldHooks.ProfileForDeck = ProfileForDeck;
         NpcWorldHooks.PlanForId = PlanForId;
@@ -247,7 +249,7 @@ public static class NpcWorldRuntime
         }
         PendingNpcForDeck = null; DecorationLog = null; DifficultyLog = null; difficultyLogged = null;
         World = null; Matchmaker = null; Legend = null; Active = null; Casual = null; Arena = null; ClassicArena = null; deckResolver = null;
-        lock (planGate) plans.Clear();
+        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; }
     }
 
     // The live client's seams on top of Install's hooks: S5 (LocalDecks.ExternalDecks) and S10 (playtest world ids).
@@ -389,6 +391,9 @@ public static class NpcWorldRuntime
             inferred = false;
             Say(DecorationLog, "npc deck inference unavailable; class prior for this match: " + error.GetType().Name + ": " + error.Message);
         }
+        // Preserve any match-local swapped plan if Begin is called a second time for the exact same encounter.
+        if (!ReferenceEquals(encounter, Active))
+            ClearSwappedPlan();
         // Arena: the opponent's deck was drafted, so the NPC predicts its hand from the drafted decks, not constructed lists.
         // Only an Arena encounter (Reason "arena") gets it; every other match keeps its own prior and the same encounter object.
         // A Classic Arena deck is not in the modern drafted-deck table, so it keeps the class prior (never a Wild-card prior).
@@ -403,7 +408,56 @@ public static class NpcWorldRuntime
             + " skill=" + encounter.Skill?.Id + " planNodes=" + encounter.Profile?.Budget.PlanNodes + " rating=" + encounter.Rating.ToString("F0", System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    public static void End() { Active = null; NpcWorldHooks.ClassicPopulation = null; }
+    public static void End() { Active = null; ClearSwappedPlan(); NpcWorldHooks.ClassicPopulation = null; }
+
+    private static void ClearSwappedPlan()
+    {
+        lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
+    }
+
+    // Match-start adaptive tech hook:
+    //   - Unfair: instant counter tech against playerDeck (<= 2 flex swaps).
+    //   - Easy / Medium / Hard / Classic / Arena: untouched.
+    internal static LocalDeck ApplyMatchTech(LocalDeck opponentDeck, LocalDeck playerDeck)
+    {
+        var active = Active;
+        if (active == null || opponentDeck == null || active.Deck == null) return opponentDeck;
+        if (!string.Equals(active.Deck.Id, opponentDeck.Id, StringComparison.Ordinal)) return opponentDeck;
+        if (opponentDeck.IsClassic || opponentDeck.Drafted) return opponentDeck;
+
+        if (string.Equals(NpcDifficultyIds.Resolve(active.Difficulty), NpcDifficultyIds.Unfair, StringComparison.Ordinal))
+            return ApplyUnfairCounterTech(opponentDeck, playerDeck);
+
+        return opponentDeck;
+    }
+
+    // Opt-in Unfair only: adapts up to 2 flex cards in the match's opponent deck against the player's actual deck list,
+    // returning a fresh LocalDeck without mutating any cached library entry. Fair levels return opponentDeck unchanged.
+    internal static LocalDeck ApplyUnfairCounterTech(LocalDeck opponentDeck, LocalDeck playerDeck)
+    {
+        var active = Active;
+        if (active == null || opponentDeck == null || playerDeck == null || active.Deck == null) return opponentDeck;
+        if (!string.Equals(NpcDifficultyIds.Resolve(active.Difficulty), NpcDifficultyIds.Unfair, StringComparison.Ordinal)) return opponentDeck;
+        if (!string.Equals(active.Deck.Id, opponentDeck.Id, StringComparison.Ordinal)) return opponentDeck;
+        if (opponentDeck.IsClassic || opponentDeck.Drafted) return opponentDeck;
+        if (playerDeck.CardIds == null || playerDeck.CardIds.Count == 0) return opponentDeck;
+        var result = AdaptiveTechSwaps.ApplyInstantCounterTech(active.Deck, playerDeck.CardIds, active.MatchSeed, opponentDeck.IsWild);
+        if (result.Swaps.Count == 0)
+        {
+            lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
+            return opponentDeck;
+        }
+        string swappedPlanId = result.Deck.EffectivePlanId;
+        var swappedPlan = BuildPlan(result.Deck, AutoDeckPlan.IsAutoPlanId(swappedPlanId));
+        lock (planGate)
+        {
+            activeSwappedPlanId = swappedPlanId;
+            activeSwappedPlan = swappedPlan;
+        }
+        Say(DifficultyLog, "NPC_UNFAIR_TECH deck=" + active.Deck.Id + " needs=" + result.DetectedNeeds
+            + " swaps=" + string.Join(",", result.Swaps.Select(s => s.RemovedCardId + "->" + s.AddedCardId + "(" + s.Reason + ")")));
+        return NpcDeckLibrary.ToLocalDeck(result.Deck, opponentDeck.Opponent);
+    }
 
     // Legend number of a rating at the given match count; null while no world is installed.
     public static int? LegendNumber(double rating, int matchIndex) =>
@@ -428,6 +482,8 @@ public static class NpcWorldRuntime
         if (world == null || planId == null) return null;
         lock (planGate)
         {
+            if (activeSwappedPlan != null && string.Equals(activeSwappedPlanId, planId, StringComparison.Ordinal))
+                return activeSwappedPlan;
             DeckPlan plan;
             if (plans.TryGetValue(planId, out plan)) return plan;
             NpcDeckEntry deck; bool auto = AutoDeckPlan.IsAutoPlanId(planId);
@@ -438,13 +494,19 @@ public static class NpcWorldRuntime
             }
             else deck = world.Catalogs.Decks.Decks.FirstOrDefault(d => d.PlanId == planId);
             if (deck == null) return null;
-            plan = AutoDeckPlan.Derive(deck);
-            // Static catalog only (DeckPlans.All): ForId would call back into this hook.
-            var handWritten = auto && deck.PlanId != null ? DeckPlans.All.SingleOrDefault(p => p.Id == deck.PlanId) : null;
-            if (handWritten != null) plan = AutoDeckPlan.Overlay(plan, handWritten);
+            plan = BuildPlan(deck, auto);
             plans[planId] = plan;
             return plan;
         }
+    }
+
+    private static DeckPlan BuildPlan(NpcDeckEntry deck, bool auto)
+    {
+        var plan = AutoDeckPlan.Derive(deck);
+        // Static catalog only (DeckPlans.All): ForId would call back into this hook.
+        var handWritten = auto && deck.PlanId != null ? DeckPlans.All.SingleOrDefault(p => p.Id == deck.PlanId) : null;
+        if (handWritten != null) plan = AutoDeckPlan.Overlay(plan, handWritten);
+        return plan;
     }
 
     // Wraps the golden pilot with the encounter's skill. Elite tiers (no mistakes, no softmax) keep the plain pilot.
