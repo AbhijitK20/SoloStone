@@ -14,7 +14,7 @@
   "credits.lorekeepers.title": "지식 수호자",
   "credits.modmancers.body": "커뮤니티 모드, 플러그인, 독립 프로젝트.\n\nLucho - ChronoClash: 11직업, 보스 250+, 분기 지도, 유물 160+,\n4,600+장 스마트 드래프트, 영능 33종, 승천 포함 로그라이크\njustincasen1 - SoloStoneCardInfo: 우클릭 카드 정보 오버레이\nsalvadorbastard - Android 네이티브 포팅 소스 전용 프로토타입",
   "credits.modmancers.title": "모드술사",
-  "credits.stonesmiths.body": "코드, 모드, 도구, 수정.\n\nKeyStarr - 제작자: 엔진, 플러그인, 런처, 야생, 투기장, 결투, AI\nSlayer - 미궁, 괴물, 클래식, 검은바위, 결투, macOS, CI\nbubbl3 - 덱 트래커·통계, Linux/Wine, 설정, 다국어, 악마사냥꾼\nVladislove - 트래커 번역, 37.0 수정, 카드 비행, 저장/FPS, VFX 조사\nAyLmao - AI 1차, 크기 조절 트래커, 클래식 UI, 업적, 백업\nblamefire - 달라란 침공, 공포의 무덤, 챕터형 모험 프레임워크\nHY-Kai741 - 아서스, 스칼로맨스, 불모의 땅, 스톰윈드, 나스리아, 심연\nMryicode - 90턴 규칙, 멀리건 순서, 영웅 교체, 학습 주문 수정\nRuslikisss - 티탄, 리치 왕, 황야의 땅 및 미니 세트\nCR.OVER.9.8 & Tom - 카트리나, 플룹, 강화 썸네일, 무기·손패 수정\n추가 PR: evelasq3 (60FPS, 대여 덱), Molter (투기장), Zephyrus00,\nMalekabokhatwa (베클로어), kaister1231 (중국어 UI), youlingse (안내문)",
+  "credits.stonesmiths.body": "코드, 모드, 도구, 수정.\n\nKeyStarr - 제작자: 엔진, 플러그인, 런처, 야생, 투기장, 결투, AI\nSlayer - 미궁, 괴물, 클래식, 검은바위, 결투, macOS, CI\nbubbl3 - 덱 트래커·통계, Linux/Wine, 설정, 다국어, 악마사냥꾼\nVladislove - 트래커 번역, 37.0 수정, 카드 비행, 저장/FPS, VFX 조사\nAyLmao - AI 1차, 크기 조절 트래커, 클래식 UI, 업적, 백업\nblamefire - 달라란 침공, 공포의 무덤, 챕터형 모험 프레임워크\nHY-Kai741 - 아서스, 스칼로맨스, 불모의 땅, 스톰윈드, 나스리아, 파도\nMryicode - 90턴 규칙, 멀리건 순서, 영웅 교체, 학습 주문 수정\nRuslikisss - 티탄, 리치 왕, 황야의 땅 및 미니 세트\nCR.OVER.9.8 & Tom - 카트리나, 플룹, 강화 썸네일, 무기·손패 수정\n추가 PR: evelasq3 (60FPS, 대여 덱), Molter (투기장), Zephyrus00,\nMalekabokhatwa (베클로어), kaister1231 (중국어 UI), youlingse (안내문)",
   "credits.stonesmiths.title": "스톤스미스",
   "difficulty.name.easy": "쉬움",
   "difficulty.name.extreme": "극한",
