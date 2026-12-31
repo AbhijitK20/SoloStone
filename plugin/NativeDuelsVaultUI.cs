@@ -269,8 +269,8 @@ internal static class NativeDuelsVaultUI
             livesWidget.transform.localScale *= targetLivesHeight / lives0.height;
 
             Vector2 vaultCenter = phone ? at(955f, 438f) : at(790f, 342f) + delta;
-            Vector2 livesCenter = phone ? at(994f, 782f) : at(795f, 603f) + delta;
-            Vector2 labelCenter = phone ? at(834f, 787f) : at(677f, 608f) + delta;
+            Vector2 livesCenter = phone ? at(960f, 782f) : at(795f, 603f) + delta;
+            Vector2 labelCenter = phone ? at(832f, 787f) : at(677f, 608f) + delta;
 
             vb = vaultFace == null ? VisibleBounds(vaultWidget.gameObject) : vaultFace.bounds;
             MoveTo(cam, vaultWidget.transform, vb.center, vaultCenter);
@@ -306,7 +306,7 @@ internal static class NativeDuelsVaultUI
             MoveTo(cam, livesWidget.transform, lb.center, livesCenter);
 
             lb = VisibleBounds(livesWidget.gameObject);
-            ShowLivesLabel(cam, lb.center - cam.transform.forward * 0.5f, labelCenter, phone ? 1.25f : 1f);
+            ShowLivesLabel(cam, lb.center - cam.transform.forward * 0.5f, labelCenter, phone ? 0.92f : 1f);
 
             vaultWidget.Show();
             livesWidget.Show();

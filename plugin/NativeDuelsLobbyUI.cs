@@ -255,13 +255,26 @@ internal static class NativeDuelsLobbyUI
         widget = null;
     }
 
+    private static Bounds ButtonVisualOrColliderBounds(GameObject root)
+    {
+        if (root == null) return default(Bounds);
+        bool any = false;
+        var b = new Bounds();
+        foreach (Collider c in root.GetComponentsInChildren<Collider>(false))
+        {
+            if (c == null || !c.enabled || c.bounds.size.sqrMagnitude < 1e-6f) continue;
+            if (!any) { b = c.bounds; any = true; } else b.Encapsulate(c.bounds);
+        }
+        return any ? b : NativeDuelsVaultUI.VisibleBounds(root);
+    }
+
     private static void AdaptPhoneLobbyControls(GameObject root)
     {
         Camera cam = NativeUiTree.CameraOf(root);
         if (cam == null) return;
         float k = Screen.height / 1080f;
         float margin = 10f * k;
-        float gap = 4f * k;
+        float gap = 6f * k;
         Transform play = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Play");
         Transform back = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Back");
 
@@ -272,16 +285,16 @@ internal static class NativeDuelsLobbyUI
         Rect playRect = Rect.zero;
         if (play != null)
         {
-            Bounds pb0 = NativeDuelsVaultUI.VisibleBounds(play.gameObject);
+            Bounds pb0 = ButtonVisualOrColliderBounds(play.gameObject);
             if (pb0.size.sqrMagnitude > 1e-6f)
             {
                 Rect r0 = NativeDuelsVaultUI.ScreenRect(cam, pb0);
-                play.localScale *= 1.10f;
-                Bounds pb1 = NativeDuelsVaultUI.VisibleBounds(play.gameObject);
+                play.localScale *= 1.08f;
+                Bounds pb1 = ButtonVisualOrColliderBounds(play.gameObject);
                 Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, pb1);
-                Vector2 desiredPlay = ClampCenter(new Vector2(r0.center.x, r0.center.y + 34f * k), r1);
+                Vector2 desiredPlay = ClampCenter(new Vector2(r0.center.x, r0.center.y + 44f * k), r1);
                 NativeDuelsVaultUI.MoveTo(cam, play, pb1.center, desiredPlay);
-                playRect = NativeDuelsVaultUI.ScreenRect(cam, NativeDuelsVaultUI.VisibleBounds(play.gameObject));
+                playRect = NativeDuelsVaultUI.ScreenRect(cam, ButtonVisualOrColliderBounds(play.gameObject));
             }
         }
         if (back != null)
@@ -293,22 +306,20 @@ internal static class NativeDuelsLobbyUI
                 Vector3 baseScale = back.localScale;
                 Vector3 basePos = back.position;
                 bool placed = false;
-                foreach (float scaleFactor in new[] { 1.42f, 1.30f, 1.18f, 1.08f, 1.0f })
+                foreach (float scaleFactor in new[] { 1.50f, 1.38f, 1.26f, 1.15f, 1.0f })
                 {
                     back.localScale = baseScale * scaleFactor;
                     back.position = basePos;
                     Bounds bb1 = NativeDuelsVaultUI.VisibleBounds(back.gameObject);
                     Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, bb1);
-                    Vector2 target = ClampCenter(new Vector2(r0.center.x, r0.center.y - 4f * k), r1);
+                    float desiredY = playRect.width > 1f
+                        ? Mathf.Min(r0.center.y, playRect.yMin - gap - r1.height * 0.5f)
+                        : r0.center.y;
+                    Vector2 target = ClampCenter(new Vector2(r0.center.x, desiredY), r1);
                     Rect candidate = new Rect(target.x - r1.width * 0.5f, target.y - r1.height * 0.5f, r1.width, r1.height);
                     Rect paddedPlay = playRect.width > 1f
                         ? Rect.MinMaxRect(playRect.xMin, playRect.yMin - gap, playRect.xMax, playRect.yMax)
                         : Rect.zero;
-                    if (playRect.width > 1f && candidate.Overlaps(paddedPlay))
-                    {
-                        target = ClampCenter(new Vector2(target.x, playRect.yMin - gap - r1.height * 0.5f), r1);
-                        candidate = new Rect(target.x - r1.width * 0.5f, target.y - r1.height * 0.5f, r1.width, r1.height);
-                    }
                     if (playRect.width <= 1f || !candidate.Overlaps(paddedPlay))
                     {
                         NativeDuelsVaultUI.MoveTo(cam, back, bb1.center, target);
@@ -320,6 +331,28 @@ internal static class NativeDuelsLobbyUI
                 {
                     back.localScale = baseScale;
                     back.position = basePos;
+                }
+            }
+        }
+
+        // Scale up the desktop-sized top "Duels" title and bottom Season subtitle for handheld readability.
+        if (UberTextType != null)
+        {
+            PropertyInfo textProp = AccessTools.Property(UberTextType, "Text");
+            foreach (Component ut in root.GetComponentsInChildren(UberTextType, true))
+            {
+                if (ut == null) continue;
+                string name = ut.gameObject.name;
+                string txt = textProp?.GetValue(ut, null) as string;
+                if (name == "HeaderLabel")
+                {
+                    ut.transform.localScale *= 1.45f;
+                }
+                else if (name.IndexOf("TimeRemaining", StringComparison.OrdinalIgnoreCase) >= 0
+                    || name.IndexOf("Season", StringComparison.OrdinalIgnoreCase) >= 0
+                    || (!string.IsNullOrEmpty(txt) && txt.IndexOf("Season ", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    ut.transform.localScale *= 1.42f;
                 }
             }
         }

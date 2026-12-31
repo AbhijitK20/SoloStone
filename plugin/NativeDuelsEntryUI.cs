@@ -28,6 +28,7 @@ internal static class NativeDuelsEntryUI
     private static int phoneFitRetries;
     private static bool descriptionFitDone;
     private static int descriptionFitRetries;
+    private static bool descriptionOffsetDone;
     private static readonly HashSet<int> wiredIds = new HashSet<int>();
     private static bool normalClickableWired;
     private static bool heroicClickableWired;
@@ -56,6 +57,7 @@ internal static class NativeDuelsEntryUI
         phoneFitRetries = 0;
         descriptionFitDone = false;
         descriptionFitRetries = 0;
+        descriptionOffsetDone = false;
         wiredIds.Clear();
         normalClickableWired = false;
         heroicClickableWired = false;
@@ -119,6 +121,11 @@ internal static class NativeDuelsEntryUI
                 if (EqualizeDescriptionFit(widget.gameObject, "HeroiclDescription", "NormalDescription"))
                     descriptionFitDone = true;
             }
+            if (!descriptionOffsetDone && (!UniversalInputManager.UsePhoneUI || phoneFitted || phoneFitRetries >= 20))
+            {
+                if (NudgeDescriptionsDown(widget.gameObject, "NormalDescription", "HeroiclDescription"))
+                    descriptionOffsetDone = true;
+            }
             return;
         }
         if (!widget.IsReady || GameUtils.IsAnyTransitionActive()) return;
@@ -173,6 +180,7 @@ internal static class NativeDuelsEntryUI
         phoneFitRetries = 0;
         descriptionFitDone = false;
         descriptionFitRetries = 0;
+        descriptionOffsetDone = false;
         wiredIds.Clear();
         normalClickableWired = false;
         heroicClickableWired = false;
@@ -475,6 +483,27 @@ internal static class NativeDuelsEntryUI
             log?.LogWarning("DUELS entry description fit skipped: " + error.Message);
             return true;
         }
+    }
+
+    private static bool NudgeDescriptionsDown(GameObject root, params string[] names)
+    {
+        if (root == null) return false;
+        Camera cam = NativeUiTree.CameraOf(root);
+        if (cam == null) return false;
+        float drop = 24f * (Screen.height / 1080f);
+        bool movedAny = false;
+        foreach (string name in names)
+        {
+            Transform target = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == name);
+            if (target == null) continue;
+            Bounds b = NativeDuelsVaultUI.VisibleBounds(target.gameObject);
+            Vector3 anchor = b.size.sqrMagnitude > 1e-6f ? b.center : target.position;
+            Vector3 sp = cam.WorldToScreenPoint(anchor);
+            if (sp.z <= 0f) continue;
+            NativeDuelsVaultUI.MoveTo(cam, target, anchor, new Vector2(sp.x, sp.y - drop));
+            movedAny = true;
+        }
+        return movedAny;
     }
 
     private static void SetDescription(GameObject root, string objectName, string locKey, string fallback, string costLine)
