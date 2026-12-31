@@ -260,8 +260,8 @@ internal static class NativeDuelsLobbyUI
         Camera cam = NativeUiTree.CameraOf(root);
         if (cam == null) return;
         float k = Screen.height / 1080f;
-        float margin = 12f * k;
-        float gap = 10f * k;
+        float margin = 10f * k;
+        float gap = 4f * k;
         Transform play = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Play");
         Transform back = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != null && t.name == "Button_Back");
 
@@ -276,10 +276,10 @@ internal static class NativeDuelsLobbyUI
             if (pb0.size.sqrMagnitude > 1e-6f)
             {
                 Rect r0 = NativeDuelsVaultUI.ScreenRect(cam, pb0);
-                play.localScale *= 1.14f;
+                play.localScale *= 1.10f;
                 Bounds pb1 = NativeDuelsVaultUI.VisibleBounds(play.gameObject);
                 Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, pb1);
-                Vector2 desiredPlay = ClampCenter(new Vector2(r0.center.x, r0.center.y + 22f * k), r1);
+                Vector2 desiredPlay = ClampCenter(new Vector2(r0.center.x, r0.center.y + 34f * k), r1);
                 NativeDuelsVaultUI.MoveTo(cam, play, pb1.center, desiredPlay);
                 playRect = NativeDuelsVaultUI.ScreenRect(cam, NativeDuelsVaultUI.VisibleBounds(play.gameObject));
             }
@@ -293,16 +293,16 @@ internal static class NativeDuelsLobbyUI
                 Vector3 baseScale = back.localScale;
                 Vector3 basePos = back.position;
                 bool placed = false;
-                foreach (float scaleFactor in new[] { 1.42f, 1.24f, 1.08f, 1.0f })
+                foreach (float scaleFactor in new[] { 1.42f, 1.30f, 1.18f, 1.08f, 1.0f })
                 {
                     back.localScale = baseScale * scaleFactor;
                     back.position = basePos;
                     Bounds bb1 = NativeDuelsVaultUI.VisibleBounds(back.gameObject);
                     Rect r1 = NativeDuelsVaultUI.ScreenRect(cam, bb1);
-                    Vector2 target = ClampCenter(new Vector2(r0.center.x, r0.center.y - 6f * k), r1);
+                    Vector2 target = ClampCenter(new Vector2(r0.center.x, r0.center.y - 4f * k), r1);
                     Rect candidate = new Rect(target.x - r1.width * 0.5f, target.y - r1.height * 0.5f, r1.width, r1.height);
                     Rect paddedPlay = playRect.width > 1f
-                        ? Rect.MinMaxRect(playRect.xMin - gap, playRect.yMin - gap, playRect.xMax + gap, playRect.yMax + gap)
+                        ? Rect.MinMaxRect(playRect.xMin, playRect.yMin - gap, playRect.xMax, playRect.yMax)
                         : Rect.zero;
                     if (playRect.width > 1f && candidate.Overlaps(paddedPlay))
                     {

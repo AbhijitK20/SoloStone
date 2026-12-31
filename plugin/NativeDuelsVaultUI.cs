@@ -263,14 +263,14 @@ internal static class NativeDuelsVaultUI
                 return;
             }
 
-            float targetVaultHeight = (phone ? 655f : 430f) * k;
+            float targetVaultHeight = (phone ? 560f : 430f) * k;
             float targetLivesHeight = (phone ? 118f : 89f) * k;
             vaultWidget.transform.localScale *= targetVaultHeight / vault0.height;
             livesWidget.transform.localScale *= targetLivesHeight / lives0.height;
 
-            Vector2 vaultCenter = phone ? at(974f, 442f) : at(790f, 342f) + delta;
-            Vector2 livesCenter = phone ? at(994f, 776f) : at(795f, 603f) + delta;
-            Vector2 labelCenter = phone ? at(834f, 781f) : at(677f, 608f) + delta;
+            Vector2 vaultCenter = phone ? at(955f, 438f) : at(790f, 342f) + delta;
+            Vector2 livesCenter = phone ? at(994f, 782f) : at(795f, 603f) + delta;
+            Vector2 labelCenter = phone ? at(834f, 787f) : at(677f, 608f) + delta;
 
             vb = vaultFace == null ? VisibleBounds(vaultWidget.gameObject) : vaultFace.bounds;
             MoveTo(cam, vaultWidget.transform, vb.center, vaultCenter);
@@ -416,16 +416,15 @@ internal static class NativeDuelsVaultUI
                     Mathf.Clamp(center.x, margin + halfW, Mathf.Max(margin + halfW, Screen.width - margin - halfW)),
                     Mathf.Clamp(center.y, margin + halfH, Mathf.Max(margin + halfH, Screen.height - margin - halfH)));
 
-                // Anchor horizontally over the Play wheel and flush with the Vault's visible top edge
-                // (accounting for ~12% transparent mesh padding around the Vault face).
+                // Anchor horizontally over the Play wheel and flush with the Vault's top edge.
                 Vector2 fallbackPos = at(1545f, 215f) + delta;
                 Vector2 preferred = new Vector2(
                     hasPlay ? playRect.center.x : fallbackPos.x,
-                    hasVault ? vaultRect.yMax - vaultRect.height * 0.12f - halfH : fallbackPos.y);
-                float minX = hasVault ? vaultRect.xMax + 20f * k + halfW : preferred.x;
-                float maxX = Screen.width - 42f * k - halfW;
+                    hasVault ? vaultRect.yMax - vaultRect.height * 0.04f - halfH : fallbackPos.y);
+                float minX = hasVault ? vaultRect.xMax + 18f * k + halfW : preferred.x;
+                float maxX = Screen.width - 28f * k - halfW;
                 if (minX <= maxX) preferred.x = Mathf.Clamp(preferred.x, minX, maxX);
-                float minY = hasPlay ? playRect.yMax + 28f * k + halfH : margin + halfH;
+                float minY = hasPlay ? playRect.yMax + 24f * k + halfH : margin + halfH;
                 float maxY = Screen.height - 135f * k - halfH;
                 if (minY <= maxY) preferred.y = Mathf.Clamp(preferred.y, minY, maxY);
 
