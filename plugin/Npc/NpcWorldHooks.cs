@@ -10,6 +10,10 @@ public static class NpcWorldHooks
     // Seam: NpcCatalog.ForDeck. The active encounter's synthesized profile for this deck id, else null.
     public static Func<string, NpcProfile> ProfileForDeck { get; set; }
 
+    // Seam: DeckPlans.ForId. Match-local swapped plan (if active), checked before the static catalog so explicit-planId decks
+    // honor match-local tech swaps.
+    public static Func<string, DeckPlan> SwappedPlanForId { get; set; }
+
     // Seam: DeckPlans.ForId. A derived (AutoDeckPlan) or overlaid plan for a plan id the static catalog lacks.
     public static Func<string, DeckPlan> PlanForId { get; set; }
 
@@ -32,6 +36,6 @@ public static class NpcWorldHooks
     // Clears every hook (tests, shutdown).
     public static void Reset()
     {
-        ProfileForDeck = null; PlanForId = null; DecoratePilot = null; MulliganFor = null; Population = null; ClassicPopulation = null; ArenaPopulation = null;
+        ProfileForDeck = null; SwappedPlanForId = null; PlanForId = null; DecoratePilot = null; MulliganFor = null; Population = null; ClassicPopulation = null; ArenaPopulation = null;
     }
 }

@@ -272,7 +272,14 @@ internal static class LocalLadder
             {
                 if (playtest == null) opponent = worldDeck;   // resolved and validated inside TryWorldEncounter
                 // Before PrepareLocalMatch: NativeMatch resolves the world NPC's profile and library deck through S1/S5.
-                if (!arena) NpcWorldRuntime.Begin(encounter);   // ArenaEncounter already began it (before it resolved the deck)
+                if (!arena)
+                {
+                    NpcWorldRuntime.Begin(encounter);   // ArenaEncounter already began it (before it resolved the deck)
+                    if (!classic && !casual && !rematch && playtest == null && isWild
+                        && profile.WildLadder.StarIndex >= LadderRules.LegendIndex
+                        && string.Equals(NpcDifficultyIds.Resolve(encounter.Difficulty), NpcDifficultyIds.Hard, StringComparison.Ordinal))
+                        NpcWorldRuntime.SetRecentFinishedSignals(profile.RecentPocketMetaSignals(true));
+                }
             }
             int starIndex = classic ? profile.ClassicLadder.StarIndex : isWild ? profile.WildLadder.StarIndex : profile.Stars;
             var prepared = ClientBridge.PrepareLocalMatch(selected, opponent.Id, seed, starIndex, personal ? resolved : null, premiumEntries);   // arena: the deck is served by key
@@ -329,7 +336,7 @@ internal static class LocalLadder
         catch (Exception failure)
         {
             // A refusal leaves the prior displayed result and active id untouched (the launch lambda stages first).
-            NpcWorldRuntime.End();
+            NpcWorldRuntime.AbortLaunch();
             opponentLabel = null;
             error = "Match could not start: " + failure.Message;
             collectionUi.SetError(error);

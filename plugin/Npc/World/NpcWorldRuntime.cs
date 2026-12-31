@@ -24,6 +24,32 @@ public static class NpcWorldRuntime
     private static readonly Dictionary<string, DeckPlan> plans = new Dictionary<string, DeckPlan>(StringComparer.Ordinal);
     private static string activeSwappedPlanId;
     private static DeckPlan activeSwappedPlan;
+    private static IReadOnlyList<PlayerMatchSignal> activeRecentFinishedSignals;
+    private sealed class FrozenRematchState
+    {
+        public readonly string NpcId;
+        public readonly string BaseDeckId;
+        public readonly bool IsWild;
+        public readonly string Difficulty;
+        public readonly TechSwapResult Result;
+        public readonly string SwappedPlanId;
+        public readonly DeckPlan SwappedPlan;
+
+        public FrozenRematchState(string npcId, string baseDeckId, bool isWild, string difficulty,
+            TechSwapResult result, string swappedPlanId, DeckPlan swappedPlan)
+        {
+            NpcId = npcId;
+            BaseDeckId = baseDeckId;
+            IsWild = isWild;
+            Difficulty = difficulty;
+            Result = result;
+            SwappedPlanId = swappedPlanId;
+            SwappedPlan = swappedPlan;
+        }
+    }
+
+    private static FrozenRematchState frozenRematch;
+    private static FrozenRematchState previousFrozenRematch;
     public static LadderMatchmaker ClassicRanked { get; private set; }
     public static CasualMatchmaker ClassicCasual { get; private set; }
     public static LadderMatchmaker WildRanked { get; private set; }
@@ -50,9 +76,18 @@ public static class NpcWorldRuntime
         ClearClassic();
         World = world; Matchmaker = matchmaker; Active = null; Casual = null; Arena = null; ClassicArena = null;
         Legend = (matchmaker as LadderMatchmaker)?.Legend ?? new NpcLegendField(world);
-        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; }
+        lock (planGate)
+        {
+            plans.Clear();
+            activeSwappedPlanId = null;
+            activeSwappedPlan = null;
+            activeRecentFinishedSignals = null;
+            frozenRematch = null;
+            previousFrozenRematch = null;
+        }
         deckResolver = world.Catalogs.Decks.LocalDeckResolver(NameForDeck, true, IsReferencedDeck);
         NpcWorldHooks.ProfileForDeck = ProfileForDeck;
+        NpcWorldHooks.SwappedPlanForId = SwappedPlanForId;
         NpcWorldHooks.PlanForId = PlanForId;
         NpcWorldHooks.DecoratePilot = DecoratePilot;
         NpcWorldHooks.MulliganFor = MulliganFor;
@@ -249,7 +284,15 @@ public static class NpcWorldRuntime
         }
         PendingNpcForDeck = null; DecorationLog = null; DifficultyLog = null; difficultyLogged = null;
         World = null; Matchmaker = null; Legend = null; Active = null; Casual = null; Arena = null; ClassicArena = null; deckResolver = null;
-        lock (planGate) { plans.Clear(); activeSwappedPlanId = null; activeSwappedPlan = null; }
+        lock (planGate)
+        {
+            plans.Clear();
+            activeSwappedPlanId = null;
+            activeSwappedPlan = null;
+            activeRecentFinishedSignals = null;
+            frozenRematch = null;
+            previousFrozenRematch = null;
+        }
     }
 
     // The live client's seams on top of Install's hooks: S5 (LocalDecks.ExternalDecks) and S10 (playtest world ids).
@@ -392,8 +435,19 @@ public static class NpcWorldRuntime
             Say(DecorationLog, "npc deck inference unavailable; class prior for this match: " + error.GetType().Name + ": " + error.Message);
         }
         // Preserve any match-local swapped plan if Begin is called a second time for the exact same encounter.
+        // Non-rematch encounters clear the frozen rematch series state; rematch encounters preserve it until ApplyMatchTech restores it.
+        bool isRematch = string.Equals(encounter.Reason, "rematch", StringComparison.Ordinal);
         if (!ReferenceEquals(encounter, Active))
-            ClearSwappedPlan();
+        {
+            lock (planGate)
+            {
+                previousFrozenRematch = frozenRematch;
+                activeSwappedPlanId = null;
+                activeSwappedPlan = null;
+                activeRecentFinishedSignals = null;
+                if (!isRematch) frozenRematch = null;
+            }
+        }
         // Arena: the opponent's deck was drafted, so the NPC predicts its hand from the drafted decks, not constructed lists.
         // Only an Arena encounter (Reason "arena") gets it; every other match keeps its own prior and the same encounter object.
         // A Classic Arena deck is not in the modern drafted-deck table, so it keeps the class prior (never a Wild-card prior).
@@ -410,14 +464,80 @@ public static class NpcWorldRuntime
 
     public static void End() { Active = null; ClearSwappedPlan(); NpcWorldHooks.ClassicPopulation = null; }
 
+    // Failed match launch after Begin: restore the prior series' frozen rematch state, then clear active match state.
+    internal static void AbortLaunch()
+    {
+        lock (planGate)
+        {
+            frozenRematch = previousFrozenRematch;
+            previousFrozenRematch = null;
+            activeSwappedPlanId = null;
+            activeSwappedPlan = null;
+            activeRecentFinishedSignals = null;
+        }
+        End();
+    }
+
     private static void ClearSwappedPlan()
     {
-        lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
+        lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; activeRecentFinishedSignals = null; }
+    }
+
+    private static void FreezeRematchLocked(NpcEncounter active, LocalDeck opponentDeck, string resolvedDifficulty,
+        TechSwapResult result, string swappedPlanId, DeckPlan swappedPlan)
+    {
+        frozenRematch = new FrozenRematchState(
+            active.Npc?.Id,
+            opponentDeck.Id,
+            opponentDeck.IsWild,
+            resolvedDifficulty,
+            result,
+            swappedPlanId,
+            swappedPlan);
+    }
+
+    private static LocalDeck ApplyFrozenRematch(NpcEncounter active, LocalDeck opponentDeck, string resolvedDifficulty)
+    {
+        TechSwapResult frozen = null;
+        lock (planGate)
+        {
+            var current = frozenRematch;
+            bool matches = current != null
+                && current.Result != null
+                && string.Equals(current.NpcId, active.Npc?.Id, StringComparison.Ordinal)
+                && string.Equals(current.BaseDeckId, opponentDeck.Id, StringComparison.Ordinal)
+                && current.IsWild == opponentDeck.IsWild
+                && string.Equals(current.Difficulty, resolvedDifficulty, StringComparison.Ordinal);
+            if (matches)
+            {
+                activeSwappedPlanId = current.SwappedPlanId;
+                activeSwappedPlan = current.SwappedPlan;
+                frozen = current.Result;
+            }
+            else
+            {
+                activeSwappedPlanId = null;
+                activeSwappedPlan = null;
+                frozenRematch = null;
+            }
+        }
+        return frozen != null && frozen.Swaps.Count > 0
+            ? NpcDeckLibrary.ToLocalDeck(frozen.Deck, opponentDeck.Opponent)
+            : opponentDeck;
+    }
+
+    // Provides ONLY settled, finished Ranked Wild match signals from the player's recent history for fair Hard pocket-meta tech swaps.
+    internal static void SetRecentFinishedSignals(IReadOnlyList<PlayerMatchSignal> signals)
+    {
+        lock (planGate) { activeRecentFinishedSignals = signals; }
     }
 
     // Match-start adaptive tech hook:
-    //   - Unfair: instant counter tech against playerDeck (<= 2 flex swaps).
-    //   - Easy / Medium / Hard / Classic / Arena: untouched.
+    //   - Rematch: replays the frozen series decklist (never re-rolls swaps).
+    //   - Unfair: instant counter tech against playerDeck (<= 2 flex swaps), frozen for the series.
+    //   - Hard (Ranked Wild Legend only): fair pocket-meta tech reading ONLY recent settled Ranked Wild matches
+    //     (>= 3 of last 6, <= 1 flex swap, zero access to playerDeck), frozen for the series.
+    //   - Easy / Medium / Standard / below-Legend / Casual / Classic / Arena / playtest: untouched.
     internal static LocalDeck ApplyMatchTech(LocalDeck opponentDeck, LocalDeck playerDeck)
     {
         var active = Active;
@@ -425,10 +545,61 @@ public static class NpcWorldRuntime
         if (!string.Equals(active.Deck.Id, opponentDeck.Id, StringComparison.Ordinal)) return opponentDeck;
         if (opponentDeck.IsClassic || opponentDeck.Drafted) return opponentDeck;
 
-        if (string.Equals(NpcDifficultyIds.Resolve(active.Difficulty), NpcDifficultyIds.Unfair, StringComparison.Ordinal))
+        string resolvedDifficulty = NpcDifficultyIds.Resolve(active.Difficulty);
+        if (string.Equals(active.Reason, "rematch", StringComparison.Ordinal))
+            return ApplyFrozenRematch(active, opponentDeck, resolvedDifficulty);
+
+        if (string.Equals(resolvedDifficulty, NpcDifficultyIds.Unfair, StringComparison.Ordinal))
             return ApplyUnfairCounterTech(opponentDeck, playerDeck);
 
+        if (string.Equals(resolvedDifficulty, NpcDifficultyIds.Hard, StringComparison.Ordinal)
+            && opponentDeck.IsWild
+            && string.Equals(active.Reason, "legend-field", StringComparison.Ordinal))
+            return ApplyHardPocketMetaTech(opponentDeck);
+
         return opponentDeck;
+    }
+
+    // Fair Hard Ranked Wild Legend only: adapts at most 1 flex card using ONLY recent settled Ranked Wild match signals
+    // (>= 3 hits in last 6). Never inspects playerDeck. Freezes the resulting decklist (even on 0 swaps) across any rematch series.
+    internal static LocalDeck ApplyHardPocketMetaTech(LocalDeck opponentDeck)
+    {
+        var active = Active;
+        if (active == null || opponentDeck == null || active.Deck == null) return opponentDeck;
+        string resolvedDifficulty = NpcDifficultyIds.Resolve(active.Difficulty);
+        if (!string.Equals(resolvedDifficulty, NpcDifficultyIds.Hard, StringComparison.Ordinal)) return opponentDeck;
+        if (!string.Equals(active.Deck.Id, opponentDeck.Id, StringComparison.Ordinal)) return opponentDeck;
+        if (!opponentDeck.IsWild || opponentDeck.IsClassic || opponentDeck.Drafted) return opponentDeck;
+        if (!string.Equals(active.Reason, "legend-field", StringComparison.Ordinal)) return opponentDeck;
+
+        IReadOnlyList<PlayerMatchSignal> signals;
+        lock (planGate) { signals = activeRecentFinishedSignals; }
+
+        var result = signals != null && signals.Count > 0
+            ? AdaptiveTechSwaps.ApplyPocketMeta(active.Deck, signals, active.MatchSeed, opponentDeck.IsWild)
+            : new TechSwapResult(active.Deck, Array.Empty<TechSwapEntry>(), TechNeed.None);
+
+        if (result.Swaps.Count == 0)
+        {
+            lock (planGate)
+            {
+                activeSwappedPlanId = null;
+                activeSwappedPlan = null;
+                FreezeRematchLocked(active, opponentDeck, resolvedDifficulty, result, null, null);
+            }
+            return opponentDeck;
+        }
+        string swappedPlanId = result.Deck.EffectivePlanId;
+        var swappedPlan = BuildPlan(result.Deck, overlayHandWritten: true);
+        lock (planGate)
+        {
+            activeSwappedPlanId = swappedPlanId;
+            activeSwappedPlan = swappedPlan;
+            FreezeRematchLocked(active, opponentDeck, resolvedDifficulty, result, swappedPlanId, swappedPlan);
+        }
+        Say(DifficultyLog, "NPC_HARD_POCKET_TECH deck=" + active.Deck.Id + " needs=" + result.DetectedNeeds
+            + " swaps=" + string.Join(",", result.Swaps.Select(s => s.RemovedCardId + "->" + s.AddedCardId + "(" + s.Reason + ")")));
+        return NpcDeckLibrary.ToLocalDeck(result.Deck, opponentDeck.Opponent);
     }
 
     // Opt-in Unfair only: adapts up to 2 flex cards in the match's opponent deck against the player's actual deck list,
@@ -436,23 +607,32 @@ public static class NpcWorldRuntime
     internal static LocalDeck ApplyUnfairCounterTech(LocalDeck opponentDeck, LocalDeck playerDeck)
     {
         var active = Active;
-        if (active == null || opponentDeck == null || playerDeck == null || active.Deck == null) return opponentDeck;
-        if (!string.Equals(NpcDifficultyIds.Resolve(active.Difficulty), NpcDifficultyIds.Unfair, StringComparison.Ordinal)) return opponentDeck;
+        if (active == null || opponentDeck == null || active.Deck == null) return opponentDeck;
+        string resolvedDifficulty = NpcDifficultyIds.Resolve(active.Difficulty);
+        if (!string.Equals(resolvedDifficulty, NpcDifficultyIds.Unfair, StringComparison.Ordinal)) return opponentDeck;
         if (!string.Equals(active.Deck.Id, opponentDeck.Id, StringComparison.Ordinal)) return opponentDeck;
         if (opponentDeck.IsClassic || opponentDeck.Drafted) return opponentDeck;
-        if (playerDeck.CardIds == null || playerDeck.CardIds.Count == 0) return opponentDeck;
+        if (string.Equals(active.Reason, "rematch", StringComparison.Ordinal))
+            return ApplyFrozenRematch(active, opponentDeck, NpcDifficultyIds.Unfair);
+        if (playerDeck == null || playerDeck.CardIds == null || playerDeck.CardIds.Count == 0) return opponentDeck;
         var result = AdaptiveTechSwaps.ApplyInstantCounterTech(active.Deck, playerDeck.CardIds, active.MatchSeed, opponentDeck.IsWild);
         if (result.Swaps.Count == 0)
         {
-            lock (planGate) { activeSwappedPlanId = null; activeSwappedPlan = null; }
+            lock (planGate)
+            {
+                activeSwappedPlanId = null;
+                activeSwappedPlan = null;
+                FreezeRematchLocked(active, opponentDeck, resolvedDifficulty, result, null, null);
+            }
             return opponentDeck;
         }
         string swappedPlanId = result.Deck.EffectivePlanId;
-        var swappedPlan = BuildPlan(result.Deck, AutoDeckPlan.IsAutoPlanId(swappedPlanId));
+        var swappedPlan = BuildPlan(result.Deck, overlayHandWritten: true);
         lock (planGate)
         {
             activeSwappedPlanId = swappedPlanId;
             activeSwappedPlan = swappedPlan;
+            FreezeRematchLocked(active, opponentDeck, resolvedDifficulty, result, swappedPlanId, swappedPlan);
         }
         Say(DifficultyLog, "NPC_UNFAIR_TECH deck=" + active.Deck.Id + " needs=" + result.DetectedNeeds
             + " swaps=" + string.Join(",", result.Swaps.Select(s => s.RemovedCardId + "->" + s.AddedCardId + "(" + s.Reason + ")")));
@@ -472,6 +652,17 @@ public static class NpcWorldRuntime
     {
         var active = Active;
         return active != null && active.Profile != null && active.Deck != null && active.Deck.Id == deckId ? active.Profile : null;
+    }
+
+    internal static DeckPlan SwappedPlanForId(string planId)
+    {
+        if (planId == null) return null;
+        lock (planGate)
+        {
+            return activeSwappedPlan != null && string.Equals(activeSwappedPlanId, planId, StringComparison.Ordinal)
+                ? activeSwappedPlan
+                : null;
+        }
     }
 
     // "auto:<deckId>" resolves to the derived plan (overlaid by the deck's hand-written plan when it has one);
@@ -500,11 +691,11 @@ public static class NpcWorldRuntime
         }
     }
 
-    private static DeckPlan BuildPlan(NpcDeckEntry deck, bool auto)
+    private static DeckPlan BuildPlan(NpcDeckEntry deck, bool overlayHandWritten)
     {
         var plan = AutoDeckPlan.Derive(deck);
         // Static catalog only (DeckPlans.All): ForId would call back into this hook.
-        var handWritten = auto && deck.PlanId != null ? DeckPlans.All.SingleOrDefault(p => p.Id == deck.PlanId) : null;
+        var handWritten = overlayHandWritten && deck.PlanId != null ? DeckPlans.All.SingleOrDefault(p => p.Id == deck.PlanId) : null;
         if (handWritten != null) plan = AutoDeckPlan.Overlay(plan, handWritten);
         return plan;
     }

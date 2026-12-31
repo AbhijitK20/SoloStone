@@ -6,9 +6,12 @@ using SabberStoneCore.Model;
 using EngineCard = SabberStoneCore.Model.Card;
 
 // Adaptive tech swaps for NPC decks (issue #881 Workstream C).
-// Unfair instant counter tech (ApplyInstantCounterTech): opt-in Unfair difficulty only; inspects the opponent's list and swaps up to 2 flex cards.
-// Preserves deck restrictions (Highlander, Odd, Even, Renathal, Pure Paladin), deck size, class/format legality, and copy limits,
-// and never mutates the source NpcDeckEntry.
+// Two strict modes:
+//   - Fair Hard pocket meta (ApplyPocketMeta): Ranked Wild Legend only; reads only *finished* Ranked Wild matches,
+//     requires a TechNeed in >= 3 of the last 6, swaps at most 1 flex card.
+//   - Unfair instant counter tech (ApplyInstantCounterTech): opt-in Unfair difficulty only; inspects the opponent's list and swaps up to 2 flex cards.
+// Both modes preserve deck restrictions (Highlander, Odd, Even, Renathal, Pure Paladin, No-Minion, Big-Recruit, Fabled),
+// deck size, class/format legality, and copy limits, and never mutate the source NpcDeckEntry.
 [Flags]
 public enum TechNeed
 {
@@ -19,6 +22,20 @@ public enum TechNeed
     Graveyard = 8,
     AggroBoard = 16,
     BigThreat = 32
+}
+
+public sealed class PlayerMatchSignal
+{
+    public TechNeed Needs { get; }
+    public string ArchetypeId { get; }
+    public bool PlayerWon { get; }
+
+    public PlayerMatchSignal(TechNeed needs, string archetypeId, bool playerWon)
+    {
+        Needs = needs;
+        ArchetypeId = archetypeId;
+        PlayerWon = playerWon;
+    }
 }
 
 public sealed class TechSwapEntry
@@ -277,6 +294,9 @@ public static class DeckRestrictions
 
 public static class AdaptiveTechSwaps
 {
+    public const int PocketMetaWindow = 6;
+    public const int PocketMetaThreshold = 3;
+    public const int PocketMetaMaxSwaps = 1;
     public const int UnfairMaxSwaps = 2;
 
     private static readonly TechNeed[] NeedPriority =
@@ -424,6 +444,97 @@ public static class AdaptiveTechSwaps
             needs |= TechNeed.AggroBoard;
         if (bigMinions >= 6) needs |= TechNeed.BigThreat;
         return needs;
+    }
+
+    // Single-game observed-play classifier (used by live Hard pocket-meta reading ONLY finished Ranked Wild match played cards).
+    public static TechNeed DetectObservedNeeds(IEnumerable<string> playedCardIds)
+    {
+        if (playedCardIds == null) return TechNeed.None;
+        int weapons = 0, strongWeapons = 0, secrets = 0, spells = 0;
+        int deathrattles = 0, graveyardSynergy = 0;
+        int cheapMinions = 0, bigMinions = 0;
+        bool hasComboEnabler = false;
+
+        foreach (string id in playedCardIds)
+        {
+            if (string.IsNullOrEmpty(id)) continue;
+            if (KnownComboEnablers.Contains(id)) hasComboEnabler = true;
+            EngineCard card;
+            if (!DeckRestrictions.TryGetCard(id, out card)) continue;
+
+            string text = card.Text ?? string.Empty;
+            if (card.IsQuest) hasComboEnabler = true;
+            if (card.Type == CardType.WEAPON)
+            {
+                weapons++;
+                if (card.ATK >= 3) strongWeapons++;
+            }
+            else if (text.IndexOf("Equip ", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                weapons++;
+            }
+            if (card.IsSecret || DeckRestrictions.HasPositiveTag(card, GameTag.SECRET)) secrets++;
+            if (card.Type == CardType.SPELL) spells++;
+            if (card.Type == CardType.MINION)
+            {
+                if (card.Deathrattle || DeckRestrictions.HasPositiveTag(card, GameTag.DEATHRATTLE)) deathrattles++;
+                if (card.Cost <= 2) cheapMinions++;
+                if (card.Cost >= 7 || card.ATK >= 7) bigMinions++;
+            }
+            if (text.IndexOf("resurrect", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("died this game", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("return a friendly", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                graveyardSynergy++;
+            }
+        }
+
+        TechNeed needs = TechNeed.None;
+        if (weapons >= 2 || strongWeapons >= 1) needs |= TechNeed.Weapon;
+        if (secrets >= 2) needs |= TechNeed.Secret;
+        if (hasComboEnabler || spells >= 8) needs |= TechNeed.Combo;
+        if (deathrattles >= 3 || graveyardSynergy >= 1) needs |= TechNeed.Graveyard;
+        if (cheapMinions >= 5) needs |= TechNeed.AggroBoard;
+        if (bigMinions >= 3) needs |= TechNeed.BigThreat;
+        return needs;
+    }
+
+    // Fair pocket-meta adaptation: looks ONLY at the last 6 finished Ranked Wild matches, requires a need in >= 3 of them,
+    // and swaps at most 1 flex card deterministically.
+    public static TechSwapResult ApplyPocketMeta(NpcDeckEntry deck, IReadOnlyList<PlayerMatchSignal> recentFinishedMatches,
+        int seed, bool isWild)
+    {
+        if (deck == null) throw new ArgumentNullException(nameof(deck));
+        if (recentFinishedMatches == null || recentFinishedMatches.Count == 0)
+            return new TechSwapResult(deck, Array.Empty<TechSwapEntry>(), TechNeed.None);
+
+        int start = Math.Max(0, recentFinishedMatches.Count - PocketMetaWindow);
+        var counts = new Dictionary<TechNeed, int>();
+        foreach (TechNeed need in NeedPriority) counts[need] = 0;
+
+        for (int i = start; i < recentFinishedMatches.Count; i++)
+        {
+            var signal = recentFinishedMatches[i];
+            if (signal == null || signal.Needs == TechNeed.None) continue;
+            foreach (TechNeed need in NeedPriority)
+            {
+                if ((signal.Needs & need) != 0)
+                    counts[need]++;
+            }
+        }
+
+        var qualifying = NeedPriority
+            .Where(n => counts[n] >= PocketMetaThreshold)
+            .OrderByDescending(n => counts[n])
+            .ThenBy(n => (int)n)
+            .ToList();
+
+        TechNeed detected = TechNeed.None;
+        foreach (TechNeed need in qualifying) detected |= need;
+        if (detected == TechNeed.None)
+            return new TechSwapResult(deck, Array.Empty<TechSwapEntry>(), TechNeed.None);
+
+        return ApplySwaps(deck, qualifying, detected, PocketMetaMaxSwaps, seed, isWild, "pocket-meta");
     }
 
     // Opt-in Unfair counter-tech: inspects the opponent's deck list directly and swaps up to 2 flex cards deterministically.

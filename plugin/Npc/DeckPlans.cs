@@ -17,9 +17,22 @@ public static partial class DeckPlans
     // mulligan) so a bad world deck can never abort match start. Hosts may point SeamLog at their log.
     public static Action<string> SeamLog { get; set; }
     public static string LastSeamError { get; private set; }
-    // Static hand-written plans first; NPC World derived/overlaid plans ("auto:<deckId>") only through the seam.
+    // Match-local swapped plan first (when active), then static hand-written plans, then NPC World derived/overlaid plans ("auto:<deckId>").
     public static DeckPlan ForId(string planId)
     {
+        var swappedHook = NpcWorldHooks.SwappedPlanForId;
+        if (swappedHook != null)
+        {
+            try
+            {
+                var swapped = swappedHook(planId);
+                if (swapped != null) return swapped;
+            }
+            catch (Exception error)
+            {
+                Fail("DeckPlans.ForId(" + planId + ") swapped hook failed: " + error.GetType().Name + ": " + error.Message);
+            }
+        }
         var plan = All.SingleOrDefault(p => p.Id == planId);
         if (plan != null) return plan;
         var hook = NpcWorldHooks.PlanForId;
