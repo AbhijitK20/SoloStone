@@ -83,9 +83,9 @@ internal static class LocalUiTextChecks
                 && LocalUiText.Get("save.hint", "").Contains("无法更改"), "Chinese sandbox options and lock warning");
             check(NpcDifficultyIds.All.Select(SaveMenuText.Level).SequenceEqual(new[] { "简单", "中等", "困难", "不公平" })
                 && SaveMenuText.Level(NpcDifficultyIds.Unfair) == "不公平"
-                && SaveMenuText.Summary(NpcDifficultyIds.Unfair) == "透视手牌，针对换牌，精锐AI较慢"
+                && SaveMenuText.Summary(NpcDifficultyIds.Unfair) == "透视隐藏卡牌，AI零失误"
                 && SaveMenuText.Level(NpcDifficultyIds.LegacyExtreme) == "不公平"
-                && SaveMenuText.Summary(NpcDifficultyIds.LegacyExtreme) == "透视手牌，针对换牌，精锐AI较慢", "Chinese difficulty rows");
+                && SaveMenuText.Summary(NpcDifficultyIds.LegacyExtreme) == "透视隐藏卡牌，AI零失误", "Chinese difficulty rows");
             check(SaveMenuText.Estimate("2.6", "31").Contains("2.6 小时") && SaveMenuText.PaceTip("relaxed-6x", "").Contains("6 倍"), "Chinese pace");
             const string name = "自定义 {0} Save";
             const string created = "2026-01-02T00:00:00Z";

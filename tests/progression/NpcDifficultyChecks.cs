@@ -22,7 +22,7 @@ internal static class NpcDifficultyChecks
         Check(NpcDifficultyIds.IsKnown("extreme") && NpcDifficultyIds.Resolve("extreme") == "unfair", "legacy extreme resolves to unfair");
         Check(NpcDifficultyIds.IsSelectable("unfair") && !NpcDifficultyIds.IsLocked("unfair")
             && NpcDifficultyIds.Name("unfair") == "Unfair"
-            && NpcDifficultyIds.Summary("unfair") == "Knows your hand, swaps tech; slower elite AI", "Unfair unlocked with expected copy");
+            && NpcDifficultyIds.Summary("unfair") == "Sees your hidden cards; zero AI mistakes", "Unfair unlocked with expected copy");
         Reject<InvalidOperationException>(() => NpcDifficultyIds.Resolve("nightmare"));
 
         string dir = Path.Combine(root, "npc-difficulty"); Directory.CreateDirectory(dir);

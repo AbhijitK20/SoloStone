@@ -857,6 +857,36 @@ internal static class WildPlaybookFairnessTests
 
             Check(beforeSecret == Authority(game), "Secret-baiting UnfairFullInfo search mutated authoritative source");
         }
+
+        // TurnPlannerJob under UnfairFullInfo = true must reserve targetReplyK == 1 (DiagnosticReplyK == 1)
+        // even when profile.Budget.ReplyK == 14, and finish without falsely marking Result.Interrupted.
+        {
+            var game = CreateMatch(CardClass.MAGE, 1, new[] { "CS2_182", "CS2_200" }, new[] { "CS2_182", "CS2_200" }, randomSeed: 67);
+            var opp = game.CurrentPlayer;
+            var own = opp.Opponent;
+            Entity.FromCard(opp, Cards.FromId("CS2_029"), zone: opp.HandZone);
+            Check(game.Process(EndTurnTask.Any(opp)) && game.CurrentPlayer == own, "own turn for TurnPlanner ReplyK check");
+            foreach (var c in own.HandZone.ToArray()) { own.HandZone.Remove(c); own.SetasideZone.Add(c); }
+            own.BaseMana = 6; own.UsedMana = 0;
+            Entity.FromCard(own, Cards.FromId("CS2_182"), zone: own.HandZone);
+            Entity.FromCard(own, Cards.FromId("CS2_024"), zone: own.HandZone);
+
+            var plan = MakePlan("plan.unfair.replyk", DeckPlaybook.Empty);
+            var highKBudget = new Budget(28000, 7000, 500, replyK: 14, replyL: 6, replyR: 160, ownBeamWidth: 16);
+            var unfairHighKProfile = new NpcProfile("npc.unfair.replyk", 1, "Unfair HighK", plan.Id, "HERO_08", 0,
+                NeutralPersonality, highKBudget, plan.Id).WithUnfairFullInfo(true);
+            var unfairView = FairBotState.Create(game, 1, 601, DeckStyle.Tempo, UnfairOptions());
+            var job = TurnPlanner.Job(unfairView, unfairHighKProfile, plan, 601, cap: 7000);
+            Check(job.DiagnosticReplyK == 1,
+                "TurnPlannerJob under UnfairFullInfo must initialize DiagnosticReplyK == 1 even when Budget.ReplyK == 14, got " + job.DiagnosticReplyK);
+            Check(job.DiagnosticReplyLimit == 6,
+                "TurnPlannerJob under UnfairFullInfo with ReplyK=1 reservation must fit all 6 finalists at cap=7000, got " + job.DiagnosticReplyLimit);
+            while (!job.IsDone) job.StepNode();
+            Check(job.DiagnosticReplyK == 1,
+                "TurnPlannerJob under UnfairFullInfo must keep DiagnosticReplyK == 1 after completion/refit, got " + job.DiagnosticReplyK);
+            Check(!job.Result.Interrupted,
+                "TurnPlannerJob under UnfairFullInfo must not mark Result.Interrupted simply because replyK (1) < Budget.ReplyK (14)");
+        }
     }
 
     // Helper: opponent plays Blademaster Okani (TSC_032) and secretly chooses minion (TSC_032t) or spell (TSC_032t2) counter.

@@ -5,7 +5,7 @@ using System.Linq;
 // Player-chosen NPC difficulty (owner 2026-11-15). Hard is today's NPCs, unchanged: every Hard path returns the encounter
 // the matchmaker built, untouched. Easy and Medium are "the ladder, shifted down": the matchmaker serves the opponents a player
 // ShiftStars stars lower would meet (deck band and rating target), with a Core step below Bronze (the class's Core starter
-// deck) and a beginner boost on the NPC's play that fades as the player climbs. Unfair is opt-in (full info + elite budget + counter-tech).
+// deck) and a beginner boost on the NPC's play that fades as the player climbs. Unfair is opt-in (sees hidden cards, zero mistakes, Master-sized exact-hand search).
 // NPCs are displayed at the player's rank (DisplayShift); every Elo update still uses the NPC's real rating.
 // Naturalness floors: lethalMiss never applies under SkillCatalog.MinMissableLethalActions, mistakes stay the guarded
 // SkilledPilot kinds (each one a real candidate within maxValueLoss), and the plan search never drops below MinPlanNodes.
@@ -215,6 +215,32 @@ public static class NpcDifficultyShaper
 {
     public const int StreamCore = 11, StreamSoftKeep = 12, StreamBeginner = 13;
 
+    // Shared Unfair skill builder (production shaping, RunBossPilot, and WildBench): Steam-Deck-safe Master-sized budget
+    // with exact-hand reply parameters (ReplyK = 1, ReplyL = 6) and zero deliberate mistakes or softmax noise.
+    public static SkillProfile UnfairSkill(SkillProfile baseSkill, SkillCatalog skills = null)
+    {
+        if (baseSkill == null) throw new ArgumentNullException(nameof(baseSkill));
+        var b = baseSkill.Budget;
+        var master = skills?.Find("master");
+        var mb = master?.Budget;
+        var budget = new Budget(
+            mb?.TurnNodes ?? 28000,
+            mb?.PlanNodes ?? 7000,
+            mb?.LethalNodes ?? 500,
+            1,
+            6,
+            mb?.ReplyR ?? 160,
+            mb?.OwnBeamWidth ?? 16,
+            b.Dedupe || (mb?.Dedupe ?? false),
+            b.TurnSearchSeconds > 0 ? b.TurnSearchSeconds : (mb?.TurnSearchSeconds ?? 45),
+            b.TurnWallSeconds > 0 ? b.TurnWallSeconds : (mb?.TurnWallSeconds ?? 55),
+            b.Brain);
+        return new SkillProfile(baseSkill.Id + "+" + NpcDifficultyIds.Unfair, master?.Tier ?? baseSkill.Tier,
+            baseSkill.RatingMin, baseSkill.RatingMax, budget, 0, 1,
+            Math.Max(1, baseSkill.ReplyBlendScale), new MistakeRule[0], 0)
+            { PersonalityStyle = baseSkill.PersonalityStyle };
+    }
+
     // The queue has already chosen the served deck. Rematches keep their original deck.
     public static NpcEncounter Shape(NpcEncounter encounter, NpcDifficultyLevel level, int position, NpcWorld world, NpcProfileBuilder build)
     {
@@ -223,29 +249,7 @@ public static class NpcDifficultyShaper
         if (level.Locked) throw new InvalidOperationException("NPC difficulty " + level.Id + " is locked.");
         if (level.IsUnfair)
         {
-            if (encounter.Deck?.IsClassic == true
-                || string.Equals(encounter.Deck?.Admission, "arena", StringComparison.Ordinal)
-                || string.Equals(encounter.Reason, "arena", StringComparison.Ordinal))
-                return encounter;
-            var b = encounter.Skill.Budget;
-            var elite = world?.Catalogs?.Skills?.Find("elite");
-            var eb = elite?.Budget;
-            var budget = new Budget(
-                Math.Max(b.TurnNodes, eb?.TurnNodes ?? 280000),
-                Math.Max(b.PlanNodes, eb?.PlanNodes ?? 70000),
-                Math.Max(b.LethalNodes, eb?.LethalNodes ?? 4000),
-                Math.Max(b.ReplyK, eb?.ReplyK ?? 14),
-                Math.Max(b.ReplyL, eb?.ReplyL ?? 9),
-                Math.Max(b.ReplyR, eb?.ReplyR ?? 160),
-                Math.Max(b.OwnBeamWidth, eb?.OwnBeamWidth ?? 25),
-                b.Dedupe || (eb?.Dedupe ?? false),
-                b.TurnSearchSeconds > 0 ? b.TurnSearchSeconds : (eb?.TurnSearchSeconds ?? 45),
-                b.TurnWallSeconds > 0 ? b.TurnWallSeconds : (eb?.TurnWallSeconds ?? 55),
-                b.Brain);
-            var unfairSkill = new SkillProfile(encounter.Skill.Id + "+" + level.Id, elite?.Tier ?? encounter.Skill.Tier,
-                encounter.Skill.RatingMin, encounter.Skill.RatingMax, budget, 0, 1,
-                Math.Max(1, encounter.Skill.ReplyBlendScale), new MistakeRule[0], 0)
-                { PersonalityStyle = encounter.Skill.PersonalityStyle };
+            var unfairSkill = UnfairSkill(encounter.Skill, world?.Catalogs?.Skills);
             var unfairProfile = (build ?? NpcEncounterProfiles.Build)(encounter.Npc, encounter.Deck, encounter.Personality, unfairSkill)
                 .WithUnfairFullInfo(true);
             return new NpcEncounter(encounter.Npc, encounter.Deck, unfairSkill, encounter.Personality, unfairProfile,
