@@ -562,6 +562,7 @@ internal static class NativeDuelsEntryUI
     private static void EnsureBackButton()
     {
         if (backButton != null || widget == null) return;
+        if (widget.transform.GetComponentInParent<PopupRoot>() == null) return;
         Camera popupCam = NativeUiTree.CameraOf(widget.gameObject);
         if (popupCam == null) return;
         Bounds pb = NativeDuelsVaultUI.VisiblePopupBounds(widget.gameObject);
@@ -577,9 +578,7 @@ internal static class NativeDuelsEntryUI
             clone.name = "SoloStoneDuelsEntryBackButton";
             clone.ClearEventListeners();
             clone.BubbleUpEvent = "";
-            int layer = widget.gameObject.layer;
-            foreach (Transform t in clone.GetComponentsInChildren<Transform>(true))
-                t.gameObject.layer = layer;
+            NativeUiTree.MountInRenderPass(clone.gameObject, widget);
             clone.gameObject.SetActive(true);
 
             Camera buttonCam = NativeUiTree.CameraOf(clone.gameObject) ?? popupCam;
