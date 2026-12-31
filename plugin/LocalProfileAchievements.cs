@@ -11,6 +11,8 @@ public sealed class LocalDuelsFightFacts
     public bool PlayedSignatureTreasure;
     public int DistinctActiveTreasuresPlayed;
     public bool PlayedForgedQuelDelar;
+    public bool CastRodOfRoasting;
+    public int MaxPlayerTurns;
 }
 
 public sealed partial class LocalProfile
@@ -983,6 +985,10 @@ public sealed partial class LocalProfile
         return count > 0;
     }
 
+    private static bool HasForgedQuelDelar(LocalRunRecord run) =>
+        run?.DeckSlots != null && run.DeckSlots.Any(card =>
+            card != null && !card.IsPassive && string.Equals(card.CardId, DuelsAchievements.ForgedQuelDelar, StringComparison.Ordinal));
+
     private static List<string> UnclaimedDuelsFeats(LocalProfileData profile, LocalRunSlot slot, LocalDuelsFightFacts facts = null)
     {
         var ids = new List<string>();
@@ -1019,13 +1025,21 @@ public sealed partial class LocalProfile
                 Add(DuelsAchievements.OriginalWork);
             if (run.WinsAfterSecondLoss >= DuelsAchievements.WinsAfterSecondLossRequired)
                 Add(DuelsAchievements.LastChance);
+            if (HasForgedQuelDelar(run))
+                Add(DuelsAchievements.QuelDelar);
             if (facts != null)
             {
                 if (facts.PlayedSignatureTreasure) Add(DuelsAchievements.SignHere);
                 if (facts.DistinctActiveTreasuresPlayed >= 2 || facts.PlayedForgedQuelDelar)
                     Add(DuelsAchievements.TwoForOne);
+                if (facts.MaxPlayerTurns > 0 && facts.MaxPlayerTurns <= DuelsAchievements.EarlyDismissalMaxTurn)
+                    Add(DuelsAchievements.EarlyDismissal);
+                if (facts.CastRodOfRoasting)
+                    Add(DuelsAchievements.RoastMaster);
             }
         }
+        if (Math.Max(slot.CasualRating, slot.PaidRating) >= DuelsAchievements.DeansListRatingRequired)
+            Add(DuelsAchievements.DeansList);
         if (DuelsAchievements.Heroes.All(hero => earned.Contains(DuelsAchievements.HeroFeat(hero.Slug))))
             Add(DuelsAchievements.AllFaculty);
         if (DuelsAchievements.Heroes.Any(hero => DuelsAchievements.DistinctHeroPowerWins(slot, hero.HeroSkin) >= DuelsAchievements.TripleMajorHeroPowersRequired))

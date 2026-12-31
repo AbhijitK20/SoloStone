@@ -557,6 +557,7 @@ internal sealed class LocalAchievementFeats
             case DuelsAchievements.AllFaculty: return DuelsAchievements.Heroes.Length;
             case DuelsAchievements.TripleMajor: return DuelsAchievements.TripleMajorHeroPowersRequired;
             case DuelsAchievements.LastChance: return DuelsAchievements.WinsAfterSecondLossRequired;
+            case DuelsAchievements.DeansList: return DuelsAchievements.DeansListRatingRequired;
             default: return 1;
         }
     }
@@ -615,6 +616,8 @@ internal sealed class LocalAchievementFeats
             case DuelsAchievements.LastChance:
                 return duels?.Run != null && !duels.Run.DebugRun && duels.Run.Status == "Active"
                     ? Math.Max(0, duels.Run.WinsAfterSecondLoss) : 0;
+            case DuelsAchievements.DeansList:
+                return duels == null ? 0 : Math.Max(0, Math.Max(duels.CasualRating, duels.PaidRating));
             // made-to-measure is a per-match condition (ten crafted cards in the winning deck): a 0/1 bar, not an owned count.
             default: return 0;
         }

@@ -32,8 +32,9 @@ internal static class DuelsFeatChecks
         ProfessorAndFacultyChecks(root);
         CasualVsHeroicChecks(root);
         ExtracurricularChecks(root);
+        IconicMomentsChecks(root);
         DebugPersistenceAndMigrationChecks(root);
-        Console.WriteLine("PASS Duels Season 1 feats: 20 feats (405 pts), history fact extraction, 5-win professors + Faculty Meeting (#208), Heroic-only 12W (#216) & 12-0 (#219), extracurriculars, debug exclusion, claim/toast/reload, and V35->V36 upgrade");
+        Console.WriteLine("PASS Duels Season 1 feats: 24 feats (505 pts), history fact extraction, 5-win professors + Faculty Meeting (#208), Heroic-only 12W (#216) & 12-0 (#219), extracurriculars, iconic moments (Quel'Delar forge, Early Dismissal, Dean's List, Roast Master), debug exclusion, claim/toast/reload, and V35->V36 upgrade");
     }
 
     private static void HistoryExtractionChecks()
@@ -91,8 +92,67 @@ internal static class DuelsFeatChecks
         // Play forged Quel'Delar -> sets PlayedForgedQuelDelar.
         Play(quelDelar);
         var afterQuel = DuelsAchievements.ExtractFightFacts(game.HistoryFacts, game.Player1.Id, sig, activePool);
-        Check(afterQuel.PlayedSignatureTreasure && afterQuel.DistinctActiveTreasuresPlayed == 3 && afterQuel.PlayedForgedQuelDelar,
-            "Forged Quel'Delar sets PlayedForgedQuelDelar");
+        Check(afterQuel.PlayedSignatureTreasure && afterQuel.DistinctActiveTreasuresPlayed == 3
+            && afterQuel.PlayedForgedQuelDelar && !afterQuel.CastRodOfRoasting && afterQuel.MaxPlayerTurns == 2,
+            "Forged Quel'Delar sets PlayedForgedQuelDelar and Turn 2 reports MaxPlayerTurns=2");
+
+        // Advance to Turn 4 (P1=4, P2=3) and then Turn 5 (P1=5, P2=4) to verify Early Dismissal boundary.
+        while (DuelsAchievements.ExtractFightFacts(game.HistoryFacts, game.Player1.Id, sig, activePool).MaxPlayerTurns < 4)
+            Check(game.Process(EndTurnTask.Any(game.CurrentPlayer)), "advance toward turn 4");
+        var atTurn4 = DuelsAchievements.ExtractFightFacts(game.HistoryFacts, game.Player1.Id, sig, activePool);
+        Check(atTurn4.MaxPlayerTurns == 4, "At Turn 4 boundary MaxPlayerTurns must be 4 (got " + atTurn4.MaxPlayerTurns + ")");
+        // Advance through P2's Turn 4 -> still MaxPlayerTurns == 4, then P1's Turn 5 -> MaxPlayerTurns == 5.
+        Check(game.Process(EndTurnTask.Any(game.CurrentPlayer)), "pass to P2 turn 4");
+        Check(DuelsAchievements.ExtractFightFacts(game.HistoryFacts, game.Player1.Id, sig, activePool).MaxPlayerTurns == 4,
+            "During P2 Turn 4 MaxPlayerTurns remains 4");
+        Check(game.Process(EndTurnTask.Any(game.CurrentPlayer)), "pass to P1 turn 5");
+        Check(DuelsAchievements.ExtractFightFacts(game.HistoryFacts, game.Player1.Id, sig, activePool).MaxPlayerTurns == 5,
+            "At P1 Turn 5 MaxPlayerTurns reaches 5");
+
+        // Real Rod of Roasting (LOOTA_822): human casting sets CastRodOfRoasting even when Pyroblasts end the game mid-spell;
+        // opponent casting must NOT credit human.
+        static LocalDuelsFightFacts CastRod(int casterSeat)
+        {
+            var rodGame = new Game(new GameConfig {
+                RandomSeed = 91, StartPlayer = casterSeat, Shuffle = false, SkipMulligan = true,
+                History = true, Logging = false, FormatType = FormatType.FT_WILD,
+                Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.MAGE,
+                Player1Deck = Enumerable.Repeat("CS2_182", 30).Select(EngineCards.FromId).ToList(),
+                Player2Deck = Enumerable.Repeat("CS2_182", 30).Select(EngineCards.FromId).ToList()
+            });
+            rodGame.StartGame();
+            var owner = rodGame.CurrentPlayer;
+            owner.BaseMana = 10;
+            owner.UsedMana = 0;
+            var rod = SabberStoneCore.Actions.Generic.DrawCard(owner, EngineCards.FromId(DuelsAchievements.RodOfRoasting));
+            Check(rodGame.Process(PlayCardTask.Any(owner, rod)), "caster plays Rod of Roasting");
+            return DuelsAchievements.ExtractFightFacts(rodGame.HistoryFacts, rodGame.Player1.Id, sig, new[] { DuelsAchievements.RodOfRoasting });
+        }
+        var humanRod = CastRod(1);
+        Check(humanRod.CastRodOfRoasting && humanRod.DistinctActiveTreasuresPlayed == 1 && humanRod.MaxPlayerTurns == 1,
+            "Human casting Rod of Roasting records CastRodOfRoasting even when spell ends the match");
+        var oppRod = CastRod(2);
+        Check(!oppRod.CastRodOfRoasting && oppRod.DistinctActiveTreasuresPlayed == 0 && oppRod.MaxPlayerTurns == 1,
+            "Opponent casting Rod of Roasting must not credit human CastRodOfRoasting");
+
+        // Countered Rod of Roasting (Counterspell EX1_287) must NOT set CastRodOfRoasting.
+        var counteredGame = new Game(new GameConfig {
+            RandomSeed = 92, StartPlayer = 2, Shuffle = false, SkipMulligan = true,
+            History = true, Logging = false, FormatType = FormatType.FT_WILD,
+            Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.MAGE,
+            Player1Deck = Enumerable.Repeat("CS2_182", 30).Select(EngineCards.FromId).ToList(),
+            Player2Deck = Enumerable.Repeat("CS2_182", 30).Select(EngineCards.FromId).ToList()
+        });
+        counteredGame.StartGame();
+        counteredGame.Player2.BaseMana = 10; counteredGame.Player2.UsedMana = 0;
+        var counterspell = SabberStoneCore.Actions.Generic.DrawCard(counteredGame.Player2, EngineCards.FromId("EX1_287"));
+        Check(counteredGame.Process(PlayCardTask.Any(counteredGame.Player2, counterspell)), "opponent plays Counterspell");
+        Check(counteredGame.Process(EndTurnTask.Any(counteredGame.Player2)), "pass to human");
+        counteredGame.Player1.BaseMana = 10; counteredGame.Player1.UsedMana = 0;
+        var counteredRod = SabberStoneCore.Actions.Generic.DrawCard(counteredGame.Player1, EngineCards.FromId(DuelsAchievements.RodOfRoasting));
+        Check(counteredGame.Process(PlayCardTask.Any(counteredGame.Player1, counteredRod)), "human plays Rod into Counterspell");
+        var afterCountered = DuelsAchievements.ExtractFightFacts(counteredGame.HistoryFacts, counteredGame.Player1.Id, sig, new[] { DuelsAchievements.RodOfRoasting });
+        Check(!afterCountered.CastRodOfRoasting, "Countered Rod of Roasting must not credit Roast Master");
 #endif
     }
 
@@ -101,19 +161,19 @@ internal static class DuelsFeatChecks
         var table = LocalAchievementFeatTable.Categories
             .Single(c => c.Id == "modes")
             .Subcategories.Single(s => s.Id == "duels");
-        Check(table.Name == "Duels" && table.Rows.Count == 20 && table.Rows.Sum(r => r.Points) == 405,
-            "Modes -> Duels must list 20 feats totalling 405 points");
+        Check(table.Name == "Duels" && table.Rows.Count == 24 && table.Rows.Sum(r => r.Points) == 505,
+            "Modes -> Duels must list 24 feats totalling 505 points");
 
         var catalog = table.Rows.Select(r => LocalAchievementCatalog.Get(r.Id)).ToArray();
         Check(catalog.All(row => row != null && DuelsAchievements.IsFeat(row.Id) && LocalAchievementCatalog.IsRunFeat(row.Id)),
             "Every Duels row must resolve as a run feat in the catalog");
         Check(catalog.Count(row => row.Reward.HeroSkinId != null) == 10
             && catalog.Count(row => row.Reward.CardBackId != 0) == 3
-            && catalog.Where(row => row.Reward.ExpansionPackType == "SCHOLOMANCE").Sum(row => row.Reward.ExpansionPacks) == 15
+            && catalog.Where(row => row.Reward.ExpansionPackType == "SCHOLOMANCE").Sum(row => row.Reward.ExpansionPacks) == 22
             && catalog.Where(row => row.Reward.ExpansionPackType == "DARKMOON_FAIRE").Sum(row => row.Reward.ExpansionPacks) == 11
-            && catalog.Sum(row => row.Reward.Gold) == 1250
-            && catalog.Sum(row => row.Reward.Dust) == 600,
-            "Duels feat reward totals must match approved economy (10 skins, 3 card backs, 15 Scholomance, 11 Darkmoon Faire, 1250g, 600d)");
+            && catalog.Sum(row => row.Reward.Gold) == 2050
+            && catalog.Sum(row => row.Reward.Dust) == 800,
+            "Duels feat reward totals must match approved economy (10 skins, 3 card backs, 22 Scholomance, 11 Darkmoon Faire, 2050g, 800d)");
 
         Check(LocalAchievementPresentation.SavedRewardText(LocalAchievementGrantReceipt.FromCatalog("duels-s1-mozaki"))
             .Contains("1 Scholomance Academy pack", StringComparison.Ordinal), "Scholomance pack reward text");
@@ -130,6 +190,7 @@ internal static class DuelsFeatChecks
                 var shipped = RunDefinition.Parse(File.ReadAllText(duelsPath));
                 Check(shipped.Id == DuelsAchievements.Mode, "shipped Duels id matches DuelsAchievements.Mode");
                 Check(shipped.ForgedTreasures.Contains(DuelsAchievements.ForgedQuelDelar), "shipped Duels forged treasure matches Quel'Delar id");
+                Check(shipped.ActiveTreasuresFor("MAGE").Contains(DuelsAchievements.RodOfRoasting), "shipped Duels active pool contains Rod of Roasting");
                 foreach (var hero in DuelsAchievements.Heroes)
                 {
                     var cls = shipped.ClassStart(hero.Class);
@@ -543,6 +604,214 @@ internal static class DuelsFeatChecks
         }
     }
 
+    private static void IconicMomentsChecks(string root)
+    {
+        var (_, engine, matchmaker) = BuildFixture();
+        var starter = new[] { "CS2_182", "CS2_189", "CS2_120" };
+
+        // 1. A Blade Reforged: forging Quel'Delar via ChooseRunReward unlocks immediately (+300g + 2 Scholo + toast).
+        // Build a minimal active pool containing Blade (LOOTA_842a), Hilt (LOOTA_842b), and 1 filler so both pieces are guaranteed offered.
+        string forgeJson = $@"{{
+  ""schema"": ""solostone.run/1"",
+  ""id"": ""duels-s1"",
+  ""version"": 1,
+  ""name"": ""Wizard Duels Forge Fixture"",
+  ""source"": ""https://hearthstone.wiki.gg/wiki/Duels"",
+  ""client"": {{ ""adventure"": 9971, ""mode"": 5, ""scenario"": 9972, ""wing"": 9973, ""serverKey"": 9974, ""clientKey"": 9975, ""board"": 1, ""bossCardBack"": 0 }},
+  ""playerHealth"": {{ ""base"": 20, ""perWin"": 5, ""max"": 40, ""scalesWithMatches"": true }},
+  ""fight"": {{ ""playerFirst"": false, ""bossCoin"": true }},
+  ""singletonBundles"": true,
+  ""duels"": {{ ""maxWins"": 12, ""maxLosses"": 3, ""rewardOnLoss"": true, ""simulatedOpponents"": true, ""startingDeckSize"": 3, ""singletonStartingDeck"": true, ""legalSets"": [2, 3], ""denylist"": [] }},
+  ""rounds"": [
+    {{ ""round"": 1, ""rewards"": [""activeTreasure""] }},
+    {{ ""round"": 2, ""rewards"": [""activeTreasure""] }},
+    {{ ""round"": 3, ""rewards"": [] }}
+  ],
+  ""classes"": [{{
+    ""class"": ""MAGE"", ""hero"": ""PVPDR_Hero_Mozaki"",
+    ""heroPowers"": [""HP_mozaki_1"", ""HP_mozaki_2"", ""HP_mozaki_3""],
+    ""signatureTreasures"": [""SIG_mozaki_1""],
+    ""deck"": [""CS2_182"", ""CS2_189"", ""CS2_120""]
+  }}],
+  ""bosses"": [],
+  ""buckets"": [
+    {{ ""id"": ""b-m-1"", ""title"": ""CS2_142"", ""class"": ""MAGE"", ""source"": ""fixture"", ""cards"": [""CS2_142"", ""CS2_147"", ""CS2_168""] }},
+    {{ ""id"": ""b-m-2"", ""title"": ""CS2_172"", ""class"": ""MAGE"", ""source"": ""fixture"", ""cards"": [""CS2_172"", ""CS2_173"", ""CS2_179""] }},
+    {{ ""id"": ""b-m-3"", ""title"": ""CS2_186"", ""class"": ""MAGE"", ""source"": ""fixture"", ""cards"": [""CS2_186"", ""CS2_187"", ""CS2_196""] }}
+  ],
+  ""treasures"": {{
+    ""passive"": [""CS2_121"", ""CS2_122"", ""CS2_124""],
+    ""active"": [""LOOTA_842a"", ""LOOTA_842b"", ""CS2_213"", ""CS2_222"", ""PVPDR_SCH_Active25""],
+    ""forged"": [""PVPDR_SCH_Active25""],
+    ""doubleStartingHealth"": []
+  }}
+}}";
+        var forgeDef = RunDefinition.Parse(forgeJson);
+        var forgeEngine = new RunEngine(RunAdmission.Evaluate(forgeDef,
+            id => id.StartsWith("HP_", StringComparison.Ordinal) || id.StartsWith("SIG_", StringComparison.Ordinal) || Playable(id),
+            id => id.StartsWith("HP_", StringComparison.Ordinal) || id.StartsWith("SIG_", StringComparison.Ordinal) || Labelled(id)),
+            allowIncomplete: false);
+        var forgeMatchmaker = new DuelsMatchmaker(forgeEngine, DuelsOpponentCatalog.Parse(@"{
+  ""schema"": ""solostone.duels-opponents/1"", ""runId"": ""duels-s1"", ""version"": 1,
+  ""personas"": [{ ""id"": ""p1"", ""name"": ""Test Opp"", ""personality"": ""veteran"", ""preferredStyles"": [""MIDRANGE""] }],
+  ""archetypes"": [{ ""id"": ""a1"", ""class"": ""MAGE"", ""name"": ""Frost Mage"", ""style"": ""MIDRANGE"", ""heroPower"": ""HP_mozaki_1"", ""signatureTreasure"": ""SIG_mozaki_1"", ""deck"": [""CS2_182"", ""CS2_189"", ""CS2_120""] }]
+}"));
+
+        static int FindOption(RunOffer offer, string cardId)
+        {
+            for (int i = 0; i < offer.Options.Count; i++)
+                if (offer.Options[i].Cards.Contains(cardId)) return i;
+            return -1;
+        }
+
+        string forgePath = Path.Combine(root, "duels-forge.xml");
+        using (var profile = new LocalProfile(forgePath))
+        {
+            var run = profile.StartDuelsRun(forgeEngine, "MAGE", "HP_mozaki_1", "SIG_mozaki_1", starter, 501, heroic: false);
+            run = PlayMatch(profile, forgeEngine, forgeMatchmaker, RunFightResult.Won);
+            int firstIdx = FindOption(run.Offer, "LOOTA_842a");
+            string secondPiece = "LOOTA_842b";
+            if (firstIdx < 0) { firstIdx = FindOption(run.Offer, "LOOTA_842b"); secondPiece = "LOOTA_842a"; }
+            Check(firstIdx >= 0, "Forge fixture must offer Blade or Hilt after match 1");
+            run = profile.ChooseRunReward(forgeEngine, firstIdx);
+            Check(!Earned(profile).Contains(DuelsAchievements.QuelDelar), "Picking only first piece must not unlock A Blade Reforged");
+
+            run = PlayMatch(profile, forgeEngine, forgeMatchmaker, RunFightResult.Won);
+            int secondIdx = FindOption(run.Offer, secondPiece);
+            Check(secondIdx >= 0, "Forge fixture must offer missing piece after match 2");
+            int goldBefore = profile.StoredGoldBalance;
+            int scholoBefore = PackCount(profile, "SCHOLOMANCE");
+            run = profile.ChooseRunReward(forgeEngine, secondIdx);
+            Check(run.Deck.Contains(DuelsAchievements.ForgedQuelDelar)
+                && Earned(profile).Contains(DuelsAchievements.QuelDelar)
+                && profile.StoredGoldBalance == goldBefore + 300
+                && PackCount(profile, "SCHOLOMANCE") == scholoBefore + 2
+                && profile.PendingNonMatchAchievementNoticeId == DuelsAchievements.QuelDelar,
+                "Forging Quel'Delar via ChooseRunReward unlocks A Blade Reforged immediately (+300g + 2 Scholo + pending toast)");
+        }
+
+        // Debug run forge must NOT unlock A Blade Reforged.
+        string debugForgePath = Path.Combine(root, "duels-debug-forge.xml");
+        using (var profile = new LocalProfile(debugForgePath))
+        {
+            var run = profile.StartDuelsRun(forgeEngine, "MAGE", "HP_mozaki_1", "SIG_mozaki_1", starter, 502, heroic: false);
+            run = PlayMatch(profile, forgeEngine, forgeMatchmaker, RunFightResult.Won, debugFight: true);
+            int firstIdx = FindOption(run.Offer, "LOOTA_842a");
+            string secondPiece = "LOOTA_842b";
+            if (firstIdx < 0) { firstIdx = FindOption(run.Offer, "LOOTA_842b"); secondPiece = "LOOTA_842a"; }
+            run = profile.ChooseRunReward(forgeEngine, firstIdx);
+            run = PlayMatch(profile, forgeEngine, forgeMatchmaker, RunFightResult.Won);
+            int secondIdx = FindOption(run.Offer, secondPiece);
+            run = profile.ChooseRunReward(forgeEngine, secondIdx);
+            Check(run.Deck.Contains(DuelsAchievements.ForgedQuelDelar) && !Earned(profile).Contains(DuelsAchievements.QuelDelar),
+                "Forging Quel'Delar in a debug run must not unlock A Blade Reforged");
+        }
+
+        // 2. Early Dismissal (Turn <= 4 win) & Roast Master (Rod of Roasting win): boundaries, loss exclusion, debug exclusion.
+        string combatPath = Path.Combine(root, "duels-iconic-combat.xml");
+        using (var profile = new LocalProfile(combatPath))
+        {
+            var run = profile.StartDuelsRun(engine, "MAGE", "HP_mozaki_1", "SIG_mozaki_1", starter, 503, heroic: false);
+            // Default MaxPlayerTurns=0 and Turn 5 win must NOT unlock Early Dismissal.
+            run = DrainOffers(profile, engine, PlayMatch(profile, engine, matchmaker, RunFightResult.Won,
+                facts: new LocalDuelsFightFacts { MaxPlayerTurns = 0 }));
+            run = DrainOffers(profile, engine, PlayMatch(profile, engine, matchmaker, RunFightResult.Won,
+                facts: new LocalDuelsFightFacts { MaxPlayerTurns = 5 }));
+            // Loss on Turn 4 and loss after Rod of Roasting must NOT unlock either feat.
+            run = DrainOffers(profile, engine, PlayMatch(profile, engine, matchmaker, RunFightResult.Lost,
+                facts: new LocalDuelsFightFacts { MaxPlayerTurns = 4, CastRodOfRoasting = true }));
+            Check(!Earned(profile).Contains(DuelsAchievements.EarlyDismissal)
+                && !Earned(profile).Contains(DuelsAchievements.RoastMaster),
+                "Turn 0/5 wins and Turn 4/Rod losses must not unlock Early Dismissal or Roast Master");
+
+            int goldBefore = profile.StoredGoldBalance;
+            long dustBefore = profile.DustBalance;
+            int scholoBefore = PackCount(profile, "SCHOLOMANCE");
+            run = DrainOffers(profile, engine, PlayMatch(profile, engine, matchmaker, RunFightResult.Won,
+                facts: new LocalDuelsFightFacts { MaxPlayerTurns = 4 }));
+            Check(Earned(profile).Contains(DuelsAchievements.EarlyDismissal)
+                && profile.StoredGoldBalance == goldBefore + 200
+                && PackCount(profile, "SCHOLOMANCE") == scholoBefore + 1,
+                "Clean Turn 4 Duels win unlocks Early Dismissal (+200g + 1 Scholo)");
+
+            run = DrainOffers(profile, engine, PlayMatch(profile, engine, matchmaker, RunFightResult.Won,
+                facts: new LocalDuelsFightFacts { MaxPlayerTurns = 10, CastRodOfRoasting = true }));
+            Check(Earned(profile).Contains(DuelsAchievements.RoastMaster)
+                && profile.DustBalance == dustBefore + 200
+                && PackCount(profile, "SCHOLOMANCE") == scholoBefore + 3,
+                "Clean Rod of Roasting win unlocks Roast Master (+200d + 2 Scholo)");
+        }
+
+        // 3. Dean's List (4,000 Rating in Casual or Heroic Duels + progress bar + debug exclusion).
+        var serializer = new XmlSerializer(typeof(LocalProfileData));
+        LocalProfileData Read(string p) { using var s = File.OpenRead(p); return (LocalProfileData)serializer.Deserialize(s)!; }
+        void Write(string p, LocalProfileData d) { using var s = File.Create(p); serializer.Serialize(s, d); }
+
+        foreach (bool heroic in new[] { false, true })
+        {
+            // Debug win at 3,990 rating must NOT raise rating, unlock Dean's List, or grant rewards (including after reload).
+            string debugRatingPath = Path.Combine(root, heroic ? "duels-rating-heroic-debug.xml" : "duels-rating-casual-debug.xml");
+            using (var seed = new LocalProfile(debugRatingPath))
+            {
+                if (heroic) seed.GrantGoldForTest(1000);
+                seed.StartDuelsRun(engine, "PALADIN", "HP_turalyon_1", "SIG_turalyon_1", starter, heroic ? 515 : 514, heroic: heroic);
+            }
+            var debugData = Read(debugRatingPath);
+            var debugSlot = debugData.Runs.Single(r => r.Definition == DuelsAchievements.Mode);
+            if (heroic) debugSlot.PaidRating = 3990; else debugSlot.CasualRating = 3990;
+            Write(debugRatingPath, debugData);
+
+            int debugGoldBefore, debugScholoBefore;
+            using (var profile = new LocalProfile(debugRatingPath))
+            {
+                debugGoldBefore = profile.StoredGoldBalance;
+                debugScholoBefore = PackCount(profile, "SCHOLOMANCE");
+                PlayMatch(profile, engine, matchmaker, RunFightResult.Won, debugFight: true);
+                int ratingAfter = heroic ? profile.DuelsPaidRating(engine.Definition) : profile.DuelsCasualRating(engine.Definition);
+                Check(ratingAfter == 3990 && !Earned(profile).Contains(DuelsAchievements.DeansList)
+                    && profile.StoredGoldBalance == debugGoldBefore
+                    && PackCount(profile, "SCHOLOMANCE") == debugScholoBefore,
+                    "Debug " + (heroic ? "Heroic" : "Casual") + " win at 3,990 must not raise rating or unlock Dean's List");
+            }
+            using (var reopened = new LocalProfile(debugRatingPath))
+            {
+                int ratingReloaded = heroic ? reopened.DuelsPaidRating(engine.Definition) : reopened.DuelsCasualRating(engine.Definition);
+                Check(ratingReloaded == 3990 && !Earned(reopened).Contains(DuelsAchievements.DeansList)
+                    && reopened.StoredGoldBalance == debugGoldBefore
+                    && PackCount(reopened, "SCHOLOMANCE") == debugScholoBefore,
+                    "Debug " + (heroic ? "Heroic" : "Casual") + " rating exclusion persists across reload");
+            }
+
+            // Clean win at 3,990 pushes rating >= 4,000 and unlocks Dean's List (+300g + 2 Scholo).
+            string ratingPath = Path.Combine(root, heroic ? "duels-rating-heroic.xml" : "duels-rating-casual.xml");
+            using (var seed = new LocalProfile(ratingPath))
+            {
+                if (heroic) seed.GrantGoldForTest(1000);
+                seed.StartDuelsRun(engine, "PALADIN", "HP_turalyon_1", "SIG_turalyon_1", starter, heroic ? 505 : 504, heroic: heroic);
+            }
+            var data = Read(ratingPath);
+            var slot = data.Runs.Single(r => r.Definition == DuelsAchievements.Mode);
+            if (heroic) slot.PaidRating = 3990; else slot.CasualRating = 3990;
+            Write(ratingPath, data);
+
+            using (var profile = new LocalProfile(ratingPath))
+            {
+                var beforeFeat = LocalAchievementFeats.Create(profile.Achievements, profile.FeatsSnapshot()).Find(DuelsAchievements.DeansList);
+                Check(!beforeFeat.Earned && beforeFeat.Progress == 3990 && beforeFeat.Quota == 4000,
+                    "Dean's List progress bar tracks rating below 4,000");
+
+                int goldBefore = profile.StoredGoldBalance;
+                int scholoBefore = PackCount(profile, "SCHOLOMANCE");
+                PlayMatch(profile, engine, matchmaker, RunFightResult.Won);
+                var afterFeat = LocalAchievementFeats.Create(profile.Achievements, profile.FeatsSnapshot()).Find(DuelsAchievements.DeansList);
+                Check(afterFeat.Earned && afterFeat.Progress == 4000
+                    && profile.StoredGoldBalance == goldBefore + 300
+                    && PackCount(profile, "SCHOLOMANCE") == scholoBefore + 2,
+                    (heroic ? "Heroic" : "Casual") + " rating crossing 4,000 unlocks Dean's List (+300g + 2 Scholo)");
+            }
+        }
+    }
+
     private static void DebugPersistenceAndMigrationChecks(string root)
     {
         var (_, engine, matchmaker) = BuildFixture();
@@ -556,7 +825,10 @@ internal static class DuelsFeatChecks
             for (int w = 1; w <= 7; w++)
             {
                 run = PlayMatch(profile, engine, matchmaker, RunFightResult.Won, debugFight: w == 1,
-                    facts: new LocalDuelsFightFacts { PlayedSignatureTreasure = true, DistinctActiveTreasuresPlayed = 2, PlayedForgedQuelDelar = true });
+                    facts: new LocalDuelsFightFacts {
+                        PlayedSignatureTreasure = true, DistinctActiveTreasuresPlayed = 2,
+                        PlayedForgedQuelDelar = true, CastRodOfRoasting = true, MaxPlayerTurns = 3
+                    });
                 run = DrainOffers(profile, engine, run);
             }
             Check(Earned(profile).Count == 0 && !profile.OwnsHeroSkin("PVPDR_Hero_Mozaki")
@@ -622,14 +894,16 @@ internal static class DuelsFeatChecks
                 DefinitionVersion = 1, Status = "Active", Class = "WARLOCK", Hero = "PVPDR_Hero_Willow",
                 HeroPower = "HP_willow_1", SignatureTreasure = "SIG_willow_1", Seed = 403,
                 BossesDefeated = 5, Losses = 0, DebugRun = false,
-                // Deliberate duplicate CS2_182 so only professor backfill triggers (not No Copying!).
+                // Deliberate duplicate CS2_182 so only professor + Quel'Delar backfill triggers (not No Copying!).
                 DeckSlots = new() {
                     new RunDeckSlot { SlotId = 1, CardId = "CS2_182" },
                     new RunDeckSlot { SlotId = 2, CardId = "CS2_182" },
-                    new RunDeckSlot { SlotId = 3, CardId = "SIG_willow_1" }
+                    new RunDeckSlot { SlotId = 3, CardId = "SIG_willow_1" },
+                    new RunDeckSlot { SlotId = 4, CardId = DuelsAchievements.ForgedQuelDelar }
                 },
-                NextDeckSlotId = 4
-            }
+                NextDeckSlotId = 5
+            },
+            CasualRating = 4150
         });
         Write(v35Path, legacy);
         var rawXml = XDocument.Load(v35Path);
@@ -641,15 +915,16 @@ internal static class DuelsFeatChecks
             var earned = Earned(upgraded);
             var feats = LocalAchievementFeats.Create(upgraded.Achievements, upgraded.FeatsSnapshot());
             Check(File.Exists(v35Path + ".v35.bak")
-                && upgraded.StoredGoldBalance == 111
+                && upgraded.StoredGoldBalance == 111 + 300 + 300
                 && upgraded.DustBalance == 50
-                && earned.SetEquals(new[] { "duels-s1-willow", "duels-s1-mozaki" })
+                && earned.SetEquals(new[] { "duels-s1-willow", "duels-s1-mozaki", DuelsAchievements.QuelDelar, DuelsAchievements.DeansList })
                 && upgraded.OwnsHeroSkin("PVPDR_Hero_Willow")
                 && upgraded.OwnsHeroSkin("PVPDR_Hero_Mozaki")
                 && !upgraded.OwnsHeroSkin("PVPDR_Hero_Slate")
-                && PackCount(upgraded, "SCHOLOMANCE") == 2
-                && feats.Find(DuelsAchievements.TripleMajor).Progress == 1,
-                "V35 -> V36 upgrade creates .v35.bak, backfills retained 5W run + clean historical clear + retained HP counter, excludes debug clear, and grants exact 2 Scholomance packs");
+                && PackCount(upgraded, "SCHOLOMANCE") == 6
+                && feats.Find(DuelsAchievements.TripleMajor).Progress == 1
+                && feats.Find(DuelsAchievements.DeansList).Progress == 4000,
+                "V35 -> V36 upgrade creates .v35.bak, backfills retained 5W/Quel'Delar run + clean historical clear + 4150 rating + retained HP counter, excludes debug clear, and grants exact rewards");
         }
         Check(XDocument.Load(v35Path).Root.Element("Version").Value == LocalProfile.SaveVersion.ToString(),
             "Upgraded save persists SaveVersion " + LocalProfile.SaveVersion);
@@ -658,9 +933,9 @@ internal static class DuelsFeatChecks
         byte[] bytesAfterUpgrade = File.ReadAllBytes(v35Path);
         using (var reopened = new LocalProfile(v35Path))
         {
-            Check(reopened.StoredGoldBalance == 111 && reopened.DustBalance == 50
-                && PackCount(reopened, "SCHOLOMANCE") == 2
-                && Earned(reopened).SetEquals(new[] { "duels-s1-willow", "duels-s1-mozaki" }),
+            Check(reopened.StoredGoldBalance == 111 + 300 + 300 && reopened.DustBalance == 50
+                && PackCount(reopened, "SCHOLOMANCE") == 6
+                && Earned(reopened).SetEquals(new[] { "duels-s1-willow", "duels-s1-mozaki", DuelsAchievements.QuelDelar, DuelsAchievements.DeansList }),
                 "Second reload after V35 -> V36 upgrade grants no duplicate rewards");
         }
         Check(File.ReadAllBytes(v35Path).SequenceEqual(bytesAfterUpgrade),

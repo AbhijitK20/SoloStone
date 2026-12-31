@@ -2062,6 +2062,7 @@ internal static class NativeDuelsMode
             {
                 RebuildDuelsDeckTray(__instance, current);
                 UIStatus.Get()?.AddInfo("Quel'Delar forged and added to your deck!");
+                try { BnetBar.Get()?.RefreshCurrency(); } catch { }
             }
         }
         if (current != null && (current.Status == RunStatus.Active || !current.RunEndSeen))

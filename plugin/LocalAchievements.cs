@@ -396,7 +396,10 @@ internal static class DuelsAchievements
     internal const int SingletonWinsRequired = 5;
     internal const int WinsAfterSecondLossRequired = 3;
     internal const int TripleMajorHeroPowersRequired = 3;
+    internal const int EarlyDismissalMaxTurn = 4;
+    internal const int DeansListRatingRequired = 4000;
     internal const string ForgedQuelDelar = "PVPDR_SCH_Active25";
+    internal const string RodOfRoasting = "LOOTA_822";
     internal const string HeroPowerCounterPrefix = "hp:";
 
     internal const string AllFaculty = "duels-s1-all-faculty";
@@ -409,6 +412,10 @@ internal static class DuelsAchievements
     internal const string TripleMajor = "duels-s1-triple-major";
     internal const string LastChance = "duels-s1-last-chance";
     internal const string TwoForOne = "duels-s1-two-for-one";
+    internal const string QuelDelar = "duels-s1-quel-delar";
+    internal const string EarlyDismissal = "duels-s1-early-dismissal";
+    internal const string DeansList = "duels-s1-deans-list";
+    internal const string RoastMaster = "duels-s1-roast-master";
 
     internal const int FacultyCardBack = 208;
     internal const int HeroicRunCardBack = 216;
@@ -457,6 +464,12 @@ internal static class DuelsAchievements
         var distinctActive = new HashSet<string>(StringComparer.Ordinal);
         bool playedSignature = false;
         bool playedQuelDelar = false;
+        bool castRodOfRoasting = false;
+        int maxPlayerTurns = 0;
+        foreach (var turn in history.Records.OfType<TurnStartedFact>())
+        {
+            if (turn.TurnsTaken > maxPlayerTurns) maxPlayerTurns = turn.TurnsTaken;
+        }
         foreach (var play in history.Records.OfType<CardPlayedFact>())
         {
             if (play.ControllerId != humanControllerId || !play.DefinitionKnown) continue;
@@ -471,10 +484,20 @@ internal static class DuelsAchievements
                 && !string.Equals(cardId, signatureTreasure, StringComparison.Ordinal))
                 distinctActive.Add(cardId);
         }
+        foreach (var cast in history.Records.OfType<SpellCastFact>())
+        {
+            if (cast.ControllerId != humanControllerId || !cast.DefinitionKnown
+                || cast.CasterKind != HistoryCastKind.Player || cast.Outcome != HistoryCastOutcome.Completed) continue;
+            string cardId = Cards.FromAssetId(cast.DbfId)?.Id ?? cast.Definition.Materialize()?.Id;
+            if (string.Equals(cardId, RodOfRoasting, StringComparison.Ordinal))
+                castRodOfRoasting = true;
+        }
         return new LocalDuelsFightFacts {
             PlayedSignatureTreasure = playedSignature,
             DistinctActiveTreasuresPlayed = distinctActive.Count,
-            PlayedForgedQuelDelar = playedQuelDelar
+            PlayedForgedQuelDelar = playedQuelDelar,
+            CastRodOfRoasting = castRodOfRoasting,
+            MaxPlayerTurns = maxPlayerTurns
         };
     }
 #endif
@@ -493,6 +516,10 @@ internal static class DuelsAchievements
         if (featId == TripleMajor) return new LocalAchievementReward(dust: 200, expansionPacks: 2, expansionPackType: Faire);
         if (featId == LastChance) return new LocalAchievementReward(gold: 200, expansionPacks: 2, expansionPackType: Faire);
         if (featId == TwoForOne) return new LocalAchievementReward(dust: 200, expansionPacks: 2, expansionPackType: Faire);
+        if (featId == QuelDelar) return new LocalAchievementReward(gold: 300, expansionPacks: 2, expansionPackType: Scholo);
+        if (featId == EarlyDismissal) return new LocalAchievementReward(gold: 200, expansionPacks: 1, expansionPackType: Scholo);
+        if (featId == DeansList) return new LocalAchievementReward(gold: 300, expansionPacks: 2, expansionPackType: Scholo);
+        if (featId == RoastMaster) return new LocalAchievementReward(dust: 200, expansionPacks: 2, expansionPackType: Scholo);
         foreach (var hero in Heroes)
             if (string.Equals(featId, HeroFeat(hero.Slug), StringComparison.Ordinal))
                 return new LocalAchievementReward(heroSkinId: hero.HeroSkin, expansionPacks: 1, expansionPackType: Scholo);
@@ -513,6 +540,10 @@ internal static class DuelsAchievements
         yield return (TripleMajor, "Triple Major", "Win a match with each of one hero's three different Hero Powers across Duels runs.", 25);
         yield return (LastChance, "Grading on a Curve", "Win 3 matches in the same Duels run after suffering your second loss.", 25);
         yield return (TwoForOne, "Some Assembly Required", "Win a Duels match after playing two different Active Treasures, or after playing the forged Quel'Delar.", 25);
+        yield return (QuelDelar, "A Blade Reforged", "Forge Quel'Delar in a Duels run.", 25);
+        yield return (EarlyDismissal, "Early Dismissal", "Win a Duels match on Turn 4 or earlier.", 25);
+        yield return (DeansList, "Dean's List", "Reach 4,000 Rating in Casual or Heroic Duels.", 25);
+        yield return (RoastMaster, "Roast Master", "Win a Duels match after casting Rod of Roasting.", 25);
     }
 }
 

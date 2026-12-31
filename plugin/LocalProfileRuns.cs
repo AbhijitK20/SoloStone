@@ -897,10 +897,22 @@ public sealed partial class LocalProfile
         return new RunFightXp(xpHero ?? hero, classBefore, progress?.Xp ?? 0, pet?.Pet, petBefore, pet?.Xp ?? 0);
     }
 
-    internal RunState ChooseRunReward(RunEngine engine, int index) => ChangeRun(engine, state =>
+    internal RunState ChooseRunReward(RunEngine engine, int index) => CommitChange(next =>
     {
+        LocalRunSlot slot = Slot(next, engine.Definition, false, engine.Difficulty);
+        if (slot?.FightId != null || slot?.BonusFightId != null) throw new InvalidOperationException("A run fight is under way.");
+        RunState state = Usable(engine.Definition, slot);
+        if (state == null) throw new InvalidOperationException("No run of " + engine.Definition.Id + ".");
+        bool hadQuelDelar = slot.Definition == DuelsAchievements.Mode
+            && state.Deck.Contains(DuelsAchievements.ForgedQuelDelar);
+        state.UnlockedTreasures = slot.UnlockedTreasures.ToList();
         engine.Choose(state, index);
         MarkDebugRun(engine, state);
+        slot.Run = ToRecord(state);
+        if (slot.Definition == DuelsAchievements.Mode && !state.DebugRun && !hadQuelDelar
+            && state.Deck.Contains(DuelsAchievements.ForgedQuelDelar))
+            GrantDuelsFeats(next, UnclaimedDuelsFeats(next, slot));
+        return state;
     });
 
     // A resumed run can be using a different admission check than the one it started with.
