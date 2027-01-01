@@ -9,7 +9,7 @@ public static class NpcDifficultyIds
 {
     public const string Easy = "easy", Medium = "medium", Hard = "hard", Unfair = "unfair";
     public const string LegacyExtreme = "extreme";
-    // Display order. Unfair is opt-in (sees your hidden cards; zero AI mistakes).
+    // Display order. Unfair is opt-in (sees your hidden cards; no intentional mistakes).
     public static readonly IReadOnlyList<string> All = Array.AsReadOnly(new[] { Easy, Medium, Hard, Unfair });
     public const string Default = Hard;          // saves without the field
     public const string NewSaveDefault = Medium;  // the Create save form's starting choice
@@ -45,7 +45,7 @@ public static class NpcDifficultyIds
             case Easy: return "Relaxed: softer decks and beginner NPCs";
             case Medium: return "Balanced: a step below the full ladder";
             case Hard: return "The full ladder: strong decks, sharp NPCs";
-            default: return "Sees your hidden cards; zero AI mistakes";
+            default: return "Sees your hidden cards; no intentional mistakes";
         }
     }
 }

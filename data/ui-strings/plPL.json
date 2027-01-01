@@ -23,7 +23,7 @@
   "difficulty.summary.easy": "Na luzie: słabsze talie i początkujący przeciwnicy",
   "difficulty.summary.hard": "Pełna drabinka: mocne talie, wymagające SI",
   "difficulty.summary.medium": "Zbalansowany: krok poniżej pełnej drabinki",
-  "difficulty.summary.unfair": "Widzi zakryte karty; bezbłędna SI",
+  "difficulty.summary.unfair": "Widzi zakryte karty; bez celowych błędów",
   "help.body": "SoloStone to darmowy projekt społeczności (github.com/KeyStarr/SoloStone).\nZawsze za darmo i nigdy nie poprosi o płatność — jeśli ktoś Ci go sprzedał, to oszustwo; żądaj zwrotu.\n\n<b>Rozgrywka</b> Ranking i rekreacja: Standard, Dzicz, Klasyczny.\n<b>Arena</b> Zwykła, Klasyczna i Podziemna.\n<b>Przygody</b> Podziemna wyprawa i Polowanie na potwory (Wiedźmi Las).\n<b>Kooperacja</b> Bójka „Nefarian powraca!” dla 2 graczy na jednym PC.\n<b>Kolekcja</b> Osiągnięcia, pakiety i talie za złoto, tworzenie z pyłu.\n<b>Opcje</b> Tracker, UI telefonu. Odblokowania w piaskownicy.\n\nWymaga Hearthstone. Prawa Blizzard i autorzy: zobacz Twórcy.\nDiscord: {0}\n\nDobrej zabawy. Żyj pełnią życia.",
   "help.button": "O modzie",
   "help.title": "O SOLOSTONE",
