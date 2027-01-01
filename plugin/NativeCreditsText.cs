@@ -37,12 +37,12 @@ internal static class NativeCreditsText
             "Vladislove - Tracker locales, 37.0 fix, card flight, save/FPS, VFX audit\n" +
             "AyLmao - AI wave 1, resizable tracker, Classic UI, Feats, Sylvanas\n" +
             "blamefire - Dalaran Heist, Tombs of Terror, chapter run framework\n" +
-            "HY-Kai741 - Path of Arthas, Scholomance, Barrens, Stormwind, Nathria\n" +
+            "HY-Kai741 - Path of Arthas, Scholomance, Barrens, Stormwind, Nathria, Tides\n" +
             "Mryicode - Turn-90 draw, mulligan order, hero triggers, taught spells\n" +
             "Ruslikisss - TITANS, March of the Lich King, Badlands and minisets\n" +
             "CR.OVER.9.8 & Tom - Catrina, Floop, buff thumbnails, weapon/hand\n" +
-            "More PRs: evelasq3 (60 FPS, loaners), Molter (Arena), Zephyrus00 (synergy),\n" +
-            "Malekabokhatwa (Vek'lor), kaister1231 (zhCN UI), youlingse (free notice)"),
+            "More PRs: Wiggy (Proton/Linux, UI), evelasq3 (60 FPS, loaners), Molter (Arena),\n" +
+            "Zephyrus00 (synergy), Malekabokhatwa (Vek'lor), kaister1231 (zhCN), youlingse (notice)"),
         new CreditsPage("lorekeepers", "LOREKEEPERS",
             "Retail rules checks and Wild animation logs.\n\n" +
             "Zephyrus00 - Retail rules across 18+ threads, 37.2/Brawl logs, video proofs\n" +
@@ -53,16 +53,16 @@ internal static class NativeCreditsText
         new CreditsPage("bugbanes", "BUGBANES",
             "Bug reports, logs, and playtesting.\n\n" +
             "SteamPoweredBot (38) - Rafaam portal, Watfin, -1 HP heal, C'Thun handbuff\n" +
-            "krushkavodu (28) - Dungeon heroes, Betrug, format lock, Morchok, Illusions\n" +
+            "krushkavodu (38) - Dungeon heroes, Betrug, Sargeras, Tamsin, N'Zoth, logs\n" +
             "tsukii (24) - Jin'zo + Barnes, S'thara, LoE Reno HP, Origin Stone\n" +
             "From Lions (24) - Lethal lag, Classic crashes, Sylvanas AoE, Phone rewards\n" +
+            "TheBathMan (18) - Titan pips, Vol'jin, Zzeraku, Kil'jaeden, Starships, VFX\n" +
             "Blaidd (11) - DK turn-end locks, Amirdrassil, Dormant Rush\n" +
             "wegg (11) - Reno glow, Corrupted Awakening\n" +
             "Zephyrus00 (10) - Wild Legacy, Morchie Rewind, Stormbrewer, outdated Wild\n" +
-            "johnny tightlips (9) - Dungeon secrets, C'Thun, Legend back, Fatespinner\n" +
-            "yakikorosu (7) - Time Warp/Forefather locks, Classic in Wild, tooltips\n\n" +
-            "Also: voodoodeer (6), Queen Chrysalis (6), Zercrow (5), xiebian, fiambre,\n" +
-            "Sheikah, TheBathMan, Kingleo, stevenc, Arn, Bergium, Circular, bodelaier, Flandre"),
+            "johnny tightlips (9) - Dungeon secrets, C'Thun, Legend back, Fatespinner\n\n" +
+            "Also: fiambre (8), yakikorosu (7), voodoodeer (6), Queen Chrysalis (6),\n" +
+            "Zercrow (5), xiebian, Sheikah, Kingleo, Decoy13, Jennifer, stevenc, Arn, Bergium, Circular, bodelaier, Flandre"),
         new CreditsPage("hearthkeepers", "HEARTHKEEPERS",
             "Player support and bug triage.\n\n" +
             "Zephyrus00 - 19+ bug threads triaged, card IDs, retail vs. mod checks\n" +
