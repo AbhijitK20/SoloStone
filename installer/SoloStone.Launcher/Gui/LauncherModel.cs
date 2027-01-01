@@ -664,7 +664,7 @@ namespace SoloStone
             DiagnosticLogExportResult result = null;
             string problem = null;
             try { result = ops.ExportLogsToFile(path); }
-            catch (Exception e) when (Messages.Expected(e)) { problem = Messages.Friendly(e); }
+            catch (Exception e) { problem = Messages.Friendly(e); }
             post(() => {
                 if (result != null) model.LogsExported(result);
                 else {

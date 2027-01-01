@@ -1103,5 +1103,12 @@ static partial class Program
         expModel.Busy("Exporting diagnostic logs…");
         expRunner.ExportLogsToFile(@"C:\temp\logs.zip");
         Check(expModel.NoticeIsProblem && expModel.Phase == LauncherPhase.NotInstalled, "ExportLogsToFile failure restores NotInstalled phase");
+        expOps.ExportLogsFails = new ArgumentException("bad path");
+        expModel.Busy("Exporting diagnostic logs…");
+        expRunner.ExportLogsToFile(@"C:\temp\logs.zip");
+        Check(expModel.NoticeIsProblem && expModel.Phase == LauncherPhase.NotInstalled, "ExportLogsToFile unexpected exception also restores NotInstalled phase");
+        Check(launcherSource.Contains("string chosen = dialog.FileName;\n                    model.Busy(\"Exporting diagnostic logs…\");")
+            || launcherSource.Contains("string chosen = dialog.FileName;\r\n                    model.Busy(\"Exporting diagnostic logs…\");"),
+            "LauncherForm copies exportLogs dialog.FileName before Background task");
     }
 }

@@ -132,7 +132,7 @@ namespace SoloStone
         void Background(Action work) {
             Task.Run(() => {
                 try { work(); }
-                catch (Exception e) { string message = Messages.Friendly(e); Ui.Post(this, () => { model.Failure(message); model.Ready(); Render(); }); }
+                catch (Exception e) { string message = Messages.Friendly(e); Ui.Post(this, () => { model.Failure(message); if (!model.Installed) model.NotInstalled(); else model.Ready(); Render(); }); }
             });
         }
         void Wire() {
@@ -204,8 +204,9 @@ namespace SoloStone
                     AddExtension = true, OverwritePrompt = true, FileName = Texts.DefaultLogsFileName()
                 }) {
                     if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName)) return;
+                    string chosen = dialog.FileName;
                     model.Busy("Exporting diagnostic logs…"); Render();
-                    Background(() => runner.ExportLogsToFile(dialog.FileName));
+                    Background(() => runner.ExportLogsToFile(chosen));
                 }
             };
             steamDeck.Click += (s, e) => {

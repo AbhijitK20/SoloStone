@@ -227,8 +227,16 @@ static partial class Program
         string expClient = Safety.Canonical(Path.Combine(root, "export-client"));
         WriteRel(expRoot, "app/release.json", "{\"schema\":1,\"version\":\"0.9.0\",\"saveSchema\":35,\"sourceRevision\":\"abc123\"}");
         string usersPrefix = "C:\\" + "Users\\1";
-        WriteRel(expRoot, "reports/installer.log", "2026-12-30 19:13:11Z  Started " + usersPrefix + "\\AppData\\Local\\SoloStone count=198 id=123 PC=LABBOX1\n");
-        WriteRel(expRoot, "reports/Unity.log", new string('U', 5 * 1024 * 1024) + "\nEND_UNITY_LINE\n");
+        // Seed valid install.json referencing expClient (before writing Unity.log/installer.log so we can also verify InstallId + -hs-appcontainer redaction).
+        var expRecord = new InstallRecord {
+            Schema = InstallRecord.CurrentSchema, InstallId = Guid.NewGuid().ToString("N"), Root = expRoot, ClientPath = expClient,
+            Source = Safety.Canonical(Path.Combine(root, "source-hs")), ClientVersion = "37.0.0", ReleaseVersion = "0.9.0",
+            Files = new System.Collections.Generic.Dictionary<string, string> { ["Hearthstone.exe"] = new string('A', 64) },
+            IdentityFiles = new System.Collections.Generic.Dictionary<string, string>(),
+            Payload = new Payload { Schema = 1, DoorstopVersion = "4.5.0", BepInExVersion = "5.4.23.5", SourceRevision = "abc123", Files = new System.Collections.Generic.Dictionary<string, string>() }
+        };
+        WriteRel(expRoot, "reports/installer.log", "2026-12-30 19:13:11Z  Started " + usersPrefix + "\\AppData\\Local\\SoloStone count=198 id=123 PC=LABBOX1 rule=SoloStone-" + expRecord.InstallId + "-out\n");
+        WriteRel(expRoot, "reports/Unity.log", new string('U', 5 * 1024 * 1024) + "\nargs: -hs-appcontainer " + expRecord.InstallId + " END_UNITY_LINE\n");
         WriteRel(expRoot, "reports/startup-stage.txt", "12345678-1234-1234-1234-1234567890ab\nchecking client bindings\n");
         WriteRel(expRoot, "reports/client-check.txt", "ok runId=abcdef-1234 -hs-native-ui-run tok999 -hs-profile-relaunch-token rt888\n");
         WriteRel(expRoot, "saves/profile.xml", "<Secret>do-not-export</Secret>");
@@ -251,14 +259,6 @@ static partial class Program
         Directory.SetLastWriteTimeUtc(newLogDir, new DateTime(2026, 12, 30, 0, 0, 0, DateTimeKind.Utc));
         Directory.SetLastWriteTimeUtc(oddLogDir, new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc));
 
-        // Seed valid install.json referencing expClient.
-        var expRecord = new InstallRecord {
-            Schema = InstallRecord.CurrentSchema, InstallId = Guid.NewGuid().ToString("N"), Root = expRoot, ClientPath = expClient,
-            Source = Safety.Canonical(Path.Combine(root, "source-hs")), ClientVersion = "37.0.0", ReleaseVersion = "0.9.0",
-            Files = new System.Collections.Generic.Dictionary<string, string> { ["Hearthstone.exe"] = new string('A', 64) },
-            IdentityFiles = new System.Collections.Generic.Dictionary<string, string>(),
-            Payload = new Payload { Schema = 1, DoorstopVersion = "4.5.0", BepInExVersion = "5.4.23.5", SourceRevision = "abc123", Files = new System.Collections.Generic.Dictionary<string, string>() }
-        };
         Atomic.Save(Path.Combine(expRoot, "install.json"), expRecord);
         WriteRel(expClient, InstallRecord.Marker, expRecord.InstallId);
 
@@ -291,14 +291,14 @@ static partial class Program
             using (var sr = new StreamReader(za.GetEntry("launcher/installer.log").Open()))
             {
                 string logTxt = sr.ReadToEnd();
-                Check(logTxt.Contains("<LOCALAPPDATA>") && logTxt.Contains("count=198") && logTxt.Contains("id=123") && logTxt.Contains("PC=<MACHINE>") && !logTxt.Contains("LABBOX1"),
-                    "short username redaction preserves numbers while redacting paths and machine name");
+                Check(logTxt.Contains("<LOCALAPPDATA>") && logTxt.Contains("count=198") && logTxt.Contains("id=123") && logTxt.Contains("PC=<MACHINE>") && !logTxt.Contains("LABBOX1") && !logTxt.Contains(expRecord.InstallId) && logTxt.Contains("<INSTALL_ID>"),
+                    "short username redaction preserves numbers while redacting paths, machine name, and installId");
             }
             using (var sr = new StreamReader(za.GetEntry("launcher/Unity.log").Open()))
             {
                 string uTxt = sr.ReadToEnd();
-                Check(uTxt.Contains("truncated to last") && uTxt.Contains("END_UNITY_LINE"),
-                    "oversized Unity.log keeps tail with truncation marker");
+                Check(uTxt.Contains("truncated to last") && uTxt.Contains("END_UNITY_LINE") && !uTxt.Contains(expRecord.InstallId) && uTxt.Contains("-hs-appcontainer <REDACTED>"),
+                    "oversized Unity.log keeps tail with truncation marker and redacts -hs-appcontainer installId");
             }
             using (var sr = new StreamReader(za.GetEntry("summary.json").Open()))
             {
@@ -311,18 +311,24 @@ static partial class Program
             }
         }
 
-        // Redaction unit check for 1-char Windows user path without localAppData prefix match, plus >=4 char username.
-        string redShort = DiagnosticLogExport.RedactText(usersPrefix + "\\foo bar=1 baz=1234", null, null, "1", null);
-        Check(redShort == "C:\\" + "Users\\<USER>\\foo bar=1 baz=1234", "RedactText redacts 1-char username only inside Users path segment");
-        string redLong = DiagnosticLogExport.RedactText(@"Hello Alice from ALICE on MYPC-01 -hs-native-ui-run abc-123 -hs-profile-relaunch-token tok-99 runId=r-77", null, null, "alice", "mypc-01");
-        Check(redLong == "Hello <USER> from <USER> on <MACHINE> -hs-native-ui-run <REDACTED> -hs-profile-relaunch-token <REDACTED> runId=<REDACTED>",
-            "RedactText redacts long username, machine name, and launch tokens");
+        // Redaction unit checks: 1-char Windows user path (raw & JSON-escaped), MACHINE\user, -hs-appcontainer, and >=4 char username.
+        string redShort = DiagnosticLogExport.RedactText(usersPrefix + "\\foo C:\\\\Users\\\\1\\\\bar LABBOX1\\1 bar=1 baz=1234", null, null, "1", "LABBOX1");
+        Check(redShort == "C:\\" + "Users\\<USER>\\foo C:\\\\Users\\\\<USER>\\\\bar <MACHINE>\\<USER> bar=1 baz=1234",
+            "RedactText redacts 1-char username in raw/JSON Users paths and MACHINE\\user without corrupting numbers");
+        string redLong = DiagnosticLogExport.RedactText(@"Hello Alice from ALICE on MYPC-01 -hs-native-ui-run abc-123 -hs-profile-relaunch-token tok-99 -hs-appcontainer inst-42 runId=r-77", null, null, "alice", "mypc-01", "inst-42");
+        Check(redLong == "Hello <USER> from <USER> on <MACHINE> -hs-native-ui-run <REDACTED> -hs-profile-relaunch-token <REDACTED> -hs-appcontainer <REDACTED> runId=<REDACTED>",
+            "RedactText redacts long username, machine name, launch tokens, and appcontainer installId");
 
-        // Destination inside saves/app/client is refused.
+        // Destination inside saves/app/client (including non-existent subdirectories) is refused.
         bool refused = false;
         try { DiagnosticLogExport.Export(expRoot, Path.Combine(expRoot, "saves", "bad.zip")); }
         catch (InvalidOperationException) { refused = true; }
         Check(refused, "DiagnosticLogExport refuses writing zip inside saves folder");
+        bool refusedSub = false;
+        string forbiddenSub = Path.Combine(expRoot, "saves", "nested-not-created");
+        try { DiagnosticLogExport.Export(expRoot, Path.Combine(forbiddenSub, "bad.zip")); }
+        catch (InvalidOperationException) { refusedSub = true; }
+        Check(refusedSub && !Directory.Exists(forbiddenSub), "DiagnosticLogExport refuses writing zip into non-existent subdirectory inside saves folder");
 
         // Export still works cleanly when install.json is missing.
         string bareRoot = Path.Combine(root, "bare-root");

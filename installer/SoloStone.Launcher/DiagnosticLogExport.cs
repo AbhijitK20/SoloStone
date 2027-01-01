@@ -112,7 +112,7 @@ namespace SoloStone
         const int MaxGameLogFolders = 2;
 
         static readonly Regex GameLogFolderShape = new Regex(@"^Hearthstone_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        static readonly Regex SecretArgPattern = new Regex(@"(-hs-(?:native-ui-run|profile-relaunch-token|profile-previous-run)\s+)(?:""[^""]*""|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex SecretArgPattern = new Regex(@"(-hs-(?:native-ui-run|profile-relaunch-token|profile-previous-run|appcontainer)\s+)(?:""[^""]*""|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex RunIdKvPattern = new Regex(@"\b(runId=)[^\s,;""')]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex GuidLinePattern = new Regex(@"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\r?$)", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
@@ -122,6 +122,7 @@ namespace SoloStone
             public string LocalAppData;
             public string UserName;
             public string MachineName;
+            public string InstallId;
         }
 
         static RedactionContext CurrentRedaction() => new RedactionContext {
@@ -132,20 +133,27 @@ namespace SoloStone
         };
 
         public static string RedactText(string text, string userProfile, string localAppData, string userName, string machineName)
+            => RedactText(text, userProfile, localAppData, userName, machineName, null);
+
+        public static string RedactText(string text, string userProfile, string localAppData, string userName, string machineName, string installId)
         {
             if (string.IsNullOrEmpty(text)) return text ?? "";
             string result = text;
             result = ReplacePathPrefix(result, localAppData, "<LOCALAPPDATA>");
             result = ReplacePathPrefix(result, userProfile, "<USER_PROFILE>");
+            if (!string.IsNullOrEmpty(machineName) && machineName.Length >= 3)
+                result = ReplaceIgnoreCase(result, machineName, "<MACHINE>");
             if (!string.IsNullOrEmpty(userName))
             {
                 string escaped = Regex.Escape(userName);
-                result = Regex.Replace(result, @"([\\/])Users([\\/])" + escaped + @"(?=[\\/""'\s,;:)]|$)", "$1Users$2<USER>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                result = Regex.Replace(result, @"(\\\\|[\\/])Users(\\\\|[\\/])" + escaped + @"(?=[\\/""'\s,;:)]|$)", "$1Users$2<USER>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (!string.IsNullOrEmpty(machineName))
+                    result = Regex.Replace(result, @"(<MACHINE>|" + Regex.Escape(machineName) + @")(\\\\|\\)" + escaped + @"(?=[\\/""'\s,;:)]|$)", "$1$2<USER>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 if (userName.Length >= 4)
                     result = ReplaceIgnoreCase(result, userName, "<USER>");
             }
-            if (!string.IsNullOrEmpty(machineName) && machineName.Length >= 3)
-                result = ReplaceIgnoreCase(result, machineName, "<MACHINE>");
+            if (!string.IsNullOrEmpty(installId))
+                result = ReplaceIgnoreCase(result, installId, "<INSTALL_ID>");
             result = SecretArgPattern.Replace(result, "$1<REDACTED>");
             result = RunIdKvPattern.Replace(result, "$1<REDACTED>");
             return result;
@@ -164,7 +172,9 @@ namespace SoloStone
             string normalized = prefix.TrimEnd('\\', '/');
             if (normalized.Length < 3) return text;
             string back = normalized.Replace('/', '\\');
+            string escapedBack = back.Replace("\\", "\\\\");
             string forward = normalized.Replace('\\', '/');
+            text = ReplaceIgnoreCase(text, escapedBack, placeholder);
             text = ReplaceIgnoreCase(text, back, placeholder);
             if (!string.Equals(back, forward, StringComparison.Ordinal))
                 text = ReplaceIgnoreCase(text, forward, placeholder);
@@ -178,20 +188,12 @@ namespace SoloStone
         }
 
         static string Redact(string value, RedactionContext ctx) =>
-            value == null ? null : RedactText(value, ctx.UserProfile, ctx.LocalAppData, ctx.UserName, ctx.MachineName);
+            value == null ? null : RedactText(value, ctx.UserProfile, ctx.LocalAppData, ctx.UserName, ctx.MachineName, ctx.InstallId);
 
         static string ResolveCandidate(string path)
         {
-            try
-            {
-                if (File.Exists(path) || Directory.Exists(path))
-                    return PhysicalPaths.Resolve(path);
-                string parent = Path.GetDirectoryName(path);
-                string leaf = Path.GetFileName(path);
-                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent) && !string.IsNullOrEmpty(leaf))
-                    return Path.Combine(PhysicalPaths.Resolve(parent), leaf);
-            }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException) { }
+            try { return PhysicalPaths.Resolve(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException || e is NotSupportedException || e is PathTooLongException) { }
             return path;
         }
 
@@ -199,7 +201,12 @@ namespace SoloStone
         {
             if (string.IsNullOrWhiteSpace(destinationZip))
                 throw new InvalidOperationException("Choose a file location for the diagnostic log zip.");
-            string full = Path.GetFullPath(destinationZip);
+            string full;
+            try { full = Path.GetFullPath(destinationZip); }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
+            {
+                throw new InvalidOperationException("Choose a valid file path for the diagnostic log zip.", e);
+            }
             if (!string.Equals(Path.GetExtension(full), ".zip", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Diagnostic logs must be saved as a .zip file.");
             Safety.NoLinks(full);
@@ -273,6 +280,7 @@ namespace SoloStone
                 if (File.Exists(installPath))
                 {
                     record = InstallRecord.Load(root);
+                    ctx.InstallId = record.InstallId;
                     client = record.Client;
                     string protectionMode = null;
                     try
